@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {clientPaymentsApi} from './client-payments-api';
-import type {Checkout, HoldPayment} from './client-payments-api';
+import type {Checkout, HoldPayment, PaymentReview} from './client-payments-api';
 import {IntakeError} from './intake-api';
 import type {Booking, SchedulingScope} from './scheduling-api';
 import {deadlineText} from './scheduling-api';
@@ -36,6 +36,23 @@ function checkoutMessage(attempt: Checkout) {
   if (attempt.delivery === 'FAILED') return 'Ссылка на предоплату не отправлена.';
   return 'Готовим ссылку на предоплату.';
 }
+
+const reviewText: Record<Exclude<PaymentReview, 'OVERPAYMENT'>, string> = {
+  GET_UNAVAILABLE: 'Магазин недоступен для сверки.',
+  ID_MISMATCH: 'Магазин вернул другой идентификатор платежа.',
+  MERCHANT_MISMATCH: 'Платёж относится к другому магазину.',
+  MODE_MISMATCH: 'Режим платежа не совпадает с тестовым магазином.',
+  CURRENCY_MISMATCH: 'Валюта платежа отличается от согласованной.',
+  AMOUNT_MISMATCH: 'Сумма платежа отличается от согласованной.',
+  UNBOUND_PAYMENT: 'Связь платежа с заказом требует сверки.',
+  BINDING_CONFLICT: 'Магазин вернул противоречивую связь с попыткой оплаты.',
+  UNCONFIRMED_PAYMENT: 'Магазин ещё не подтвердил завершение оплаты.',
+  UNKNOWN_PAYMENT: 'Магазин ещё не подтвердил результат создания оплаты.',
+  PAYMENT_UNVERIFIED: 'Исходная оплата по возврату требует сверки.',
+  REFUND_MISMATCH: 'Возврат требует сверки с исходной оплатой.',
+  INVALID_OBJECT: 'Данные оплаты в магазине требуют сверки.',
+  TOTAL_OUT_OF_RANGE: 'Итоговая сумма требует сверки.',
+};
 
 export function PaymentObligation({
   scope: {workspace, business, conversation, client, request, quote, order, session},
@@ -153,14 +170,25 @@ export function PaymentObligation({
   const active = outcome === 'HELD' && state.hold_status === 'HELD';
   const deadline = Date.parse(expires_at) === Date.parse(state.expires_at) ? expires_at : state.expires_at;
   const checkout = attempt?.obligation_id === payment.id && attempt.hold_id === hold_id ? attempt : null;
+  const result = payment.received_minor > 0 ? `Получено ${money(payment.received_minor)} ₽`
+    : payment.status === 'CHECKING' ? 'Проверяем предоплату'
+    : payment.status === 'REVIEW' ? 'Нужна сверка предоплаты'
+    : 'оплата ещё не получена';
+  const underpaid = payment.payment_review === 'AMOUNT_MISMATCH' &&
+    payment.received_minor > 0 && payment.received_minor < payment.amount_minor;
   return <><p data-testid="payment-obligation" data-obligation-id={payment.id} data-payment-status={payment.status}>
     {price} · {deposit} {money(payment.amount_minor)} ₽ · {active && <>
       удержано до <time dateTime={state.expires_at}>{deadlineText(deadline)}</time> · </>
-    }оплата ещё не получена
+    }{result}
+    {payment.overpaid_minor > 0 && ` · Переплата ${money(payment.overpaid_minor)} ₽`}
+    {underpaid && ` · Недоплата ${money(payment.amount_minor - payment.received_minor)} ₽`}
+    {payment.refunded_minor > 0 && ` · Возвращено ${money(payment.refunded_minor)} ₽`}
   </p>
+    {payment.payment_review && payment.payment_review !== 'OVERPAYMENT' &&
+      <p data-testid="payment-review">{reviewText[payment.payment_review]}</p>}
     {checkout && <div data-testid="payment-checkout" data-attempt-id={checkout.id}>
       <p role="status">{checkoutMessage(checkout)}</p>
-      {active && checkout.status === 'CANCELED' &&
+      {active && payment.received_minor === 0 && payment.status === 'UNPAID' && checkout.status === 'CANCELED' &&
         <button type="button" className="secondary" disabled={replacing} onClick={() => void replace(checkout)}>
           Создать новую ссылку
         </button>}

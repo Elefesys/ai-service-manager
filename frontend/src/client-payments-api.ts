@@ -1,9 +1,17 @@
-import {instant, integer, invalid, object, schedulingRequest, sessionPath, sessionReferences, uuid} from './scheduling-api';
+import {businessPath, instant, integer, invalid, object, schedulingRequest, sessionPath, sessionReferences, uuid} from './scheduling-api';
+import type {BusinessScope} from './owner-calendar-api';
 import type {SchedulingScope} from './scheduling-api';
 
+const paymentStatuses = ['UNPAID', 'CHECKING', 'PAID', 'REVIEW'] as const;
+const paymentReviews = ['GET_UNAVAILABLE', 'ID_MISMATCH', 'MERCHANT_MISMATCH', 'MODE_MISMATCH',
+  'CURRENCY_MISMATCH', 'AMOUNT_MISMATCH', 'UNBOUND_PAYMENT', 'BINDING_CONFLICT', 'UNCONFIRMED_PAYMENT',
+  'UNKNOWN_PAYMENT', 'PAYMENT_UNVERIFIED', 'REFUND_MISMATCH', 'INVALID_OBJECT', 'OVERPAYMENT',
+  'TOTAL_OUT_OF_RANGE'] as const;
+
+export type PaymentReview = typeof paymentReviews[number];
 type Obligation = {
   id: string;
-  status: 'UNPAID';
+  status: typeof paymentStatuses[number];
   quote_version: string;
   terms_sha256: string;
   deposit_terms_version: string;
@@ -13,6 +21,11 @@ type Obligation = {
   amount_minor: number;
   percent: number | null;
   rounding_version: 'HALF_UP_V1' | null;
+  received_minor: number;
+  credited_minor: number;
+  overpaid_minor: number;
+  refunded_minor: number;
+  payment_review: PaymentReview | null;
 } & (
   | {price_minor: number; price_range: null}
   | {price_minor: null; price_range: {authority: 'PROVISIONAL'; lower_minor: number; upper_minor: number}}
@@ -30,6 +43,36 @@ export type HoldPayment = {
 type Hold = {hold_id: string; allocation_id: string};
 const validMoney = (value: unknown) => integer(value, 1, 100000000000);
 
+type ReconciliationReview = {
+  id: string;
+  amount_minor: number;
+  currency: string;
+  reason: 'UNBOUND_PAYMENT';
+};
+export type PaymentReconciliationPage = {
+  items: ReconciliationReview[];
+  next_cursor: string | null;
+};
+
+function parseReconciliationReviews(value: unknown, cursor: string | null): PaymentReconciliationPage {
+  const page = object(value, ['items', 'next_cursor']);
+  if (!Array.isArray(page.items) || page.items.length > 50) return invalid();
+  const items = page.items.map(raw => {
+    const item = object(raw, ['id', 'amount_minor', 'currency', 'reason']);
+    if (!uuid(item.id) || !integer(item.amount_minor, 1, 9_999_999_999_999) ||
+        typeof item.currency !== 'string' || !/^[A-Z]{3}$/.test(item.currency) ||
+        item.reason !== 'UNBOUND_PAYMENT') return invalid();
+    return item as ReconciliationReview;
+  });
+  let before = cursor;
+  for (const {id} of items) {
+    if (before !== null && id >= before) return invalid();
+    before = id;
+  }
+  if (page.next_cursor !== null && (items.length !== 50 || page.next_cursor !== before)) return invalid();
+  return {items, next_cursor: page.next_cursor as string | null};
+}
+
 export function parseHoldPayment(value: unknown, hold: Hold): HoldPayment {
   const view = object(value, ['hold_id', 'allocation_id', 'expires_at', 'hold_status', 'requires_prepayment', 'obligation']);
   if (view.hold_id !== hold.hold_id || view.allocation_id !== hold.allocation_id || !instant(view.expires_at) ||
@@ -38,8 +81,12 @@ export function parseHoldPayment(value: unknown, hold: Hold): HoldPayment {
   if (view.obligation === null) return view as HoldPayment;
 
   const payment = object(view.obligation, ['id', 'status', 'quote_version', 'terms_sha256', 'deposit_terms_version',
-    'acceptance_id', 'currency', 'price_minor', 'price_range', 'mode', 'amount_minor', 'percent', 'rounding_version']);
-  if (!view.requires_prepayment || !uuid(payment.id) || payment.status !== 'UNPAID' ||
+    'acceptance_id', 'currency', 'price_minor', 'price_range', 'mode', 'amount_minor', 'percent', 'rounding_version',
+    'received_minor', 'credited_minor', 'overpaid_minor', 'refunded_minor', 'payment_review']);
+  if (!view.requires_prepayment || !uuid(payment.id) || !paymentStatuses.some(status => status === payment.status) ||
+      ![payment.received_minor, payment.credited_minor, payment.overpaid_minor, payment.refunded_minor]
+        .every(value => integer(value, 0, Number.MAX_SAFE_INTEGER)) ||
+      (payment.payment_review !== null && !paymentReviews.some(reason => reason === payment.payment_review)) ||
       !uuid(payment.deposit_terms_version) || !uuid(payment.acceptance_id) ||
       typeof payment.quote_version !== 'string' || !/^[1-9]\d{0,18}$/.test(payment.quote_version) ||
       typeof payment.terms_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(payment.terms_sha256) ||
@@ -86,6 +133,11 @@ function parseCheckout(value: unknown, hold: Hold, opening: boolean): Checkout |
 }
 
 export const clientPaymentsApi = {
+  async reconciliationReviews({workspace, business}: BusinessScope, cursor: string | null, signal: AbortSignal) {
+    const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+    const result = await schedulingRequest(`${businessPath(workspace, business)}/payment-reconciliation-reviews${query}`, signal);
+    return parseReconciliationReviews(result, cursor);
+  },
   async checkout(scope: SchedulingScope, hold: Hold, signal: AbortSignal) {
     const query = new URLSearchParams({...sessionReferences(scope), hold_id: hold.hold_id});
     return parseCheckout(await schedulingRequest(`${sessionPath(scope)}/payment-checkout?${query}`, signal), hold, false);

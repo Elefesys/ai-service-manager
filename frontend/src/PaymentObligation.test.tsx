@@ -30,6 +30,7 @@ test('shows the original 99 kopecks and the bank card minimum without issuing a 
         deposit_terms_version: id(14), acceptance_id: id(15), currency: 'RUB',
         price_minor: 400000, price_range: null, mode: 'FIXED_DEPOSIT', amount_minor: 99,
         percent: null, rounding_version: null,
+        received_minor: 0, credited_minor: 0, overpaid_minor: 0, refunded_minor: 0, payment_review: null,
       },
     },
   ));

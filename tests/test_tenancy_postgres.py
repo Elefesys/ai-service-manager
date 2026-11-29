@@ -511,6 +511,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             expected_tables.add("service_requests")
         if revision in {
@@ -528,6 +529,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             expected_tables.add("service_assessments")
         if revision in {
@@ -544,6 +546,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             expected_tables.add("price_calculations")
         if revision in {
@@ -559,6 +562,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             expected_tables.update(("approval_requests", "owner_decisions"))
         if revision in {
@@ -573,6 +577,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             expected_tables.add("quotes")
         if revision in {
@@ -586,9 +591,10 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             expected_tables.update(("quote_acceptances", "service_orders", "service_sessions"))
-        if revision in {"0032", "0033", "0034", "0035", "0036", "0037", "0038", "0039"}:
+        if revision in {"0032", "0033", "0034", "0035", "0036", "0037", "0038", "0039", "0040"}:
             expected_tables.update(
                 (
                     "scheduling_resources",
@@ -598,7 +604,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                     "scheduling_policy_activations",
                 )
             )
-        if revision in {"0033", "0034", "0035", "0036", "0037", "0038", "0039"}:
+        if revision in {"0033", "0034", "0035", "0036", "0037", "0038", "0039", "0040"}:
             expected_tables.update(
                 (
                     "availability_offers",
@@ -607,12 +613,14 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                     "resource_allocations",
                 )
             )
-        if revision in {"0034", "0035", "0036", "0037", "0038", "0039"}:
+        if revision in {"0034", "0035", "0036", "0037", "0038", "0039", "0040"}:
             expected_tables.add("appointments")
-        if revision in {"0038", "0039"}:
+        if revision in {"0038", "0039", "0040"}:
             expected_tables.add("payment_obligations")
-        if revision == "0039":
+        if revision in {"0039", "0040"}:
             expected_tables.add("payment_checkout_attempts")
+        if revision == "0040":
+            expected_tables.add("payment_movements")
         assert {row["tablename"] for row in tables} == expected_tables
         assert all(row["tableowner"] == "asm_migrator" and row["rowsecurity"] for row in tables)
         for table in TABLES:
@@ -879,6 +887,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             native_profiles = {
                 "platform.human_context_hash(text,text[])": (True, False),
@@ -961,6 +970,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             "0037",
             "0038",
             "0039",
+            "0040",
         }:
             from scripts import native_context_db_catalog as catalog
 
@@ -994,6 +1004,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                 "0037",
                 "0038",
                 "0039",
+                "0040",
             }:
                 for signature, function in source["functions"].items():
                     if (
@@ -1023,6 +1034,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                                 "0037",
                                 "0038",
                                 "0039",
+                                "0040",
                             }
                             and signature.startswith("platform.knowledge_")
                         )
@@ -1048,6 +1060,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                                 "0037",
                                 "0038",
                                 "0039",
+                                "0040",
                             }
                             and (
                                 signature.startswith("platform.portfolio_")
@@ -1074,6 +1087,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                                 "0037",
                                 "0038",
                                 "0039",
+                                "0040",
                             }
                             and signature.startswith(("platform.intake_", "platform.duration_"))
                         )
@@ -1094,6 +1108,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             "0037",
                             "0038",
                             "0039",
+                            "0040",
                         }
                         and signature.startswith("platform.service_request_")
                         or revision
@@ -1112,6 +1127,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             "0037",
                             "0038",
                             "0039",
+                            "0040",
                         }
                         and signature.startswith("platform.service_assessment_")
                         or revision
@@ -1129,6 +1145,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             "0037",
                             "0038",
                             "0039",
+                            "0040",
                         }
                         and signature.startswith("platform.price_")
                         or revision
@@ -1145,6 +1162,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             "0037",
                             "0038",
                             "0039",
+                            "0040",
                         }
                         and signature.startswith(("platform.approval_", "platform.owner_decision_"))
                         or revision
@@ -1160,6 +1178,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             "0037",
                             "0038",
                             "0039",
+                            "0040",
                         }
                         and signature.startswith("platform.quote_")
                         or revision
@@ -1174,17 +1193,31 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             "0037",
                             "0038",
                             "0039",
+                            "0040",
                         }
                         and signature == "platform.telegram_ingest_own_text(text,jsonb,uuid)"
                         or revision
-                        in {"0031", "0032", "0033", "0034", "0035", "0036", "0037", "0038", "0039"}
+                        in {
+                            "0031",
+                            "0032",
+                            "0033",
+                            "0034",
+                            "0035",
+                            "0036",
+                            "0037",
+                            "0038",
+                            "0039",
+                            "0040",
+                        }
                         and signature.startswith("platform.service_intent_")
                         or revision
-                        in {"0032", "0033", "0034", "0035", "0036", "0037", "0038", "0039"}
+                        in {"0032", "0033", "0034", "0035", "0036", "0037", "0038", "0039", "0040"}
                         and signature.startswith("platform.scheduling_")
-                        or revision == "0039"
+                        or revision in {"0039", "0040"}
                         and signature.startswith("platform.payment_checkout_")
-                        or revision in {"0038", "0039"}
+                        or revision == "0040"
+                        and signature.startswith("platform.payment_reconciliation_")
+                        or revision in {"0038", "0039", "0040"}
                         and signature.startswith(
                             ("platform.payment_obligation_", "platform.percent_prepayment_")
                         )

@@ -148,6 +148,14 @@ async def setup_messaging(password):
                 ).scalar_one()
                 if initialized != "CREATED":
                     raise ProvisioningError("Fresh messaging billing required")
+                if preset == "knowledge":
+                    await connection.execute(
+                        text(
+                            "INSERT INTO app.businesses(workspace_id,id,name) "
+                            "VALUES(:ws,uuidv7(),'Synthetic reconciliation comparison')"
+                        ),
+                        {"ws": ws},
+                    )
                 for index in range(27 if preset == "pagination" else 1):
                     params = {
                         "ws": ws,
@@ -374,12 +382,12 @@ async def native_policy(connection, params, preset, operation, source_tree):
         .one()
     )
     installed = (
-        await connection.execute(text("SELECT platform.payment_checkout_schema_profile()"))
+        await connection.execute(text("SELECT platform.payment_reconciliation_schema_profile()"))
     ).scalar_one()
     if (
         not isinstance(installed, dict)
         or set(installed) != {"schema_revision", "valid", "profile_sha256"}
-        or installed["schema_revision"] != "0039"
+        or installed["schema_revision"] != "0040"
         or installed["valid"] is not True
         or not isinstance(installed["profile_sha256"], str)
         or re.fullmatch("[0-9a-f]{64}", installed["profile_sha256"]) is None
@@ -393,7 +401,7 @@ async def native_policy(connection, params, preset, operation, source_tree):
     # no old writers are started by it. This is not an operator drain probe.
     profile = dict(
         source_tree=source_tree,
-        schema_revision="0039",
+        schema_revision="0040",
         profile_sha256=installed["profile_sha256"],
         drain_confirmed=True,
     )

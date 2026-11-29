@@ -39,14 +39,14 @@ function intakeChildFailure(error:unknown,operation:FixtureOperation,journey:Int
  return new Error(`E2E_INTAKE_RUNTIME_REFUSED:exit=${exit};${request};${diagnostic?.slice(prefix.length)??`diagnostic=UNAVAILABLE;timeout=${timeout}`}`);
 }
 
-async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver', since?: string) {
+async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver' | 'checkout-reconcile' | 'checkout-reconcile-repeat', {since, payment}: {since?: string; payment?: string} = {}) {
   const envFile = process.env.ASM_BROWSER_ENV_FILE;
   if (!envFile) throw new Error('E2E_CHECKOUT_RUNTIME_REQUIRED');
   const args = ['compose', '--env-file', envFile, '-f', 'compose.yaml', '-f', 'compose.browser.yaml',
     '--profile', 'browser', 'run', '--no-deps', '--rm', '-T', '--user', `${process.getuid!()}:${process.getgid!()}`,
     'browser-runtime', 'python', 'scripts/m2_4_browser_worker.py', '--preset', 'knowledge', '--action', action,
     '--checkout-scope', owner.workspace_id, owner.business_id, owner.user_account_id,
-    ...(since ? ['--checkout-since', since] : [])];
+    ...(since ? ['--checkout-since', since] : []), ...(payment ? ['--checkout-payment', payment] : [])];
   try {
     const result = await promisify(execFile)('docker', args,
       {cwd: resolve(process.cwd(), '..'), timeout: 30_000, maxBuffer: 16_384});
@@ -2590,8 +2590,8 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
   await Promise.all([openCalendar(ownerTab), openCalendar(otherTab)]);
   const since = new Date().toISOString();
   const held = await choose<{hold_id: string; allocation_id: string; expires_at: string}>(b, '13:00');
-  const proof = await checkoutFixture('checkout-deliver', since);
-  expect(proof).toEqual({provider_post: 1, objects: 1, delivered: 1, link: 'masked'});
+  const proof = await checkoutFixture('checkout-deliver', {since});
+  expect(proof).toEqual({provider_post: 1, objects: 1, delivered: 1, link: 'masked', payment_id: expect.any(String)});
   await Promise.all([selectDay(ownerTab, day), selectDay(otherTab, day)]);
   const dayBefore = await getDay(ownerTab);
   expect(dayBefore.timezone).toBe(timezone);
@@ -2672,6 +2672,25 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
   } finally {
     await returnTab.close();
   }
+  const receipt = await checkoutFixture('checkout-reconcile', {payment: proof.payment_id});
+  expect(receipt).toEqual({verification_get: 1, provider_post: 0, delivered: 0});
+  await ownerTab.reload();
+  await openCalendar(ownerTab);
+  await selectDay(ownerTab, day);
+  await checkWork(ownerTab, b, held.hold_id, 'HELD');
+  await expect(paymentPanel).toHaveAttribute('data-obligation-id', obligation!);
+  await expect(paymentPanel).toHaveAttribute('data-payment-status', 'PAID');
+  await expect(paymentPanel).toContainText('Получено 500 ₽');
+  await expect(paymentPanel.locator('time')).toHaveAttribute('datetime', holdDeadline!);
+  await expect(checkoutStatus).toHaveAttribute('data-attempt-id', attemptId!);
+  expect((await getDay(ownerTab)).entries).toEqual(dayBefore.entries);
+  const receiptImage = `m8-2a-${info.project.name}.png`;
+  const receiptPath = process.env.ASM_BROWSER_REPORT_DIR
+    ? resolve(process.env.ASM_BROWSER_REPORT_DIR, receiptImage) : info.outputPath(receiptImage);
+  await current(ownerTab).screenshot({path: receiptPath});
+  await info.attach(receiptImage, {path: receiptPath, contentType: 'image/png'});
+  console.log('M8.2A P3 Chromium', JSON.stringify({viewport: info.project.name, payment: proof.payment_id,
+    hold: held.hold_id, obligation, deadline: holdDeadline, received_minor: 50000, ...receipt, new_appointments: 0}));
   await checkWork(ownerTab, a, first.appointment_id, 'CONFIRMED');
 
   async function postThrough(tab: Page, path: string, trigger: () => Promise<unknown>, status = 200) {
@@ -2807,7 +2826,7 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
   expect(sentAfter.filter(id => !sentBefore.includes(id))).toHaveLength(1);
   expect(paymentRequests.filter(request => request.method() === 'POST')).toHaveLength(0);
   await expect(paymentPanel).toHaveAttribute('data-obligation-id', obligation!);
-  await expect(paymentPanel).toContainText('оплата ещё не получена');
+  await expect(paymentPanel).toContainText('Получено 500 ₽');
   await expect(paymentPanel.locator('time')).toHaveCount(0);
   console.log('M8.1A P1 Chromium ' + info.project.name + ' ' + JSON.stringify({
     hold: held.hold_id, allocation: held.allocation_id, quote: b.refs.quote_id, order: b.refs.order_id,
@@ -2825,6 +2844,47 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
     activeAfterCancellation: afterCancellation.entries.map(entry => entry.kind),
     historyAfterExpiry: expired.history.map(entry => entry.booking.outcome), newOutbound: sentAfter.length - sentBefore.length,
   }));
+
+  const reviewPath = '/payment-reconciliation-reviews';
+  const firstReviews = await ownerTab.request.get(businessPath + reviewPath);
+  expect(firstReviews.status()).toBe(200);
+  const beforeReview = await firstReviews.json() as {items: {id: string}[]; next_cursor: string | null};
+  expect(beforeReview.items.length).toBeLessThanOrEqual(1);
+  const unboundPayment = '90cdb7f3-8d31-4555-a0c0-9d8256046b33';
+  const firstDelivery = beforeReview.items.length === 0;
+  const verification = await checkoutFixture(firstDelivery ? 'checkout-reconcile' : 'checkout-reconcile-repeat', {payment: unboundPayment});
+  expect(verification).toEqual({verification_get: Number(firstDelivery), provider_post: 0, delivered: 0});
+  const verifiedReviews = await ownerTab.request.get(businessPath + reviewPath);
+  expect(verifiedReviews.status()).toBe(200);
+  const verifiedReview = await verifiedReviews.json();
+  expect(verifiedReview).toEqual({
+    items: [{id: expect.any(String), amount_minor: 50000, currency: 'RUB', reason: 'UNBOUND_PAYMENT'}],
+    next_cursor: null,
+  });
+  const reviewReplay = await checkoutFixture('checkout-reconcile-repeat', {payment: unboundPayment});
+  expect(reviewReplay).toEqual({verification_get: 0, provider_post: 0, delivered: 0});
+  expect(await (await ownerTab.request.get(businessPath + reviewPath)).json()).toEqual(verifiedReview);
+  expect(await outgoing()).toEqual(sentAfter);
+  expect((await getDay(ownerTab)).entries).toEqual(expired.entries);
+
+  await ownerTab.reload();
+  await openWorkspace(ownerTab);
+  await ownerTab.getByRole('button', {name: /Synthetic business/}).click();
+  await expect(ownerTab.getByText('Выберите диалог.', {exact: true})).toBeVisible();
+  const reviewPanel = ownerTab.getByRole('region', {name: 'Поступления на разбор', exact: true});
+  await expect(reviewPanel.getByText('500 ₽', {exact: true})).toHaveCount(1);
+  await expect(reviewPanel.getByText('Платёж получен, заказ не определён', {exact: true})).toBeVisible();
+  expect(await ownerTab.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const reviewImage = `m8-2a-r1-${info.project.name}.png`;
+  const reviewImagePath = process.env.ASM_BROWSER_REPORT_DIR
+    ? resolve(process.env.ASM_BROWSER_REPORT_DIR, reviewImage) : info.outputPath(reviewImage);
+  await reviewPanel.screenshot({path: reviewImagePath});
+  await info.attach(reviewImage, {path: reviewImagePath, contentType: 'image/png'});
+  await ownerTab.getByRole('button', {name: /Synthetic reconciliation comparison/}).click();
+  await expect(reviewPanel.getByText('500 ₽', {exact: true})).toHaveCount(0);
+  await expect(reviewPanel.getByText('Поступлений на разбор нет.', {exact: true})).toBeVisible();
+  console.log('M8.2A-R1 Chromium', JSON.stringify({viewport: info.project.name, payment: unboundPayment,
+    review: verifiedReview.items[0], review_rows: 1, verification, replay: reviewReplay, peer_business_rows: 0}));
 });
 
 function rowTime(booking: Booking | null) {

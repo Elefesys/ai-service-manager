@@ -160,6 +160,8 @@ async def test_initializer_conflict_has_no_catalog_or_workspace_side_effects(eng
                             "platform.scheduling_command_receipts",
                             "app.appointments",
                             "app.reservation_holds",
+                            "app.payment_movements",
+                            "platform.payment_reconciliation_inbox",
                             "app.payment_checkout_attempts",
                             "platform.payment_checkout_receipts",
                             "platform.payment_checkout_test_shops",

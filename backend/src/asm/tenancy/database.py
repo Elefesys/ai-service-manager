@@ -467,6 +467,14 @@ class TenantUnitOfWork:
             },
         )
 
+    async def payment_reconciliation_reviews_owner(
+        self, business: UUID, cursor: UUID | None
+    ) -> Any:
+        return await self._service_request_execute(
+            "SELECT platform.payment_reconciliation_reviews_owner(:business,:cursor)",
+            {"business": business, "cursor": cursor},
+        )
+
     async def payment_checkout_owner(
         self, selection: dict[str, object], hold: UUID, key: str | None, replace: UUID | None
     ) -> Any:

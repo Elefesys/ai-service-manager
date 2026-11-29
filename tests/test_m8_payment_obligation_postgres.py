@@ -76,6 +76,14 @@ async def worker_reply(h, worker, phrase):
     return reply.model_dump(mode="json", exclude_none=True) if reply else None
 
 
+async def open_0038(h, work, hold, key):
+    # The historical SQL view predates the required receipt totals in the current API.
+    async with owner_unit(h) as unit:
+        return await unit.payment_obligation_owner(
+            work.selection.model_dump(mode="json"), UUID(hold.hold_id), key
+        )
+
+
 @pytest.mark.parametrize(
     "mode,price,deposit,percent,expected,label",
     [
@@ -364,9 +372,8 @@ async def test_p1_upgrade_preserves_0037_agreements_holds_and_none_appointment(s
             await post_open(auth, token, work, hold.hold_id, "clarify"), 409, "NEEDS_CLARIFICATION"
         )
     assert await money_counts(h) == {"obligations": 0, "receipts": 0}
-    result = await post_open(auth, token, exact, live[0][1].hold_id, "legacy-exact")
-    assert result.status_code == 200
-    payment = inspect_open(result.json(), exact, live[0][1], amount=5_000, price=100_000)
+    result = await open_0038(h, exact, live[0][1], "legacy-exact")
+    payment = inspect_open(result, exact, live[0][1], amount=5_000, price=100_000)
     assert payment["percent"] == 5 and payment["rounding_version"] is None
     assert await legacy_facts(h) == before
 
@@ -381,7 +388,7 @@ async def test_p1_upgrade_preserves_0037_agreements_holds_and_none_appointment(s
         "upgrade",
         revision="0038",
         none=before_booking["booking"],
-        exact=result.json(),
+        exact=result,
         clarification=[work.proof() | {"hold": hold.hold_id} for work, hold in live[1:]],
         counts=await money_counts(h),
         none_money=0,
@@ -470,9 +477,8 @@ async def test_r1_sent_percent_quote_after_upgrade(scheduling_pg, auth, case, pr
     assert await counts(h) == (1, 1, 1)
     work = Work(url, agreement)
     hold = await hold_work(h, work, await prepare_day(h, auth, token, work))
-    response = await post_open(auth, token, work, hold.hold_id, "sent-before-upgrade")
-    assert response.status_code == 200, response.text
-    payment = inspect_open(response.json(), work, hold, amount=amount, price=price_minor)
+    response = await open_0038(h, work, hold, "sent-before-upgrade")
+    payment = inspect_open(response, work, hold, amount=amount, price=price_minor)
     assert payment["rounding_version"] == rounding
     charges = await money_counts(h)
     assert charges == {"obligations": 1, "receipts": 1}
@@ -480,7 +486,7 @@ async def test_r1_sent_percent_quote_after_upgrade(scheduling_pg, auth, case, pr
         f"r1-sent-{case}-opened",
         **work.proof(),
         worker_reply=accepted,
-        hold=response.json(),
+        hold=response,
         counts=charges,
         acceptances=1,
         orders=1,
@@ -548,13 +554,12 @@ async def test_r2_owner_replay_preserves_sent_percent_quote(scheduling_pg, auth,
     assert agreement["quote"] == old
     work = Work(url, agreement)
     hold = await hold_work(h, work, await prepare_day(h, auth, token, work))
-    opened = await post_open(auth, token, work, hold.hold_id, "replayed-legacy-percent")
-    assert opened.status_code == 200, opened.text
-    payment = inspect_open(opened.json(), work, hold, amount=5_000, price=100_000)
+    opened = await open_0038(h, work, hold, "replayed-legacy-percent")
+    payment = inspect_open(opened, work, hold, amount=5_000, price=100_000)
     assert payment["percent"] == 5 and payment["rounding_version"] is None
     charges = await money_counts(h)
     assert charges == {"obligations": 1, "receipts": 1}
-    proof(f"r2-{command}-opened", hold=opened.json(), counts=charges)
+    proof(f"r2-{command}-opened", hold=opened, counts=charges)
 
 
 @pytest.mark.parametrize(

@@ -42,11 +42,12 @@ async def scheduling_pg(approval_pg):
         if revision == "0038":
             from test_m2_1_schema_postgres import _migrate
 
-            await _migrate("upgrade", "0039")
+            await _migrate("upgrade", "0040")
         async with approval_pg.migrator.begin() as connection:
             await connection.execute(
                 text(
-                    "TRUNCATE platform.payment_checkout_receipts,app.payment_checkout_attempts,"
+                    "TRUNCATE platform.payment_reconciliation_inbox,app.payment_movements,"
+                    "platform.payment_checkout_receipts,app.payment_checkout_attempts,"
                     "platform.payment_checkout_test_shops,platform.payment_obligation_receipts,"
                     "app.payment_obligations,"
                     "platform.scheduling_chat_codes,platform.scheduling_turn_actions,"

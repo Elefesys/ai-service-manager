@@ -2,9 +2,13 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.1B IN_PROGRESS · C7 · 2026-11-28
+## CURRENT — M8.2A IN_PROGRESS · C7 · 2026-11-29
 
-Одна активная выдача — ссылка на предоплату за выбранное время. Для первого показа клиент получает ссылку на 500 ₽ в своём диалоге. Повтор возвращает ту же попытку, а после истечения Hold отложенное сообщение со ссылкой не уходит. Ветка `c7/m8-1b-hosted-checkout`, база `main` `e35e99a4df570d47b2af7b99ddf96e2f75eb849f`, миграция `0039_payment_checkout_attempts.py` поверх `0038`. Ведущий C7, доставка C3, C6 по необходимости. [Поручение P2](tasks/M8_HANDOFF.md#m8-1b) · [Пути](tasks/M8_HANDOFF.md#m8-1b-paths) · [Инструкция для тестового магазина](tasks/M8_HANDOFF.md#m8-1b-test-shop).
+Единственная активная задача — проверка уведомлений ЮKassa, учёт подтверждённых поступлений и сверка открытых попыток в synthetic LOCAL/TEST. C7 ведёт, C2 отвечает за БД. База `main` `9f0529737d5f6924f00c1697af2d0683b26ba586`, ветка `c7/m8-2a-payment-reconciliation`, миграция `migrations/versions/0040_payment_reconciliation.py` поверх `0039`. В первом показе мастер видит полученные 500 ₽ по исходному удержанию. При повторе того же платежа сумма сохраняется, второй подтверждённый платёж виден отдельно. Новых Appointment на этом шаге — 0. [Поручение и критерии](tasks/M8_HANDOFF.md#m8-2a) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2a-paths).
+
+## История — M8.1B INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-29
+
+PR #74 слит на `9f0529737d5f6924f00c1697af2d0683b26ba586`. Родители — `e35e99a4df570d47b2af7b99ddf96e2f75eb849f` и принятый `044b92475fc9d685ec3950c44fa7911443ef3508`. Дерево `b12838d55099a91fb6a096e96b42c98d67ba0c7e` совпало с кандидатом. Отдельный `push/main` прошёл 12/12 с первой попытки. В `foundation` прошли все 6 сценариев R2. В `m4-runtime-db` проверены каталог и готовность `0039`. C8 закрыл `C8-M8.1B-01`. В двух чатах доставлено по одной ссылке на 500 ₽ со своим сроком удержания. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/74#pullrequestreview-6100749834) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46208233416) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/46208233416/artifacts/15289026487).
 
 ## История — M8.1A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-28
 

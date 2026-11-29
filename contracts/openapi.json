@@ -9043,6 +9043,12 @@
             "title": "Amount Minor",
             "type": "integer"
           },
+          "credited_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Credited Minor",
+            "type": "integer"
+          },
           "currency": {
             "const": "RUB",
             "title": "Currency",
@@ -9068,6 +9074,40 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "overpaid_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Overpaid Minor",
+            "type": "integer"
+          },
+          "payment_review": {
+            "anyOf": [
+              {
+                "enum": [
+                  "GET_UNAVAILABLE",
+                  "ID_MISMATCH",
+                  "MERCHANT_MISMATCH",
+                  "MODE_MISMATCH",
+                  "CURRENCY_MISMATCH",
+                  "AMOUNT_MISMATCH",
+                  "UNBOUND_PAYMENT",
+                  "BINDING_CONFLICT",
+                  "UNCONFIRMED_PAYMENT",
+                  "UNKNOWN_PAYMENT",
+                  "PAYMENT_UNVERIFIED",
+                  "REFUND_MISMATCH",
+                  "INVALID_OBJECT",
+                  "OVERPAYMENT",
+                  "TOTAL_OUT_OF_RANGE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Review"
           },
           "percent": {
             "anyOf": [
@@ -9112,6 +9152,18 @@
             "title": "Quote Version",
             "type": "string"
           },
+          "received_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Received Minor",
+            "type": "integer"
+          },
+          "refunded_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Refunded Minor",
+            "type": "integer"
+          },
           "rounding_version": {
             "anyOf": [
               {
@@ -9125,7 +9177,12 @@
             "title": "Rounding Version"
           },
           "status": {
-            "const": "UNPAID",
+            "enum": [
+              "UNPAID",
+              "CHECKING",
+              "PAID",
+              "REVIEW"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -9148,9 +9205,46 @@
           "mode",
           "amount_minor",
           "percent",
-          "rounding_version"
+          "rounding_version",
+          "received_minor",
+          "credited_minor",
+          "overpaid_minor",
+          "refunded_minor",
+          "payment_review"
         ],
         "title": "PaymentObligation",
+        "type": "object"
+      },
+      "PaymentReconciliationReviews": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnboundPaymentReview"
+            },
+            "maxItems": 50,
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "PaymentReconciliationReviews",
         "type": "object"
       },
       "PendingPurge": {
@@ -13250,6 +13344,41 @@
           "busy_end"
         ],
         "title": "TimeWindow",
+        "type": "object"
+      },
+      "UnboundPaymentReview": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "const": "UNBOUND_PAYMENT",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount_minor",
+          "currency",
+          "reason"
+        ],
+        "title": "UnboundPaymentReview",
         "type": "object"
       },
       "UnsupportedPreview": {
@@ -21050,6 +21179,79 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/businesses/{business_id}/payment-reconciliation-reviews": {
+      "get": {
+        "operationId": "read_payment_reconciliation_reviews_api_v1_workspaces__workspace_id__businesses__business_id__payment_reconciliation_reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentReconciliationReviews"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Payment Reconciliation Reviews",
+        "tags": [
+          "client-payments"
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/businesses/{business_id}/portfolio": {
       "get": {
         "operationId": "state_api_v1_workspaces__workspace_id__businesses__business_id__portfolio_get",
@@ -28041,6 +28243,44 @@
           }
         },
         "summary": "Telegram Webhook"
+      }
+    },
+    "/webhooks/yookassa/test/{shop_id}": {
+      "post": {
+        "operationId": "yookassa_notification_webhooks_yookassa_test__shop_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shop_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]{1,20}$",
+              "title": "Shop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Source or TEST shop not admitted"
+          },
+          "413": {
+            "description": "Notification too large"
+          },
+          "415": {
+            "description": "Unsupported notification format"
+          },
+          "422": {
+            "description": "Unsupported event or invalid notification"
+          },
+          "503": {
+            "description": "Durable receipt unavailable"
+          }
+        },
+        "summary": "Yookassa Notification"
       }
     }
   }

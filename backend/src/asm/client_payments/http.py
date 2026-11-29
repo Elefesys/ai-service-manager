@@ -1,4 +1,4 @@
-"""Owner Console access to an accepted prepayment obligation."""
+"""Owner Console access to accepted prepayments and payment reconciliation."""
 
 from typing import Annotated, Literal
 from uuid import UUID
@@ -24,9 +24,29 @@ class HoldReferences(SessionReferences):
     hold_id: CanonicalUUID
 
 
+PaymentTotal = Annotated[int, Field(ge=0, le=9007199254740991)]
+PaymentReview = Literal[
+    "GET_UNAVAILABLE",
+    "ID_MISMATCH",
+    "MERCHANT_MISMATCH",
+    "MODE_MISMATCH",
+    "CURRENCY_MISMATCH",
+    "AMOUNT_MISMATCH",
+    "UNBOUND_PAYMENT",
+    "BINDING_CONFLICT",
+    "UNCONFIRMED_PAYMENT",
+    "UNKNOWN_PAYMENT",
+    "PAYMENT_UNVERIFIED",
+    "REFUND_MISMATCH",
+    "INVALID_OBJECT",
+    "OVERPAYMENT",
+    "TOTAL_OUT_OF_RANGE",
+]
+
+
 class PaymentObligation(ConfigurationModel):
     id: CanonicalUUID
-    status: Literal["UNPAID"]
+    status: Literal["UNPAID", "CHECKING", "PAID", "REVIEW"]
     quote_version: PositiveDecimal
     terms_sha256: Digest
     deposit_terms_version: CanonicalUUID
@@ -38,6 +58,11 @@ class PaymentObligation(ConfigurationModel):
     amount_minor: PriceMinor
     percent: Annotated[int, Field(ge=1, le=100)] | None
     rounding_version: Literal["HALF_UP_V1"] | None
+    received_minor: PaymentTotal
+    credited_minor: PaymentTotal
+    overpaid_minor: PaymentTotal
+    refunded_minor: PaymentTotal
+    payment_review: PaymentReview | None
 
 
 class HoldPaymentObligation(ConfigurationModel):
@@ -47,6 +72,22 @@ class HoldPaymentObligation(ConfigurationModel):
     hold_status: Literal["HELD", "EXPIRED", "RELEASED", "CONFIRMED"]
     requires_prepayment: bool
     obligation: PaymentObligation | None
+
+
+class PaymentReviewQuery(ConfigurationModel):
+    cursor: CanonicalUUID | None = None
+
+
+class UnboundPaymentReview(ConfigurationModel):
+    id: CanonicalUUID
+    amount_minor: Annotated[int, Field(ge=1, le=9999999999999)]
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+    reason: Literal["UNBOUND_PAYMENT"]
+
+
+class PaymentReconciliationReviews(ConfigurationModel):
+    items: Annotated[list[UnboundPaymentReview], Field(max_length=50)]
+    next_cursor: CanonicalUUID | None
 
 
 class CheckoutReferences(HoldReferences):
@@ -90,11 +131,34 @@ class OpenCheckout(HoldCheckout):
 
 
 def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSettings) -> None:
-    router = APIRouter(
-        prefix="/api/v1/workspaces/{workspace_id}/businesses/{business_id}"
-        "/intake/conversations/{conversation_id}/service-requests/{request_id}/sessions/{session_id}",
+    business_router = APIRouter(
+        prefix="/api/v1/workspaces/{workspace_id}/businesses/{business_id}",
         tags=["client-payments"],
     )
+    router = APIRouter(
+        prefix="/intake/conversations/{conversation_id}/service-requests/{request_id}/sessions/{session_id}"
+    )
+
+    @business_router.get(
+        "/payment-reconciliation-reviews", response_model=PaymentReconciliationReviews
+    )
+    async def read_payment_reconciliation_reviews(
+        request: Request,
+        response: Response,
+        workspace_id: CanonicalUUID,
+        business_id: CanonicalUUID,
+        query: Annotated[PaymentReviewQuery, Query()],
+    ) -> PaymentReconciliationReviews:
+        check_query(request)
+        token = required_cookie(request, settings)
+        response.headers["Cache-Control"] = "no-store"
+        cursor = UUID(query.cursor) if query.cursor is not None else None
+        async with auth.workspace(token, UUID(workspace_id)) as unit:
+            raw = await unit.payment_reconciliation_reviews_owner(UUID(business_id), cursor)
+            try:
+                return PaymentReconciliationReviews.model_validate(raw)
+            except ValidationError:
+                raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
 
     async def load(
         token: str,
@@ -225,4 +289,5 @@ def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSetti
             except ValidationError:
                 raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
 
-    app.include_router(router)
+    business_router.include_router(router)
+    app.include_router(business_router)

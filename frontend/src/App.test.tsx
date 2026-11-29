@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -280,6 +280,93 @@ describe('Business Console auth', () => {
 describe('Ops shell', () => {
   it('keeps readiness and contains no tenant data', async () => { vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'ok', component: 'database' }))); render(<App pathname="/ops/" />); expect(await screen.findByText('Проверка готовности пройдена')).toBeVisible(); expect(screen.queryByText(uid)).not.toBeInTheDocument(); });
   it('does not accept invalid readiness or offline responses', async () => { vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'invented' }))); render(<App pathname="/ops/" />); expect(await screen.findByText('Сервис недоступен или не готов')).toBeVisible(); });
+});
+
+describe('payment reviews for the selected business', () => {
+  const other = '44444444-4444-4444-8444-444444444444';
+  const anotherWorkspace = '55555555-5555-4555-8555-555555555555';
+  const first = {workspace_id: wid, id: bid, name: 'Мастерская A', status: 'ACTIVE', version: 1, created_at: '2030-01-01T00:00:00Z'};
+  const second = {...first, id: other, name: 'Мастерская B'};
+  const inOtherWorkspace = {...second, workspace_id: anotherWorkspace};
+  const base = (workspace: string) => `/api/v1/workspaces/${workspace}/businesses`;
+  const reviews = (workspace: string, business: string) => `${base(workspace)}/${business}/payment-reconciliation-reviews`;
+  const regionName = {name: 'Поступления на разбор'};
+  const reason = 'Платёж получен, заказ не определён';
+  const empty = 'Поступлений на разбор нет.';
+  const received = (amount_minor: number) => ok({items: [
+    {id: '66666666-6666-4666-8666-666666666666', amount_minor, currency: 'RUB', reason: 'UNBOUND_PAYMENT'},
+  ], next_cursor: null});
+  const noReviews = () => ok({items: [], next_cursor: null});
+
+  function mount(review: (url: string, init: RequestInit) => Response | Promise<Response>, role = 'OWNER') {
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      if (url === '/api/v1/auth/session') return ok({...session(), memberships: [
+        {...session().memberships[0], role},
+        {workspace_id: anotherWorkspace, role: 'OWNER', permissions: []},
+      ]});
+      if (url === base(wid)) return ok({businesses: [first, second]});
+      if (url === base(anotherWorkspace)) return ok({businesses: [inOtherWorkspace]});
+      if (url === `${base(wid)}/${bid}`) return ok(first);
+      if (url === `${base(wid)}/${other}`) return ok(second);
+      if (url === `${base(anotherWorkspace)}/${other}`) return ok(inOtherWorkspace);
+      if (url.endsWith('/payment-reconciliation-reviews')) return review(url, init);
+      return fail(503, 'UNAVAILABLE');
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<App/>);
+    return fetch;
+  }
+
+  it.each(['business', 'workspace'] as const)('reads before selecting a dialog and discards a delayed result from the old %s', async change => {
+    const delayed = deferred<Response>();
+    let firstReads = 0;
+    let lateSignal: AbortSignal | null | undefined;
+    const fetch = mount((url, init) => {
+      if (url !== reviews(wid, bid)) return noReviews();
+      if (++firstReads === 1) return received(50_000);
+      lateSignal = init.signal;
+      return delayed.promise;
+    });
+    const selectFirst = await screen.findByRole('button', {name: /Мастерская A/});
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/payment-reconciliation-reviews'))).toBe(false);
+    expect(screen.queryByRole('region', regionName)).not.toBeInTheDocument();
+    fireEvent.click(selectFirst);
+    const firstRegion = within(await screen.findByRole('region', regionName));
+    expect(await firstRegion.findByText('500 ₽')).toBeVisible();
+    expect(firstRegion.getByRole('listitem')).toHaveTextContent(reason);
+
+    fireEvent.click(screen.getByRole('button', {name: /Мастерская B/}));
+    expect(screen.queryByText('500 ₽')).not.toBeInTheDocument();
+    expect(await screen.findByText(empty)).toBeVisible();
+    fireEvent.click(selectFirst);
+    await waitFor(() => expect(firstReads).toBe(2));
+
+    if (change === 'workspace') {
+      fireEvent.change(screen.getByRole('combobox', {name: 'Workspace'}), {target: {value: anotherWorkspace}});
+      const next = await screen.findByRole('button', {name: /Мастерская B/});
+      fireEvent.click(next);
+    } else {
+      fireEvent.click(screen.getByRole('button', {name: /Мастерская B/}));
+    }
+    await screen.findByText(empty);
+    await act(async () => { delayed.resolve(received(99_000)); await delayed.promise; });
+    expect(lateSignal?.aborted).toBe(true);
+    expect(screen.getByText(empty)).toBeVisible();
+    expect(screen.queryByText('990 ₽')).not.toBeInTheDocument();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    const last = change === 'workspace' ? reviews(anotherWorkspace, other) : reviews(wid, other);
+    const requests = fetch.mock.calls.filter(([url]) => url.endsWith('/payment-reconciliation-reviews'));
+    expect(requests.map(([url]) => url)).toEqual([reviews(wid, bid), reviews(wid, other), reviews(wid, bid), last]);
+    expect(requests.every(([, init]) => (init.method ?? 'GET') === 'GET' && init.cache === 'no-store')).toBe(true);
+  });
+
+  it('keeps the review block and request unavailable to a non-owner', async () => {
+    const fetch = mount(() => received(50_000), 'ADMIN');
+    fireEvent.click(await screen.findByRole('button', {name: /Мастерская A/}));
+    await screen.findByRole('heading', {name: 'Мастерская A'});
+    expect(screen.queryByRole('region', regionName)).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/payment-reconciliation-reviews'))).toBe(false);
+  });
 });
 
 import { messagingApi, type Conversation } from './messaging-api';

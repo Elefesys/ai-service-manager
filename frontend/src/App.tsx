@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, Business, Session } from './api';
 import { BillingPanel } from './BillingPanel';
 import { ConfigurationPanel } from './ConfigurationPanel';
@@ -8,6 +8,7 @@ import { ReferencePortfolio } from './PortfolioPanel';
 import { MessagingPanel } from './MessagingPanel';
 import { OwnerCalendar } from './OwnerCalendar';
 import { EscalationsPanel } from './EscalationsPanel';
+import { PaymentReconciliationReview } from './PaymentReconciliationReview';
 import { PaymentReturn } from './PaymentReturn';
 import type { ApprovalSelection, EscalationContext } from './escalation-api';
 
@@ -31,7 +32,7 @@ function Console() {
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
   const [selected, setSelected] = useState<Business | null>(null);
   const selectedId = selected?.id;
-  const calendarScope = useMemo(() => selectedId ? {workspace, business: selectedId} : null, [workspace, selectedId]);
+  const businessScope = useMemo(() => selectedId ? {workspace, business: selectedId} : null, [workspace, selectedId]);
   const [recheckingBusiness, setRecheckingBusiness] = useState(false);
   const [ownerDecision, setOwnerDecision] = useState<EscalationContext | null>(null);
   const [commercialApproval,setCommercialApproval] = useState<ApprovalSelection|null>(null);
@@ -203,8 +204,11 @@ function Console() {
     <div hidden={recheckingBusiness}>
     {phase === 'authenticated' && session && <><section className="identity"><div><span className="kicker">ACTIVE SESSION</span><h2>Рабочее пространство</h2><p className="mono">Пользователь {session.user_account_id}</p></div><div className="actions"><button className="secondary" disabled={busy} onClick={() => void rotate()}>Обновить защиту сессии</button><button className="danger" disabled={busy} onClick={() => void finishLogout()}>Выйти</button></div></section><section className="panel"><label htmlFor="workspace">Workspace</label><select id="workspace" value={workspace} onChange={(e) => { businessGeneration.current++; setBusinesses(null); setSelected(null); lastContext.current = { actor: session.user_account_id, workspace: e.target.value }; setError(''); setWorkspace(e.target.value); }}>{session.memberships.map((m) => <option value={m.workspace_id} key={m.workspace_id}>{m.workspace_id} · {m.role}</option>)}</select>{session.memberships.length === 0 && <p className="empty">Нет доступных memberships.</p>}<p className="muted">Сессия действует до: {session.expires_at} (решение об истечении принимает сервер).</p></section>{error && <p className="banner" role="alert">{error}</p>}<section className="panel"><h2>Business</h2>{businesses === null && workspace && <p role="status">Загружаем список…</p>}{businesses?.length === 0 && <p className="empty">В этом Workspace нет доступных Business.</p>}<div className="cards">{businesses?.map((b) => <button className="business" key={b.id} onClick={() => void selectBusiness(b.id)}><strong>{b.name}</strong><span>{b.status} · v{b.version}</span><span className="mono">{b.id}</span></button>)}</div>{selected && <article className="detail"><span className="kicker">DETAIL</span><h3>{selected.name}</h3><dl><dt>Status</dt><dd>{selected.status}</dd><dt>Version</dt><dd>{selected.version}</dd><dt>Business ID</dt><dd className="mono">{selected.id}</dd></dl></article>}</section></>}
     {phase === 'authenticated' && ownerBlocked && <section className="panel alert" role="alert"><h2>Нет доступа к данным владельца</h2><p>Подписка, Audit, переписка, изображения и запросы владельцу скрыты до проверки сессии.</p><button onClick={() => void checkSession(true)}>Проверить доступ заново</button></section>}
-    {calendarScope && ownerSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER') &&
-      <OwnerCalendar key={`${workspace}/${selectedId}`} scope={calendarScope} csrf={ownerSession.csrf_token} expired={expireCalendarSession}/>}
+    {businessScope && ownerSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER') &&
+      <Fragment key={`${workspace}/${selectedId}`}>
+        <PaymentReconciliationReview scope={businessScope} expired={expireCalendarSession}/>
+        <OwnerCalendar scope={businessScope} csrf={ownerSession.csrf_token} expired={expireCalendarSession}/>
+      </Fragment>}
     <ConfigurationPanel session={ownerSession} workspace={workspace} business={selected} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
     <BillingPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
     <EscalationsPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} accepted={setOwnerDecision} approval={commercialApproval?.workspace===workspace?commercialApproval:null} approvalChanged={setCommercialDecision} />

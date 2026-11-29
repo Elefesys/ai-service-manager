@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         SyntheticRuntime,
     )
     from asm.client_payments.checkout import Checkout
+    from asm.client_payments.reconciliation import PaymentReconciliation
     from asm.files.transfer import CleanupSweep, FetchTransfer
     from asm.portfolio.storage import PortfolioCleanupSweep
     from asm.telegram.client import TelegramClient
@@ -52,6 +53,7 @@ class Worker:
         ai: "SyntheticRuntime | PortfolioSyntheticRuntime | PortfolioDeliverySyntheticRuntime | IntakeSyntheticRuntime | ProviderRuntime | None" = None,
         portfolio_delivery: PortfolioDelivery | None = None,
         checkout: "Checkout | None" = None,
+        reconciliation: "PaymentReconciliation | None" = None,
     ) -> None:
         if not 0 < deadline < 30:
             raise MessagingError(Code.INVALID_INPUT)
@@ -73,6 +75,9 @@ class Worker:
         if checkout is not None and checkout.database is not database:
             raise MessagingError(Code.NOT_ALLOWED)
         self.checkout = checkout
+        if reconciliation is not None and reconciliation.database is not database:
+            raise MessagingError(Code.NOT_ALLOWED)
+        self.reconciliation = reconciliation
         self.worker_id = "controlled-" + str(uuid4())
 
     async def _finish(self, permit: SendPermit, outcome: SendOutcome) -> None:
@@ -430,13 +435,15 @@ class Worker:
             if ai_only and self.ai is not None
             else await self.database.claim_job(self.worker_id)
         )
-        if claim is None:
-            return False
         if stop is not None and stop.is_set():
             # No external start; the scheduler can safely reclaim this lease.
             return False
-        await self.execute(claim)
-        return True
+        if claim is not None:
+            await self.execute(claim)
+        if not ai_only and self.reconciliation is not None and (stop is None or not stop.is_set()):
+            reconciled = await self.reconciliation.run_once()
+            return claim is not None or reconciled
+        return claim is not None
 
 
 async def run(
@@ -451,6 +458,7 @@ async def run(
     telegram: "TelegramClient | None" = None,
     ai: "SyntheticRuntime | PortfolioSyntheticRuntime | PortfolioDeliverySyntheticRuntime | IntakeSyntheticRuntime | ProviderRuntime | None" = None,
     checkout: "Checkout | None" = None,
+    reconciliation: "PaymentReconciliation | None" = None,
 ) -> None:
     if role == "worker" and ai is not None:
         async with asyncio.TaskGroup() as group:
@@ -467,6 +475,7 @@ async def run(
                     telegram=telegram,
                     ai=ai,
                     checkout=checkout,
+                    reconciliation=reconciliation,
                 )
             )
         return
@@ -480,6 +489,7 @@ async def run(
         portfolio_cleanup=portfolio_cleanup,
         telegram=telegram,
         checkout=checkout,
+        reconciliation=reconciliation,
     )
 
 
@@ -517,8 +527,17 @@ async def _run(
     telegram: "TelegramClient | None" = None,
     ai: "SyntheticRuntime | PortfolioSyntheticRuntime | PortfolioDeliverySyntheticRuntime | IntakeSyntheticRuntime | ProviderRuntime | None" = None,
     checkout: "Checkout | None" = None,
+    reconciliation: "PaymentReconciliation | None" = None,
 ) -> None:
-    worker = Worker(database, adapter, files=files, telegram=telegram, ai=ai, checkout=checkout)
+    worker = Worker(
+        database,
+        adapter,
+        files=files,
+        telegram=telegram,
+        ai=ai,
+        checkout=checkout,
+        reconciliation=reconciliation,
+    )
     while not stop.is_set():
         try:
             if role == "worker":
