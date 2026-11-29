@@ -579,7 +579,10 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
     await _migrate("downgrade", "0038")
     try:
         hold = await hold_work(h, work, day)
-        before = (await post_open(auth, token, work, hold.hold_id, "0038")).json()
+        async with owner_unit(h) as unit:
+            before = await unit.payment_obligation_owner(
+                work.selection.model_dump(mode="json"), UUID(hold.hold_id), "0038"
+            )
         none = await accept_terms(h, auth, token, "NONE", fixed_price(400_000))
         appointment, _ = await initial_appointment(
             h, none, await offer(h, none, day + timedelta(days=1), "none-before-upgrade")
@@ -588,9 +591,13 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
         async with h.migrator.connect() as connection:
             await assert_schema(connection, "0038", "payment_obligation_schema_profile")
     finally:
-        await _migrate("upgrade", "0039")
+        await _migrate("upgrade", "0040")
     await h.runtime.check()
-    assert (await post_open(auth, token, work, hold.hold_id, "0038")).json() == before
+    current = (await post_open(auth, token, work, hold.hold_id, "0038")).json()
+    before["obligation"].update(
+        received_minor=0, credited_minor=0, overpaid_minor=0, refunded_minor=0, payment_review=None
+    )
+    assert current == before
     assert await owner_booking(auth, none) == none_before
     assert await attempts(h) == []
 
@@ -623,7 +630,7 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
         assert await scalar(h, "SELECT count(*) FROM app.appointments") == 1
         assert await scalar(h, "SELECT count(*) FROM app.payment_obligations") == 1
         proof(
-            "upgrade-0038-0039",
+            "upgrade-0038-0040",
             **sent,
             none_appointment=appointment.appointment_id,
             pg_connections=[p1, p2],

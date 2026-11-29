@@ -24,9 +24,29 @@ class HoldReferences(SessionReferences):
     hold_id: CanonicalUUID
 
 
+PaymentTotal = Annotated[int, Field(ge=0, le=9007199254740991)]
+PaymentReview = Literal[
+    "GET_UNAVAILABLE",
+    "ID_MISMATCH",
+    "MERCHANT_MISMATCH",
+    "MODE_MISMATCH",
+    "CURRENCY_MISMATCH",
+    "AMOUNT_MISMATCH",
+    "UNBOUND_PAYMENT",
+    "BINDING_CONFLICT",
+    "UNCONFIRMED_PAYMENT",
+    "UNKNOWN_PAYMENT",
+    "PAYMENT_UNVERIFIED",
+    "REFUND_MISMATCH",
+    "INVALID_OBJECT",
+    "OVERPAYMENT",
+    "TOTAL_OUT_OF_RANGE",
+]
+
+
 class PaymentObligation(ConfigurationModel):
     id: CanonicalUUID
-    status: Literal["UNPAID"]
+    status: Literal["UNPAID", "CHECKING", "PAID", "REVIEW"]
     quote_version: PositiveDecimal
     terms_sha256: Digest
     deposit_terms_version: CanonicalUUID
@@ -38,6 +58,11 @@ class PaymentObligation(ConfigurationModel):
     amount_minor: PriceMinor
     percent: Annotated[int, Field(ge=1, le=100)] | None
     rounding_version: Literal["HALF_UP_V1"] | None
+    received_minor: PaymentTotal
+    credited_minor: PaymentTotal
+    overpaid_minor: PaymentTotal
+    refunded_minor: PaymentTotal
+    payment_review: PaymentReview | None
 
 
 class HoldPaymentObligation(ConfigurationModel):

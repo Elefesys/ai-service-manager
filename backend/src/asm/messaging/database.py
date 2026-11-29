@@ -48,6 +48,7 @@ from asm.messaging.results import (
     InboxReceipt,
     JobClaim,
     MutationInboxProcessingResult,
+    PaymentReconciliationClaim,
     QuoteSendJobClaim,
     QuoteSendPermit,
     ScanStep,
@@ -557,6 +558,40 @@ class MessagingDatabase:
                 },
             )
             return registered is True
+
+    async def receive_payment_notification(self, shop: str, event: str, object_id: str) -> bool:
+        async with self._transaction() as connection:
+            result = await call(
+                connection,
+                "SELECT platform.payment_reconciliation_receive(:shop,:event,:object_id)",
+                {"shop": shop, "event": event, "object_id": object_id},
+            )
+            return result is True
+
+    async def claim_payment_reconciliation(
+        self, shops: list[str]
+    ) -> PaymentReconciliationClaim | None:
+        async with self._transaction() as connection:
+            result = await call(
+                connection,
+                "SELECT platform.payment_reconciliation_claim(CAST(:shops AS text[]))",
+                {"shops": shops},
+            )
+            return PaymentReconciliationClaim.model_validate(result) if result is not None else None
+
+    async def finish_payment_reconciliation(
+        self, claim: PaymentReconciliationClaim, observation: dict[str, object] | None
+    ) -> None:
+        async with self._transaction() as connection:
+            await call(
+                connection,
+                "SELECT platform.payment_reconciliation_finish(:id,:lease,CAST(:observation AS jsonb))",
+                {
+                    "id": claim.id,
+                    "lease": claim.lease_token,
+                    "observation": json.dumps(observation) if observation is not None else None,
+                },
+            )
 
     async def checkout_provider_begin(
         self, claim: JobClaim, shops: dict[str, str], *, telegram_allowed: bool

@@ -85,6 +85,16 @@ class InboxReceipt(Result):
     accepted_at: datetime
 
 
+class PaymentReconciliationClaim(Result):
+    id: UUID
+    lease_token: UUID = Field(repr=False)
+    workspace_id: UUID
+    business_id: UUID
+    shop_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    kind: Literal["PAYMENT", "REFUND"]
+    object_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+
+
 class JobClaim(Result):
     job_id: UUID
     kind: Literal[

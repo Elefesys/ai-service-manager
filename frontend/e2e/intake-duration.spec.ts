@@ -39,14 +39,14 @@ function intakeChildFailure(error:unknown,operation:FixtureOperation,journey:Int
  return new Error(`E2E_INTAKE_RUNTIME_REFUSED:exit=${exit};${request};${diagnostic?.slice(prefix.length)??`diagnostic=UNAVAILABLE;timeout=${timeout}`}`);
 }
 
-async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver', since?: string) {
+async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver' | 'checkout-reconcile', {since, payment}: {since?: string; payment?: string} = {}) {
   const envFile = process.env.ASM_BROWSER_ENV_FILE;
   if (!envFile) throw new Error('E2E_CHECKOUT_RUNTIME_REQUIRED');
   const args = ['compose', '--env-file', envFile, '-f', 'compose.yaml', '-f', 'compose.browser.yaml',
     '--profile', 'browser', 'run', '--no-deps', '--rm', '-T', '--user', `${process.getuid!()}:${process.getgid!()}`,
     'browser-runtime', 'python', 'scripts/m2_4_browser_worker.py', '--preset', 'knowledge', '--action', action,
     '--checkout-scope', owner.workspace_id, owner.business_id, owner.user_account_id,
-    ...(since ? ['--checkout-since', since] : [])];
+    ...(since ? ['--checkout-since', since] : []), ...(payment ? ['--checkout-payment', payment] : [])];
   try {
     const result = await promisify(execFile)('docker', args,
       {cwd: resolve(process.cwd(), '..'), timeout: 30_000, maxBuffer: 16_384});
@@ -2590,8 +2590,8 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
   await Promise.all([openCalendar(ownerTab), openCalendar(otherTab)]);
   const since = new Date().toISOString();
   const held = await choose<{hold_id: string; allocation_id: string; expires_at: string}>(b, '13:00');
-  const proof = await checkoutFixture('checkout-deliver', since);
-  expect(proof).toEqual({provider_post: 1, objects: 1, delivered: 1, link: 'masked'});
+  const proof = await checkoutFixture('checkout-deliver', {since});
+  expect(proof).toEqual({provider_post: 1, objects: 1, delivered: 1, link: 'masked', payment_id: expect.any(String)});
   await Promise.all([selectDay(ownerTab, day), selectDay(otherTab, day)]);
   const dayBefore = await getDay(ownerTab);
   expect(dayBefore.timezone).toBe(timezone);
@@ -2672,6 +2672,25 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
   } finally {
     await returnTab.close();
   }
+  const receipt = await checkoutFixture('checkout-reconcile', {payment: proof.payment_id});
+  expect(receipt).toEqual({verification_get: 1, provider_post: 0, delivered: 0});
+  await ownerTab.reload();
+  await openCalendar(ownerTab);
+  await selectDay(ownerTab, day);
+  await checkWork(ownerTab, b, held.hold_id, 'HELD');
+  await expect(paymentPanel).toHaveAttribute('data-obligation-id', obligation!);
+  await expect(paymentPanel).toHaveAttribute('data-payment-status', 'PAID');
+  await expect(paymentPanel).toContainText('Получено 500 ₽');
+  await expect(paymentPanel.locator('time')).toHaveAttribute('datetime', holdDeadline!);
+  await expect(checkoutStatus).toHaveAttribute('data-attempt-id', attemptId!);
+  expect((await getDay(ownerTab)).entries).toEqual(dayBefore.entries);
+  const receiptImage = `m8-2a-${info.project.name}.png`;
+  const receiptPath = process.env.ASM_BROWSER_REPORT_DIR
+    ? resolve(process.env.ASM_BROWSER_REPORT_DIR, receiptImage) : info.outputPath(receiptImage);
+  await current(ownerTab).screenshot({path: receiptPath});
+  await info.attach(receiptImage, {path: receiptPath, contentType: 'image/png'});
+  console.log('M8.2A P3 Chromium', JSON.stringify({viewport: info.project.name, payment: proof.payment_id,
+    hold: held.hold_id, obligation, deadline: holdDeadline, received_minor: 50000, ...receipt, new_appointments: 0}));
   await checkWork(ownerTab, a, first.appointment_id, 'CONFIRMED');
 
   async function postThrough(tab: Page, path: string, trigger: () => Promise<unknown>, status = 200) {
@@ -2807,7 +2826,7 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
   expect(sentAfter.filter(id => !sentBefore.includes(id))).toHaveLength(1);
   expect(paymentRequests.filter(request => request.method() === 'POST')).toHaveLength(0);
   await expect(paymentPanel).toHaveAttribute('data-obligation-id', obligation!);
-  await expect(paymentPanel).toContainText('оплата ещё не получена');
+  await expect(paymentPanel).toContainText('Получено 500 ₽');
   await expect(paymentPanel.locator('time')).toHaveCount(0);
   console.log('M8.1A P1 Chromium ' + info.project.name + ' ' + JSON.stringify({
     hold: held.hold_id, allocation: held.allocation_id, quote: b.refs.quote_id, order: b.refs.order_id,

@@ -7,6 +7,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass, field
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import SplitResult, urlsplit
@@ -14,12 +15,61 @@ from uuid import UUID
 
 import httpx
 
+from asm.messaging.errors import MessagingError
 from asm.telegram.client import suppress_transport_logs
+from asm.telegram.normalization import strict_json
 
 API = "https://api.yookassa.ru/v3/"
 CHECKOUT_HOSTS = {"yookassa.ru", "yoomoney.ru"}
 PAYMENT_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}", re.ASCII)
 PAYMENT_STATUS = Literal["pending", "canceled", "succeeded", "waiting_for_capture"]
+WEBHOOK_SOURCES = tuple(
+    ip_network(network)
+    for network in (
+        "185.71.76.0/27",
+        "185.71.77.0/27",
+        "77.75.153.0/25",
+        "77.75.156.11",
+        "77.75.156.35",
+        "77.75.154.128/25",
+        "2a02:5180::/32",
+    )
+)
+
+
+def webhook_source(host: str) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return any(address in network for network in WEBHOOK_SOURCES)
+
+
+def observed_amount(value: object) -> tuple[int | None, str | None]:
+    if not isinstance(value, dict):
+        return None, None
+    amount, currency = value.get("value"), value.get("currency")
+    minor = (
+        int(amount.replace(".", ""))
+        if type(amount) is str and re.fullmatch(r"[0-9]{1,11}\.[0-9]{2}", amount)
+        else None
+    )
+    return minor, currency if type(currency) is str and re.fullmatch(
+        r"[A-Z]{3}", currency
+    ) else None
+
+
+def observed_id(value: object) -> str | None:
+    return value if type(value) is str and PAYMENT_ID.fullmatch(value) else None
+
+
+def observed_attempt(value: object) -> str | None:
+    if type(value) is not str or len(value) != 36:
+        return None
+    try:
+        return value if str(UUID(value)) == value else None
+    except ValueError:
+        return None
 
 
 def read_private_file(path: Path, limit: int) -> str:
@@ -234,9 +284,8 @@ class YooKassa:
                     raw.extend(chunk)
                     if len(raw) > 65536:
                         return None
-                value = json.loads(raw)
-                return value if type(value) is dict else None
-        except (TimeoutError, httpx.HTTPError, ValueError):
+                return strict_json(bytes(raw), 65536)
+        except (TimeoutError, httpx.HTTPError, ValueError, MessagingError):
             # A lost response, including HTTP 500, may follow a real payment creation.
             return None
 
@@ -262,6 +311,39 @@ class YooKassa:
                 for item in raw["items"]
             )
         )
+
+    async def observe(
+        self, shop: TestShop, kind: Literal["PAYMENT", "REFUND"], object_id: str
+    ) -> dict[str, object] | None:
+        if observed_id(object_id) is None:
+            return None
+        collection = "payments" if kind == "PAYMENT" else "refunds"
+        raw = await self._request(shop, "GET", f"{collection}/{object_id}")
+        if raw is None:
+            return None
+        amount, currency = observed_amount(raw.get("amount"))
+        status = raw.get("status")
+        recipient = raw.get("recipient")
+        account = recipient.get("account_id") if isinstance(recipient, dict) else None
+        metadata = raw.get("metadata")
+        return {
+            "id": observed_id(raw.get("id")),
+            "status": status
+            if type(status) is str
+            and status in ("pending", "canceled", "succeeded", "waiting_for_capture")
+            else None,
+            "amount_minor": amount,
+            "currency": currency,
+            "shop_id": account
+            if type(account) is str and re.fullmatch(r"[0-9]{1,20}", account)
+            else None,
+            "test": raw["test"] if type(raw.get("test")) is bool else None,
+            "paid": raw["paid"] if type(raw.get("paid")) is bool else None,
+            "attempt_id": observed_attempt(metadata.get("asm_attempt_id"))
+            if isinstance(metadata, dict)
+            else None,
+            "payment_id": observed_id(raw.get("payment_id")),
+        }
 
     async def payment(
         self, shop: TestShop, request: CheckoutRequest, provider_id: str | None = None

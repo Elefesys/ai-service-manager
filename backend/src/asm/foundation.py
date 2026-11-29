@@ -55,9 +55,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0039"
-NATIVE_CONTEXT_PROFILE_SHA256 = "9ef9419aa9bf8b3df5bb4a55cb625139d26e84ddd52f7661212035eb48054745"
-NATIVE_PROFILE_BODY_SHA256 = "0b0e4178b728080b7c079c044b3dd2c170793a38a98069b4d7905cc38efcaee9"
+DATABASE_SCHEMA_REVISION = "0040"
+NATIVE_CONTEXT_PROFILE_SHA256 = "36115e5332b562df0bdc938dad1dae0d774b904a8abffe330c8ed45a3d5565a7"
+NATIVE_PROFILE_BODY_SHA256 = "777cee798746bc144e591d462b514703deb8d488711188c1ddf2e29da8f58fd3"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -94,7 +94,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.payment_checkout_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.payment_reconciliation_schema_profile()')
             """)
             )
         )
@@ -153,6 +153,7 @@ class Settings(AuthSettings):
     # This synthetic authentication slice is not deployable outside LOCAL/TEST.
     environment: Literal["LOCAL", "TEST"]
     database_url: SecretStr
+    yookassa_issue_links: bool = True
 
     @field_validator("database_url")
     @classmethod
@@ -283,6 +284,7 @@ def create_app(
     portfolio_embeddings: "EmbeddingClient | None" = None,
 ) -> FastAPI:
     from asm.client_payments.http import install_client_payments
+    from asm.client_payments.webhook import install_payment_webhook
     from asm.configuration.http import install_configuration
     from asm.conversations.escalation_http import install_escalations
     from asm.conversations.http import install_control
@@ -377,6 +379,12 @@ def create_app(
     install_service_requests(app, auth, config)
     install_scheduling(app, auth, config)
     install_client_payments(app, auth, config)
+    install_payment_webhook(
+        app,
+        MessagingDatabase(db.engine, environment=config.environment)
+        if config.environment == "TEST" and isinstance(db, RuntimeDatabase)
+        else None,
+    )
     install_knowledge(app, auth, config, embeddings=knowledge_embeddings)
     app.state.portfolio_service = portfolio
     install_portfolio(app, portfolio, config)
@@ -541,6 +549,7 @@ async def serve(
     synthetic: "Callable[[MessagingDatabase], SyntheticRuntime] | None" = None,
 ) -> None:
     from asm.client_payments.checkout import Checkout
+    from asm.client_payments.reconciliation import PaymentReconciliation
     from asm.client_payments.yookassa import YooKassa, read_test_shops
     from asm.files.config import StorageSettings
     from asm.files.database import FileDatabase
@@ -564,6 +573,7 @@ async def serve(
     files = None
     telegram = None
     checkout = None
+    reconciliation = None
     yookassa = None
     try:
         from asm.ai.provider_runtime import ProviderRuntime
@@ -604,6 +614,7 @@ async def serve(
             yookassa = YooKassa(environment=settings.environment)
             checkout = Checkout(kernel, yookassa)
             await checkout.register(read_test_shops(Path(shop_config)))
+            reconciliation = PaymentReconciliation(kernel, yookassa, checkout.shops)
         storage_settings = StorageSettings()
         if storage_settings.environment != settings.environment:
             raise RuntimeError("Storage environment mismatch")
@@ -633,7 +644,8 @@ async def serve(
             portfolio_cleanup=PortfolioCleanupSweep(kernel, storage),
             telegram=telegram,
             ai=ai,
-            checkout=checkout,
+            checkout=checkout if settings.yookassa_issue_links else None,
+            reconciliation=reconciliation,
         )
     finally:
         if yookassa is not None:

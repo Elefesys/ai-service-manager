@@ -24,6 +24,8 @@ from asm.ai.knowledge import KnowledgeView, project_knowledge
 from asm.ai.runtime import SyntheticRuntime
 from asm.ai.runtime_contracts import KnowledgeRuntimeReceipt, PreparedKnowledgeRun
 from asm.client_payments.checkout import Checkout
+from asm.client_payments.reconciliation import PaymentReconciliation
+from asm.client_payments.webhook import install_payment_webhook
 from asm.client_payments.yookassa import TestShop, YooKassa
 from asm.conversations.escalations import MARKER
 from asm.conversations.guards import parse_guarded_snapshot
@@ -44,6 +46,7 @@ from asm.messaging.results import AIJobClaim, FinalizeResult, ScanStep
 from asm.messaging.worker import Worker
 from asm.telegram.database import TelegramIngress
 from asm.tenancy import AuthenticatedAccount, TenantDatabase
+from fastapi import FastAPI
 from m2_4_browser_fixture import (
     ESCALATION_PRESETS,
     MATERIAL_PHOTOS,
@@ -60,7 +63,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-CHECKOUT_ACTIONS = ("checkout-register", "checkout-deliver")
+CHECKOUT_ACTIONS = ("checkout-register", "checkout-deliver", "checkout-reconcile")
 MATERIAL_ACTIONS = ("material-edit", "material-delete") + tuple(
     f"material-{label}-{step}" for label in MATERIAL_PHOTOS for step in ("caption", "change")
 )
@@ -1014,7 +1017,7 @@ async def knowledge_answer(engine, barrier):
     raise ProvisioningError("Bounded knowledge browser result not observed")
 
 
-async def payment_fixture(engine, operation, scope, since):
+async def payment_fixture(engine, operation, scope, since, payment_id):
     workspace, business, actor = scope
     async with TenantDatabase(engine).transaction(
         AuthenticatedAccount(actor), workspace, uuid4()
@@ -1038,14 +1041,29 @@ async def payment_fixture(engine, operation, scope, since):
         "test_browser_synthetic",
     )
     post_calls = 0
-    provider_id = str(uuid4())
+    payment_gets = 0
+    send_calls = 0
+    provider_id = str(payment_id or uuid4())
     link = "https://yoomoney.ru/checkout/" + provider_id
 
     async def mock(request):
-        nonlocal post_calls
+        nonlocal post_calls, payment_gets
         if engine.pool.checkedout() != 0:
             raise ProvisioningError("Checkout I/O holds a database connection")
         if request.method == "GET":
+            if request.url.path == f"/v3/payments/{provider_id}":
+                payment_gets += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": provider_id,
+                        "test": True,
+                        "status": "succeeded",
+                        "paid": True,
+                        "recipient": {"account_id": shop.shop_id},
+                        "amount": {"value": "500.00", "currency": "RUB"},
+                    },
+                )
             return httpx.Response(200, json={"type": "list", "items": []})
         post_calls += 1
         data = json.loads(request.content)
@@ -1065,6 +1083,8 @@ async def payment_fixture(engine, operation, scope, since):
 
     class Wire(ControlledAdapter):
         async def send(self, permit):
+            nonlocal send_calls
+            send_calls += 1
             if (
                 engine.pool.checkedout() != 0
                 or permit.workspace_id != workspace
@@ -1085,9 +1105,36 @@ async def payment_fixture(engine, operation, scope, since):
         if operation == "checkout-register":
             return {"registered": True}
         now = datetime.now(UTC)
+        wire = Wire(environment="TEST")
+        if operation == "checkout-reconcile":
+            app = FastAPI()
+            install_payment_webhook(app, kernel)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("185.71.76.4", 443)),
+                base_url="https://console.example.test",
+            ) as notifications:
+                response = await notifications.post(
+                    f"/webhooks/yookassa/test/{shop.shop_id}",
+                    json={
+                        "type": "notification",
+                        "event": "payment.succeeded",
+                        "object": {"id": provider_id},
+                    },
+                )
+            if response.status_code != 200:
+                raise ProvisioningError("Durable checkout notification required")
+            worker = Worker(
+                kernel, wire, reconciliation=PaymentReconciliation(kernel, provider, checkout.shops)
+            )
+            kernel._claim_scan[worker.worker_id] = ScanStep(
+                step="BUSY", scan_until=now, at=now, id=UUID(int=2**128 - 1)
+            )
+            await worker.run_once()
+            if (payment_gets, post_calls, send_calls) != (1, 0, 0):
+                raise ProvisioningError("One receipt GET without checkout or delivery required")
+            return {"verification_get": payment_gets, "provider_post": post_calls, "delivered": 0}
         if not now - timedelta(minutes=2) <= since <= now:
             raise ProvisioningError("Recent checkout choice required")
-        wire = Wire(environment="TEST")
         worker = Worker(kernel, wire, checkout=checkout)
         kernel._claim_scan[worker.worker_id] = ScanStep.model_validate(
             {
@@ -1112,12 +1159,15 @@ async def payment_fixture(engine, operation, scope, since):
             "objects": 1,
             "delivered": wire.effects,
             "link": "masked",
+            "payment_id": provider_id,
         }
     finally:
         await provider.aclose()
 
 
-async def action(preset, operation, *, checkout_scope=None, checkout_since=None):
+async def action(
+    preset, operation, *, checkout_scope=None, checkout_since=None, checkout_payment=None
+):
     global _diagnostic
     _diagnostic = BrowserDiagnostic(stage="TARGET")
     validate_operation(preset, operation)
@@ -1135,7 +1185,9 @@ async def action(preset, operation, *, checkout_scope=None, checkout_since=None)
             if operation == "stats":
                 return counters(preset)
             if operation in CHECKOUT_ACTIONS:
-                return await payment_fixture(engine, operation, checkout_scope, checkout_since)
+                return await payment_fixture(
+                    engine, operation, checkout_scope, checkout_since, checkout_payment
+                )
 
             async def no_transaction(_):
                 if engine.pool.checkedout() != 0:
@@ -1213,10 +1265,12 @@ def main():
         parser.add_argument("--action", required=True, choices=ACTIONS)
         parser.add_argument("--checkout-scope", type=UUID, nargs=3)
         parser.add_argument("--checkout-since", type=datetime.fromisoformat)
+        parser.add_argument("--checkout-payment", type=UUID)
         args = parser.parse_args()
         preset = args.preset
         if (args.action in CHECKOUT_ACTIONS) != (args.checkout_scope is not None) or (
             (args.action == "checkout-deliver") != (args.checkout_since is not None)
+            or (args.action == "checkout-reconcile") != (args.checkout_payment is not None)
             or args.checkout_since is not None
             and args.checkout_since.tzinfo is None
         ):
@@ -1227,6 +1281,7 @@ def main():
                 args.action,
                 checkout_scope=args.checkout_scope,
                 checkout_since=args.checkout_since,
+                checkout_payment=args.checkout_payment,
             )
         )
         print(json.dumps(result, sort_keys=True))
