@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.1B-R2 REVIEW · C8 · 2026-11-29
+## CURRENT — M8.1B REVIEW · ожидает разрешения владельца на слияние · 2026-11-29
 
-C0 проверил исправление C7 в synthetic LOCAL/TEST. После одновременных проверок прав Telegram оба клиента получили по одной своей ссылке на 500 ₽ с исходным сроком удержания. Штатный CI прошёл 12/12 с первой попытки, включая 6/6 сценариев R2. Единственная активная задача — [перепроверка замечания `C8-M8.1B-01` для C8](tasks/M8_HANDOFF.md#m8-1b-r2-c8) в Draft PR #74. Ветка `c7/m8-1b-hosted-checkout`, head `044b92475fc9d685ec3950c44fa7911443ef3508`, база `main` `e35e99a4df570d47b2af7b99ddf96e2f75eb849f`, схема `0039` поверх `0038`. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/46167846374).
+C0 принял кандидата `044b92475fc9d685ec3950c44fa7911443ef3508` в synthetic LOCAL/TEST. C8 закрыл `C8-M8.1B-01`. Оба клиента получили по одной своей ссылке на 500 ₽ с исходным сроком удержания. Повторы и рестарт дали 0 дополнительных отправок. В PR #74 ветка `c7/m8-1b-hosted-checkout` направлена в `main` на `e35e99a4df570d47b2af7b99ddf96e2f75eb849f`. CI кандидата — 12/12 с первой попытки, схема `0039` поверх `0038`. Единственный следующий шаг — решение владельца о слиянии. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Решение C0](tasks/M8_HANDOFF.md#m8-1b-merge) · [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/74#pullrequestreview-6100749834) · [CI](https://github.com/Elefesys/ai-service-manager/actions/runs/46167846374).
 
 ## История — M8.1A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-28
 
