@@ -86,3 +86,13 @@ it('reads the successor and accepts only cancelled visits in the booking history
  expect(()=>parseSessionBooking({...view,history:[confirmedBooking]},scope)).toThrow('INVALID_RESPONSE');
  expect(()=>parseSessionBooking({...view,booking:{...moved,previous_appointment_id:null}},scope)).toThrow('INVALID_RESPONSE');
 });
+
+it('reads required prepayment independently of the booking outcome',()=>{
+ for(const booking of [confirmedBooking,heldBooking]){
+  const view={...bookingView(scope,booking),requires_prepayment:true};
+  expect(parseSessionBooking(view,scope)).toEqual(view);
+  for(const requires_prepayment of [false,null,'true']){
+   expect(()=>parseSessionBooking({...view,requires_prepayment},scope)).toThrow('INVALID_RESPONSE');
+  }
+ }
+});

@@ -132,7 +132,9 @@ async def pair_drain(h, worker):
 
 
 async def assert_booked(auth, work, hold, day):
-    booking = (await owner_booking(auth, work))["booking"]
+    view = await owner_booking(auth, work)
+    assert view["requires_prepayment"] is True
+    booking = view["booking"]
     assert booking["outcome"] == "CONFIRMED"
     assert (booking["hold_id"], booking["allocation_id"]) == (hold.hold_id, hold.allocation_id)
     assert wall(booking["visit_start"]) == "16:00"
@@ -229,6 +231,7 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
         issued = await offer(h, b, day, "other-client-offer")
         appointment, _ = await initial_appointment(h, b, issued, "16:00", "other-client-choice")
         b_before = await owner_booking(auth, b)
+        assert "requires_prepayment" not in b_before
         moves = await movements(h)
         assert not moves and (await card(auth, b, appointment.hold_id))["obligation"] is None
         payment = provider.paid()

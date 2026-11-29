@@ -3120,14 +3120,21 @@ test('@narrow M8.2B shows one confirmed paid visit on the original allocation af
     return await response.json() as Availability;
   }
   const initial = await (await page.request.get(availability)).json() as Availability;
-  const schedule = await configure({action: 'schedule', expected_version: initial.schedule_version, timezone: 'Asia/Novosibirsk',
-    week: Array.from({length: 7}, (_, weekday) => ({weekday, start_minute: 945, end_minute: 1140}))});
-  await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
+  const schedule = initial.timezone === null
+    ? await configure({action: 'schedule', expected_version: initial.schedule_version, timezone: 'Asia/Novosibirsk',
+      week: Array.from({length: 7}, (_, weekday) => ({weekday, start_minute: 570, end_minute: 1080}))})
+    : initial;
+  const policy = await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
     buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60,
-    horizon_days: 20, offer_ttl_minutes: 10, hold_ttl_minutes: 5});
+    horizon_days: 21, offer_ttl_minutes: 10, hold_ttl_minutes: 5});
   const target = new Date(`${schedule.date}T00:00:00Z`);
   target.setUTCDate(target.getUTCDate() + (variant === 'narrow' ? 19 : 18));
   const day = target.toISOString().slice(0, 10);
+  const override = await configure({action: 'exception', expected_version: policy.schedule_version,
+    date: day, windows: [{start_minute: 945, end_minute: 1140}]});
+  expect(override.windows, `Availability reason: ${override.reason}`).toEqual(expect.arrayContaining([
+    expect.objectContaining({visit_start: `${day}T16:00:00+07:00`}),
+  ]));
 
   expect(await checkoutFixture('checkout-register')).toEqual({registered: true});
   const offer = await intakeFixture<{options: {option_id: string; visit_start: string}[]}>(

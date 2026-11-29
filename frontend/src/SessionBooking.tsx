@@ -84,7 +84,7 @@ export function SessionBooking({scope: {workspace, business, conversation, clien
       {current === null ? <p>Проверяем состояние записи…</p> :
         'error' in current ? <p role="alert">{current.error}</p> : <>
           <BookingDetails booking={current.view.booking}/>
-          {csrf && paymentBooking?.hold_id &&
+          {csrf && current.view.requires_prepayment && paymentBooking?.hold_id &&
             <PaymentObligation key={`${key}/${paymentBooking.hold_id}`}
               scope={{workspace, business, conversation, client, request, quote, order, session}}
               booking={{...paymentBooking, hold_id: paymentBooking.hold_id}} csrf={csrf} expired={expired}/>}

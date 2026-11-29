@@ -340,12 +340,13 @@ def dependencies():
         checkout,
         scripts.get_revision("0029").module,
         scripts.get_revision("0034").module,
+        scripts.get_revision("0035").module,
         current,
         current_callers,
     )
 
 
-def changed_functions(checkout, delivery, appointments):
+def changed_functions(checkout, delivery, appointments, rescheduling):
     _, original = checkout.kernel_changes(delivery)
     complete = appointments.FUNCTIONS[appointments.COMPLETE_CHOICE]
     mutation = complete[
@@ -375,15 +376,31 @@ def changed_functions(checkout, delivery, appointments):
         mutation,
         "      RETURN platform.scheduling_convert_hold(h,slot,offered.timezone,moment);\n",
     ).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
+    owner_booking = rescheduling.OWNER_BOOKING_SQL
+    changed[appointments.OWNER_BOOKING] = checkout.replace(
+        checkout.replace(
+            owner_booking,
+            "      moment timestamptz; snapshot jsonb; history jsonb;",
+            "      moment timestamptz; snapshot jsonb; history jsonb; q app.quotes%ROWTYPE;",
+        ),
+        "      PERFORM platform.scheduling_agreement(ws,p_selection);",
+        "      q:=platform.scheduling_agreement(ws,p_selection);",
+    ).replace(
+        "      RETURN jsonb_build_object('session_id',session,'booking',snapshot,'history',history);",
+        """      RETURN jsonb_build_object('session_id',session,'booking',snapshot,'history',history)
+        || CASE WHEN q.material->'deposit'->>'mode' IN ('FIXED_DEPOSIT','PERCENT_DEPOSIT','FULL_PREPAYMENT')
+          THEN jsonb_build_object('requires_prepayment',true) ELSE '{}'::jsonb END;""",
+    )
     convert = r"""CREATE FUNCTION platform.scheduling_convert_hold(
       h app.reservation_holds,slot app.availability_options,zone text,moment timestamptz
     ) RETURNS jsonb LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
     DECLARE booking app.appointments%ROWTYPE;
     BEGIN
 """
-    return original | {appointments.COMPLETE_CHOICE: complete}, changed | {
-        CONVERT: convert + mutation.replace("offered.timezone", "zone") + "    END $$"
-    }
+    return original | {
+        appointments.COMPLETE_CHOICE: complete,
+        appointments.OWNER_BOOKING: owner_booking,
+    }, changed | {CONVERT: convert + mutation.replace("offered.timezone", "zone") + "    END $$"}
 
 
 def kernel_constraints(checkout, delivery, forward):
@@ -453,8 +470,8 @@ def schema_sql(prior, profile, callers, definitions):
 
 
 def upgrade():
-    prior, checkout, delivery, appointments, profile, callers = dependencies()
-    _, changed = changed_functions(checkout, delivery, appointments)
+    prior, checkout, delivery, appointments, rescheduling, profile, callers = dependencies()
+    _, changed = changed_functions(checkout, delivery, appointments, rescheduling)
     op.execute(TABLE_SQL)
     op.execute(f"ALTER TABLE {RESULTS} ENABLE ROW LEVEL SECURITY")
     op.execute(f"ALTER TABLE {RESULTS} FORCE ROW LEVEL SECURITY")
@@ -503,8 +520,8 @@ def upgrade():
 
 
 def downgrade():
-    prior, checkout, delivery, appointments, _, callers = dependencies()
-    original, _ = changed_functions(checkout, delivery, appointments)
+    prior, checkout, delivery, appointments, rescheduling, _, callers = dependencies()
+    original, _ = changed_functions(checkout, delivery, appointments, rescheduling)
     op.execute(
         f"LOCK TABLE app.payment_movements,platform.messaging_jobs,{RESULTS} IN ACCESS EXCLUSIVE MODE"
     )
