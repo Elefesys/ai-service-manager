@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2A IN_PROGRESS · C7 · 2026-11-29
+## CURRENT — M8.2A-R3 REVIEW · C8 · 2026-11-29
 
-Единственная активная задача — проверка уведомлений ЮKassa, учёт подтверждённых поступлений и сверка открытых попыток в synthetic LOCAL/TEST. C7 ведёт, C2 отвечает за БД. База `main` `9f0529737d5f6924f00c1697af2d0683b26ba586`, ветка `c7/m8-2a-payment-reconciliation`, миграция `migrations/versions/0040_payment_reconciliation.py` поверх `0039`. В первом показе мастер видит полученные 500 ₽ по исходному удержанию. При повторе того же платежа сумма сохраняется, второй подтверждённый платёж виден отдельно. Новых Appointment на этом шаге — 0. [Поручение и критерии](tasks/M8_HANDOFF.md#m8-2a) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2a-paths).
+Единственная активная задача — перепроверка замечания `C8-M8.2A-01` в Draft PR #75. C0 подтвердил исправление на `69a7fa3db3f515d0ee46a8589e9a58dcb0389758`. После двух стартовых HTTP 503 работающие воркеры учли одно поступление 500 ₽, выполнив один GET по ID. Ветка `c7/m8-2a-payment-reconciliation`, база `main` `9f0529737d5f6924f00c1697af2d0683b26ba586`, миграция `0040_payment_reconciliation.py` поверх `0039`. В CI прошли 6/6 сценариев R3 и все 12 проверок кандидата. Ожидается независимый вердикт C8 на этом SHA. [Поручение C8](tasks/M8_HANDOFF.md#m8-2a-r3-c8) · [CI](https://github.com/Elefesys/ai-service-manager/actions/runs/46259906805).
 
 ## История — M8.1B INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-29
 
