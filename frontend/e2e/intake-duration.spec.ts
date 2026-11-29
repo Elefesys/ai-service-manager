@@ -24,7 +24,7 @@ type FixtureOperation=IntakeOperation|QuoteOperation|QuoteReply|'page-reply-hist
 type QuoteReplyResult={outcome:string|null;message_id:string;source_message_id:string|null;quote_id:string|null;acceptance_id:string|null;order_id:string|null;session_id:string|null};
 type DispatchCheckpoint={phase:'before_call'|'before_finalize';calls:number;effects:number};
 type BookingArgument={date:string}|{optionId:string};
-type QuoteIntakeJourney='quote-delivery'|'quote-guard'|'quote-acceptance'|'quote-clarification'|'quote-agent'|'quote-pilot'|'quote-booking'|'quote-reschedule'|'quote-day'|'quote-day-r1-a'|'quote-day-r1-b';
+type QuoteIntakeJourney='quote-delivery'|'quote-guard'|'quote-acceptance'|'quote-clarification'|'quote-agent'|'quote-pilot'|'quote-booking'|'quote-reschedule'|'quote-day'|'quote-day-r1-a'|'quote-day-r1-b'|'quote-paid-hold';
 type IntakeJourney='intake'|'request'|'request-deferred'|'assessment'|'assessment-complex'|'assessment-complex-source'|'pricing'|'owner-decision'|'owner-decision-partial'|'owner-source-other'|'pilot-complex'|QuoteIntakeJourney;
 
 function intakeChildFailure(error:unknown,operation:FixtureOperation,journey:IntakeJourney,variant:Viewport):Error {
@@ -39,7 +39,7 @@ function intakeChildFailure(error:unknown,operation:FixtureOperation,journey:Int
  return new Error(`E2E_INTAKE_RUNTIME_REFUSED:exit=${exit};${request};${diagnostic?.slice(prefix.length)??`diagnostic=UNAVAILABLE;timeout=${timeout}`}`);
 }
 
-async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver' | 'checkout-reconcile' | 'checkout-reconcile-repeat', {since, payment}: {since?: string; payment?: string} = {}) {
+async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver' | 'checkout-reconcile' | 'checkout-reconcile-repeat' | 'checkout-confirm', {since, payment}: {since?: string; payment?: string} = {}) {
   const envFile = process.env.ASM_BROWSER_ENV_FILE;
   if (!envFile) throw new Error('E2E_CHECKOUT_RUNTIME_REQUIRED');
   const args = ['compose', '--env-file', envFile, '-f', 'compose.yaml', '-f', 'compose.browser.yaml',
@@ -3089,4 +3089,92 @@ test('@narrow M7.3A-R1 closes an empty day and identifies the clients in single 
     free, slotsBefore: slots, slotsAfter: 0, savedAfterReload: closed.exception,
     visitDate, first, second, protectedDay, conflicts: {early, late, middle},
   }));
+});
+
+test('@narrow M8.2B shows one confirmed paid visit on the original allocation after reload', async ({page}, info) => {
+  test.setTimeout(150_000);
+  const variant = info.project.name === 'chromium-narrow' ? 'narrow' : 'desktop';
+  const journey = 'quote-paid-hold';
+  const {firstId, settings, serviceName, intake, inbox, conversation, endpoint, evaluateAndPrice, execute, read} =
+    await beginQuoteJourney(page, variant, journey);
+  await settings.getByRole('combobox', {name: 'Режим предоплаты 1', exact: true}).selectOption('FIXED_DEPOSIT');
+  await settings.getByLabel('Предоплата, копейки 1', {exact: true}).fill('50000');
+  await settings.getByLabel('Режим цены 1', {exact: true}).selectOption('FIXED');
+  await settings.getByLabel('Цена, копейки 1', {exact: true}).fill('400000');
+  await publishIntakeService(settings, serviceName);
+  await refreshIntake(inbox, intake);
+  const quote = await evaluateAndPrice(firstId);
+  expect(quote.material).toMatchObject({deposit: {mode: 'FIXED_DEPOSIT', amount_minor: 50000}});
+  expect(await execute('deliver-quote', firstId)).toMatchObject({status: 'SENT', effects: 1});
+  await intakeFixture<QuoteReplyResult>('agree-quote', journey, variant, conversation, firstId);
+  const agreement = (await read(firstId)).agreement!;
+  const refs = new URLSearchParams({client_id: quote.material.client_id, quote_id: quote.quote_id, order_id: agreement.order_id});
+  const sessionPath = `${endpoint}/${firstId}/sessions/${agreement.session_id}`;
+  const availability = `${sessionPath}/availability?${refs}`;
+  const {csrf_token: csrf} = await (await page.request.get('/api/v1/auth/session')).json() as {csrf_token: string};
+  const headers = {'X-CSRF-Token': csrf, Origin: new URL(page.url()).origin};
+
+  async function configure(data: ScheduleCommand) {
+    const response = await page.request.post(availability, {data, headers});
+    expect(response.status(), await response.text()).toBe(200);
+    return await response.json() as Availability;
+  }
+  const initial = await (await page.request.get(availability)).json() as Availability;
+  const schedule = await configure({action: 'schedule', expected_version: initial.schedule_version, timezone: 'Asia/Novosibirsk',
+    week: Array.from({length: 7}, (_, weekday) => ({weekday, start_minute: 945, end_minute: 1140}))});
+  await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
+    buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60,
+    horizon_days: 20, offer_ttl_minutes: 10, hold_ttl_minutes: 5});
+  const target = new Date(`${schedule.date}T00:00:00Z`);
+  target.setUTCDate(target.getUTCDate() + (variant === 'narrow' ? 19 : 18));
+  const day = target.toISOString().slice(0, 10);
+
+  expect(await checkoutFixture('checkout-register')).toEqual({registered: true});
+  const offer = await intakeFixture<{options: {option_id: string; visit_start: string}[]}>(
+    'booking-offer', journey, variant, conversation, firstId, undefined, {date: day});
+  const selected = offer.options.find(option => Date.parse(option.visit_start) === Date.parse(`${day}T16:00:00+07:00`));
+  expect(selected).toBeDefined();
+  const since = new Date().toISOString();
+  const hold = await intakeFixture<{hold_id: string; allocation_id: string; expires_at: string}>(
+    'booking-select', journey, variant, conversation, firstId, undefined, {optionId: selected!.option_id});
+  const checkout = await checkoutFixture('checkout-deliver', {since});
+  expect(checkout).toMatchObject({provider_post: 1, delivered: 1});
+  const payment = await page.request.get(`${sessionPath}/payment-obligation?${refs}&hold_id=${hold.hold_id}`);
+  expect(payment.status()).toBe(200);
+  const before = await payment.json();
+  expect(before).toMatchObject({hold_status: 'HELD', obligation: {status: 'UNPAID', amount_minor: 50000}});
+  const applied = await checkoutFixture('checkout-confirm', {payment: checkout.payment_id});
+  expect(applied).toEqual({verification_get: 1, provider_post: 0, delivered: 1});
+  const booked = await page.request.get(`${sessionPath}/booking?${refs}`);
+  expect(booked.status()).toBe(200);
+  const {booking} = await booked.json() as SessionBookingView;
+  if (booking?.outcome !== 'CONFIRMED') throw new Error('Expected a confirmed paid visit');
+  expect(booking).toMatchObject({hold_id: hold.hold_id, allocation_id: hold.allocation_id});
+
+  await page.reload();
+  await openWorkspace(page);
+  await page.getByRole('button', {name: /Synthetic business/}).click();
+  const calendar = page.getByRole('region', {name: 'Календарь мастера', exact: true});
+  await calendar.getByRole('button', {name: 'Открыть календарь', exact: true}).click();
+  await calendar.getByLabel('Дата календаря', {exact: true}).fill(day);
+  const entry = calendar.getByTestId(`calendar-entry-${booking.appointment_id}`);
+  await expect(entry).toContainText('Визит 16:00–17:05');
+  await entry.getByRole('button', {name: 'Открыть работу', exact: true}).click();
+  const card = calendar.getByRole('region', {name: 'Работа из календаря', exact: true});
+  await expect(card.getByText('Запись подтверждена.', {exact: true})).toBeVisible();
+  const money = card.getByTestId('payment-obligation');
+  await expect(money).toHaveAttribute('data-obligation-id', before.obligation.id);
+  await expect(money).toHaveAttribute('data-payment-status', 'PAID');
+  await expect(money).toContainText('Получено 500 ₽');
+  await expect(calendar.getByTestId(`calendar-entry-${hold.hold_id}`)).toHaveCount(0);
+  const snapshot = await page.request.get(`/api/v1/workspaces/${owner.workspace_id}/businesses/${owner.business_id}/scheduling/day?date=${day}`);
+  expect(snapshot.status()).toBe(200);
+  const calendarState = await snapshot.json() as OwnerDay;
+  expect(calendarState.entries.filter(item => item.kind === 'APPOINTMENT' && item.selection.session_id === agreement.session_id)).toHaveLength(1);
+  const image = `m8-2b-${info.project.name}.png`;
+  const path = process.env.ASM_BROWSER_REPORT_DIR ? resolve(process.env.ASM_BROWSER_REPORT_DIR, image) : info.outputPath(image);
+  await calendar.screenshot({path});
+  await info.attach(image, {path, contentType: 'image/png'});
+  console.log('M8.2B Chromium', JSON.stringify({viewport: info.project.name, ...hold,
+    appointment: booking.appointment_id, received_minor: 50000, ...applied}));
 });

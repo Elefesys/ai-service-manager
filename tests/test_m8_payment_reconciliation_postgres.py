@@ -177,7 +177,7 @@ async def test_p3_p5_commit_deduplicate_restart_and_count_two_real_payments(
         assert await movements(h) == []
         assert (await card(auth, work, hold))["obligation"]["status"] == "CHECKING"
         a, b = await worker_for(h, adapter), await worker_for(h, adapter)
-        await asyncio.gather(a.run_once(), b.run_once())
+        await asyncio.gather(a.reconciliation.run_once(), b.reconciliation.run_once())
         paid = await card(auth, work, hold)
         expected = original["obligation"] | {
             "status": "PAID",
@@ -190,7 +190,7 @@ async def test_p3_p5_commit_deduplicate_restart_and_count_two_real_payments(
         fresh = await worker_for(h, adapter, rotated=True)
         assert await notify(webhook, payment["id"]) == 200
         assert await notify(webhook, payment["id"], "payment.waiting_for_capture") == 200
-        await fresh.run_once()
+        await fresh.reconciliation.run_once()
         assert await card(auth, work, hold) == paid
         assert len(await movements(h)) == 1 and len(provider.verified_gets) == 1
         assert (await inbox(h, payment["id"]))["id"] == received["id"]
@@ -206,7 +206,7 @@ async def test_p3_p5_commit_deduplicate_restart_and_count_two_real_payments(
         other = payment | {"id": str(uuid4())}
         provider.objects[str(uuid4())] = other
         assert await notify(webhook, other["id"]) == 200
-        await fresh.run_once()
+        await fresh.reconciliation.run_once()
         total = (await card(auth, work, hold))["obligation"]
         assert total == expected | {
             "received_minor": 100_000,
@@ -452,7 +452,7 @@ async def test_p3_verified_refund_keeps_original_payment(scheduling_pg, auth, pa
         payment = provider.paid()
         assert await notify(client, payment["id"]) == 200
         worker = await worker_for(h, adapter)
-        await worker.run_once()
+        await worker.reconciliation.run_once()
         refund = str(uuid4())
         provider.refunds[refund] = {
             "id": refund,
@@ -461,9 +461,9 @@ async def test_p3_verified_refund_keeps_original_payment(scheduling_pg, auth, pa
             "amount": {"value": "100.00", "currency": "RUB"},
         }
         assert await notify(client, refund, "refund.succeeded") == 200
-        await worker.run_once()
+        await worker.reconciliation.run_once()
         assert await notify(client, refund, "refund.succeeded") == 200
-        await worker.run_once()
+        await worker.reconciliation.run_once()
         paid, returned = await movements(h)
         assert (paid["kind"], paid["provider_id"], paid["amount_minor"]) == (
             "PAYMENT",

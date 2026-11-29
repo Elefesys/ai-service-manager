@@ -1078,6 +1078,90 @@ M8_PAYMENT_RECONCILIATION_MODULE_PATH = re.compile(
 )
 
 
+M8_PAID_HOLD_BASE = "4f2fc6d83fffa64d940413c193eec997ca8f6447"
+M8_PAID_HOLD_TREE = "d4dbd7b607da35476044c1831c586e73feb36423"
+M8_PAID_HOLD_ASSIGNMENT = "fcbc7612d8b7ff4d2b72fcc3dc71c540b762ee5f"
+M8_PAID_HOLD_ASSIGNMENT_TREE = "433d5190a034b946d1a89464651733e040b72585"
+M8_PAID_HOLD_BRANCH = "c1/m8-2b-paid-hold-confirmation"
+M8_PAID_HOLD_DOCS = {"AGENTS.md", "docs/TASK_REGISTER.md", "docs/tasks/M8_HANDOFF.md"}
+M8_PAID_HOLD_MIGRATION = "migrations/versions/0041_paid_hold_confirmation.py"
+M8_PAID_HOLD_PATHS = {
+    M8_PAID_HOLD_MIGRATION,
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "backend/src/asm/tenancy/database.py",
+    "contracts/openapi.json",
+    "frontend/e2e/intake-duration.spec.ts",
+    "frontend/e2e/paid-hold-confirmation.spec.ts",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/m5_intake_fixture.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_browser.sh",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/m8_paid_hold_fixtures.py",
+    "tests/m8_payment_checkout_fixtures.py",
+    "tests/m8_payment_obligation_fixtures.py",
+    "tests/m8_payment_reconciliation_fixtures.py",
+    "tests/test_auth_contract.py",
+    "tests/test_foundation.py",
+    "tests/test_m1_3_c0_acceptance.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_owner_decisions_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_payment_checkout_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+M8_PAID_HOLD_MODULE_PATH = re.compile(
+    r"backend/src/asm/(?:(?:client_payments|scheduling)/[a-z_][a-z_0-9]*|"
+    r"messaging/(?:worker|database|models|results|commands)|"
+    r"conversations/(?:escalations|escalation_http|escalation_http_models))\.py"
+    r"|frontend/src/(?:SessionBooking|PaymentObligation|PaymentReconciliationReview|"
+    r"OwnerCalendar|OwnerCalendarWork|EscalationsPanel|App)(?:\.test)?\.tsx"
+    r"|frontend/src/(?:client-payments-api|scheduling-api|escalation-api)(?:\.test)?\.ts"
+    r"|tests/test_m8_(?:paid_hold|payment_reconciliation)[a-z_0-9]*\.py"
+)
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -1111,6 +1195,8 @@ class SchedulingSource(NamedTuple):
             and M8_PAYMENT_CHECKOUT_MODULE_PATH.fullmatch(path)
             or self.revision == "0040"
             and M8_PAYMENT_RECONCILIATION_MODULE_PATH.fullmatch(path)
+            or self.revision == "0041"
+            and M8_PAID_HOLD_MODULE_PATH.fullmatch(path)
             for path in paths
         )
 
@@ -3465,6 +3551,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M8_PAYMENT_RECONCILIATION_PATHS,
             "0040",
         ),
+        SchedulingSource(
+            "m8_paid_hold",
+            M8_PAID_HOLD_BASE,
+            M8_PAID_HOLD_TREE,
+            M8_PAID_HOLD_ASSIGNMENT,
+            M8_PAID_HOLD_ASSIGNMENT_TREE,
+            M8_PAID_HOLD_BRANCH,
+            M8_PAID_HOLD_DOCS,
+            M8_PAID_HOLD_MIGRATION,
+            M8_PAID_HOLD_PATHS,
+            "0041",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -4403,7 +4501,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.payment_reconciliation_schema_profile()"
+        "platform.paid_hold_schema_profile()"
+        if revision == "0041"
+        else "platform.payment_reconciliation_schema_profile()"
         if revision == "0040"
         else "platform.payment_checkout_schema_profile()"
         if revision == "0039"
@@ -4459,6 +4559,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0040":
+        profile_pin = "6b8fbd0191ca89fd069253685f6134593c1d91f7a8b0cd096f208fc19059c3c3"
+        body_pin = "7ded2c9bf20c8cc5ccda59c0ba8a3393dbff9f761ac8ff76035aaa1847b96bb2"
     if revision == "0039":
         profile_pin = "9ef9419aa9bf8b3df5bb4a55cb625139d26e84ddd52f7661212035eb48054745"
         body_pin = "0b0e4178b728080b7c079c044b3dd2c170793a38a98069b4d7905cc38efcaee9"
@@ -4590,6 +4693,7 @@ def stock_catalog():
                 "0038",
                 "0039",
                 "0040",
+                "0041",
             },
             "CATALOG_REVISION",
         )
@@ -4622,6 +4726,7 @@ def stock_catalog():
             "0038",
             "0039",
             "0040",
+            "0041",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -4669,7 +4774,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.payment_reconciliation_schema_profile()"
+            "platform.paid_hold_schema_profile()"
+            if revision == "0041"
+            else "platform.payment_reconciliation_schema_profile()"
             if revision == "0040"
             else "platform.payment_checkout_schema_profile()"
             if revision == "0039"

@@ -83,7 +83,13 @@ PILOT_QUESTION = (
 )
 OWNER_DAY_R1_JOURNEYS = ("quote-day-r1-a", "quote-day-r1-b")
 SEED_OWNER_DAY_CLIENTS = "seed-owner-day-clients"
-BOOKING_JOURNEYS = {"quote-booking", "quote-reschedule", "quote-day", *OWNER_DAY_R1_JOURNEYS}
+BOOKING_JOURNEYS = {
+    "quote-booking",
+    "quote-reschedule",
+    "quote-day",
+    "quote-paid-hold",
+    *OWNER_DAY_R1_JOURNEYS,
+}
 QUOTE_JOURNEYS = {
     "quote-delivery",
     "quote-guard",

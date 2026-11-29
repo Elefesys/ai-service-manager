@@ -807,6 +807,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0038", "payment_obligation_schema_profile"),
         ("0039", "payment_checkout_schema_profile"),
         ("0040", "payment_reconciliation_schema_profile"),
+        ("0041", "paid_hold_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -864,6 +865,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0038", "payment_obligation_schema_profile", 456, 455),
         ("0039", "payment_checkout_schema_profile", 470, 469),
         ("0040", "payment_reconciliation_schema_profile", 478, 477),
+        ("0041", "paid_hold_schema_profile", 488, 487),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -3825,7 +3827,7 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature in {"payment_obligation", "payment_checkout", "payment_reconciliation"}:
+    if feature in {"payment_obligation", "payment_checkout", "payment_reconciliation", "paid_hold"}:
         return "M8_" + feature.upper()
     return ("M7_" if feature in SCHEDULING_FEATURES else "M6_") + feature.upper()
 
@@ -3931,6 +3933,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("payment_obligation", "0038"),
         ("payment_checkout", "0039"),
         ("payment_reconciliation", "0040"),
+        ("paid_hold", "0041"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4085,6 +4088,7 @@ def test_m7_booking_refuses_ineligible_source(
         ("payment_obligation", "0038"),
         ("payment_checkout", "0039"),
         ("payment_reconciliation", "0040"),
+        ("paid_hold", "0041"),
     ],
 )
 @pytest.mark.parametrize(

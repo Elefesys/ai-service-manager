@@ -85,8 +85,26 @@ class UnboundPaymentReview(ConfigurationModel):
     reason: Literal["UNBOUND_PAYMENT"]
 
 
+class PaidHoldReview(ConfigurationModel):
+    id: CanonicalUUID
+    amount_minor: Annotated[int, Field(ge=1, le=9007199254740991)]
+    currency: Literal["RUB"]
+    reason: Literal["PAID_HOLD_NOT_CONFIRMED"]
+    booking_issue: Literal[
+        "HOLD_EXPIRED", "HOLD_RELEASED", "AGREEMENT_CHANGED", "CALENDAR_CONFLICT"
+    ]
+    hold_id: CanonicalUUID
+    visit_start: Timestamp
+    timezone: str
+
+
+ReconciliationReview = Annotated[
+    UnboundPaymentReview | PaidHoldReview, Field(discriminator="reason")
+]
+
+
 class PaymentReconciliationReviews(ConfigurationModel):
-    items: Annotated[list[UnboundPaymentReview], Field(max_length=50)]
+    items: Annotated[list[ReconciliationReview], Field(max_length=50)]
     next_cursor: CanonicalUUID | None
 
 

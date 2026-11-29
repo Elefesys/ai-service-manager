@@ -63,7 +63,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-RECONCILIATION_ACTIONS = ("checkout-reconcile", "checkout-reconcile-repeat")
+RECONCILIATION_ACTIONS = ("checkout-reconcile", "checkout-reconcile-repeat", "checkout-confirm")
 CHECKOUT_ACTIONS = ("checkout-register", "checkout-deliver", *RECONCILIATION_ACTIONS)
 MATERIAL_ACTIONS = ("material-edit", "material-delete") + tuple(
     f"material-{label}-{step}" for label in MATERIAL_PHOTOS for step in ("caption", "change")
@@ -1093,12 +1093,29 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 or permit.workspace_id != workspace
                 or permit.connection_id != connection_id
                 or permit.external_connection_id != route("knowledge")
-                or "Предоплата 500 ₽" not in permit.text
-                or "Время удержано до" not in permit.text
-                or not permit.text.endswith(link)
+                or not (
+                    permit.text.startswith("Запись подтверждена на ") and "16:00" in permit.text
+                    if operation == "checkout-confirm"
+                    else "Предоплата 500 ₽" in permit.text
+                    and "Время удержано до" in permit.text
+                    and permit.text.endswith(link)
+                )
             ):
                 raise ProvisioningError("Scoped checkout delivery required")
             return await super().send(permit)
+
+    async def run_scoped_job(worker, after, kind):
+        kernel._claim_scan[worker.worker_id] = ScanStep(
+            step="BUSY", scan_until=datetime.now(UTC), at=after, id=UUID(int=0)
+        )
+        claim = await kernel.claim_job(worker.worker_id)
+        if claim is None or (claim.kind, claim.workspace_id, claim.connection_id) != (
+            kind,
+            workspace,
+            connection_id,
+        ):
+            raise ProvisioningError("Fresh scoped payment job required")
+        await worker.execute(claim)
 
     provider = YooKassa(environment="TEST", transport=httpx.MockTransport(mock))
     try:
@@ -1133,29 +1150,23 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 step="BUSY", scan_until=now, at=now, id=UUID(int=2**128 - 1)
             )
             await worker.run_once()
-            expected_gets = int(operation == "checkout-reconcile")
+            expected_gets = int(operation != "checkout-reconcile-repeat")
             if (payment_gets, post_calls, send_calls) != (expected_gets, 0, 0):
                 raise ProvisioningError("Unexpected reconciliation GET, checkout or delivery")
-            return {"verification_get": payment_gets, "provider_post": post_calls, "delivered": 0}
+            if operation == "checkout-confirm":
+                await run_scoped_job(worker, now, "APPLY_PAID_HOLD")
+                await run_scoped_job(worker, now, "SEND_PAID_HOLD_CONFIRMATION")
+                if wire.effects != 1 or send_calls != 1:
+                    raise ProvisioningError("One committed paid visit confirmation required")
+            return {
+                "verification_get": payment_gets,
+                "provider_post": post_calls,
+                "delivered": wire.effects,
+            }
         if not now - timedelta(minutes=2) <= since <= now:
             raise ProvisioningError("Recent checkout choice required")
         worker = Worker(kernel, wire, checkout=checkout)
-        kernel._claim_scan[worker.worker_id] = ScanStep.model_validate(
-            {
-                "step": "BUSY",
-                "scan_until": now,
-                "at": since,
-                "id": UUID(int=0),
-            }
-        )
-        claim = await kernel.claim_job(worker.worker_id)
-        if claim is None or (claim.kind, claim.workspace_id, claim.connection_id) != (
-            "SEND_PAYMENT_LINK",
-            workspace,
-            connection_id,
-        ):
-            raise ProvisioningError("Fresh scoped checkout job required")
-        await worker.execute(claim)
+        await run_scoped_job(worker, since, "SEND_PAYMENT_LINK")
         if (post_calls, wire.calls, wire.effects) != (1, 1, 1):
             raise ProvisioningError("One controlled provider checkout and delivery required")
         return {

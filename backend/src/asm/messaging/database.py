@@ -597,6 +597,33 @@ class MessagingDatabase:
                 },
             )
 
+    async def apply_paid_hold(self, claim: JobClaim) -> None:
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            await unit._execute("SELECT platform.scheduling_apply_paid_hold(:job,:token)")
+
+    async def paid_hold_send_probe(self, claim: JobClaim) -> "TelegramProbe | None":
+        from asm.telegram.database import TelegramProbe
+
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            raw = await unit._execute("SELECT platform.paid_hold_send_probe(:job,:token)")
+            return TelegramProbe.model_validate(raw) if raw is not None else None
+
+    async def begin_paid_hold_send(
+        self, claim: JobClaim, probe: "TelegramProbe | None", observation: dict[str, object] | None
+    ) -> SendPermit | TerminalRejection:
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            raw = await unit._execute(
+                "SELECT platform.paid_hold_send_begin(:job,:token,:generation,:version,CAST(:observation AS jsonb))",
+                {
+                    "generation": probe.generation if probe else None,
+                    "version": probe.observation_version if probe else None,
+                    "observation": json.dumps(observation) if observation is not None else None,
+                },
+            )
+            if raw["code"] == "PERMITTED":
+                return SendPermit.model_validate(raw)
+            return TerminalRejection.model_validate(raw)
+
     async def checkout_provider_begin(
         self, claim: JobClaim, shops: dict[str, str], *, telegram_allowed: bool
     ) -> Any:

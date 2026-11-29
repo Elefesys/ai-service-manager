@@ -6,6 +6,13 @@ import type {BusinessScope} from './owner-calendar-api';
 
 type Reading = PaymentReconciliationPage | {error: string};
 
+const bookingIssueLabel = {
+  HOLD_EXPIRED: 'Срок удержания истёк.',
+  HOLD_RELEASED: 'Удержание больше не действует.',
+  AGREEMENT_CHANGED: 'Согласованные условия изменились.',
+  CALENDAR_CONFLICT: 'Время занято.',
+};
+
 function reviewAmount(amount: number, currency: string) {
   return currency === 'RUB' ? priceAmount(amount)
     : `${(amount / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2})} ${currency}`;
@@ -60,7 +67,13 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
       {page.items.length > 0 ? <ul className="decisions" aria-label="Поступления">
         {page.items.map(item => <li key={item.id}>
           <strong>{reviewAmount(item.amount_minor, item.currency)}</strong>
-          <span>Платёж получен, заказ не определён</span>
+          {item.reason === 'UNBOUND_PAYMENT' ? <span>Платёж получен, заказ не определён</span> : <>
+            <span>Оплата получена, визит не подтверждён</span>
+            <span>{bookingIssueLabel[item.booking_issue]}</span>
+            <time dateTime={item.visit_start}>{new Date(item.visit_start).toLocaleString('ru-RU', {
+              timeZone: item.timezone, dateStyle: 'short', timeStyle: 'short',
+            })} · {item.timezone}</time>
+          </>}
         </li>)}
       </ul> : <p className="empty">Поступлений на разбор нет.</p>}
       {(cursors.length > 0 || nextCursor) && <div className="control-actions">

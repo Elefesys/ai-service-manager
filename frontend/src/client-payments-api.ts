@@ -43,12 +43,13 @@ export type HoldPayment = {
 type Hold = {hold_id: string; allocation_id: string};
 const validMoney = (value: unknown) => integer(value, 1, 100000000000);
 
-type ReconciliationReview = {
-  id: string;
-  amount_minor: number;
-  currency: string;
-  reason: 'UNBOUND_PAYMENT';
-};
+const bookingIssues = ['HOLD_EXPIRED', 'HOLD_RELEASED', 'AGREEMENT_CHANGED', 'CALENDAR_CONFLICT'] as const;
+type ReviewAmount = {id: string; amount_minor: number; currency: string};
+type ReconciliationReview = ReviewAmount & (
+  {reason: 'UNBOUND_PAYMENT'} |
+  {reason: 'PAID_HOLD_NOT_CONFIRMED'; booking_issue: typeof bookingIssues[number];
+    hold_id: string; visit_start: string; timezone: string}
+);
 export type PaymentReconciliationPage = {
   items: ReconciliationReview[];
   next_cursor: string | null;
@@ -58,6 +59,13 @@ function parseReconciliationReviews(value: unknown, cursor: string | null): Paym
   const page = object(value, ['items', 'next_cursor']);
   if (!Array.isArray(page.items) || page.items.length > 50) return invalid();
   const items = page.items.map(raw => {
+    if (typeof raw === 'object' && raw !== null && 'reason' in raw && raw.reason === 'PAID_HOLD_NOT_CONFIRMED') {
+      const paid = object(raw, ['id', 'amount_minor', 'currency', 'reason', 'booking_issue', 'hold_id', 'visit_start', 'timezone']);
+      if (!uuid(paid.id) || !integer(paid.amount_minor, 1, Number.MAX_SAFE_INTEGER) || paid.currency !== 'RUB' ||
+          !uuid(paid.hold_id) || !instant(paid.visit_start) || typeof paid.timezone !== 'string' || !paid.timezone ||
+          !bookingIssues.some(issue => issue === paid.booking_issue)) return invalid();
+      return paid as ReconciliationReview;
+    }
     const item = object(raw, ['id', 'amount_minor', 'currency', 'reason']);
     if (!uuid(item.id) || !integer(item.amount_minor, 1, 9_999_999_999_999) ||
         typeof item.currency !== 'string' || !/^[A-Z]{3}$/.test(item.currency) ||

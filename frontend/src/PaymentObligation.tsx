@@ -7,7 +7,7 @@ import {deadlineText} from './scheduling-api';
 
 type Props = {
   scope: SchedulingScope;
-  booking: Extract<Booking, {expires_at: string}>;
+  booking: Booking & {hold_id: string};
   expired: () => void;
   csrf: string;
 };
@@ -56,8 +56,10 @@ const reviewText: Record<Exclude<PaymentReview, 'OVERPAYMENT'>, string> = {
 
 export function PaymentObligation({
   scope: {workspace, business, conversation, client, request, quote, order, session},
-  booking: {hold_id, allocation_id, outcome, expires_at}, expired, csrf,
+  booking, expired, csrf,
 }: Props) {
+  const {hold_id, allocation_id, outcome} = booking;
+  const expiresAt = 'expires_at' in booking ? booking.expires_at : null;
   const [state, setState] = useState<State | null>(null);
   const [retry, setRetry] = useState(0);
   const key = useRef<string>(null);
@@ -124,12 +126,12 @@ export function PaymentObligation({
     setAttempt(null);
     setCheckoutError('');
     setReplacing(false);
-    void read();
+    if (expiresAt) void read();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [workspace, business, conversation, client, request, quote, order, session, hold_id, allocation_id, outcome, retry]);
+  }, [workspace, business, conversation, client, request, quote, order, session, hold_id, allocation_id, expiresAt, retry]);
 
   async function replace(attempt: Checkout) {
     const signal = checkoutScope.current?.signal;
@@ -168,7 +170,7 @@ export function PaymentObligation({
     PERCENT_DEPOSIT: `предоплата ${payment.percent}%`,
   }[payment.mode];
   const active = outcome === 'HELD' && state.hold_status === 'HELD';
-  const deadline = Date.parse(expires_at) === Date.parse(state.expires_at) ? expires_at : state.expires_at;
+  const deadline = expiresAt && Date.parse(expiresAt) === Date.parse(state.expires_at) ? expiresAt : state.expires_at;
   const checkout = attempt?.obligation_id === payment.id && attempt.hold_id === hold_id ? attempt : null;
   const result = payment.received_minor > 0 ? `Получено ${money(payment.received_minor)} ₽`
     : payment.status === 'CHECKING' ? 'Проверяем предоплату'
