@@ -569,13 +569,17 @@ class MessagingDatabase:
             return result is True
 
     async def claim_payment_reconciliation(
-        self, shops: list[str]
+        self, shops: dict[tuple[UUID, UUID], str]
     ) -> PaymentReconciliationClaim | None:
+        configured = [
+            {"workspace_id": str(workspace), "business_id": str(business), "shop_id": shop}
+            for (workspace, business), shop in shops.items()
+        ]
         async with self._transaction() as connection:
             result = await call(
                 connection,
-                "SELECT platform.payment_reconciliation_claim(CAST(:shops AS text[]))",
-                {"shops": shops},
+                "SELECT platform.payment_reconciliation_claim(CAST(:shops AS jsonb))",
+                {"shops": json.dumps(configured)},
             )
             return PaymentReconciliationClaim.model_validate(result) if result is not None else None
 

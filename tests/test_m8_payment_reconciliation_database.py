@@ -151,8 +151,8 @@ async def test_0039_checkout_survives_upgrade_and_fresh_worker_finds_missed_noti
     )
     another_database = MessagingDatabase(h.runtime.engine)
     first, second = await asyncio.gather(
-        h.kernel.claim_payment_reconciliation([SHOP.shop_id]),
-        another_database.claim_payment_reconciliation([SHOP.shop_id]),
+        h.kernel.claim_payment_reconciliation({SHOP.scope: SHOP.shop_id}),
+        another_database.claim_payment_reconciliation({SHOP.scope: SHOP.shop_id}),
     )
     assert (first is None) != (second is None)
     lost = first or second
@@ -253,7 +253,7 @@ async def test_0039_checkout_survives_upgrade_and_fresh_worker_finds_missed_noti
         assert await fresh_database.receive_payment_notification(
             SHOP.shop_id, "payment.succeeded", checkout["provider_id"]
         )
-        assert await fresh_database.claim_payment_reconciliation([SHOP.shop_id]) is None
+        assert await fresh_database.claim_payment_reconciliation({SHOP.scope: SHOP.shop_id}) is None
         assert await scalar(h, "SELECT count(*) FROM app.payment_movements") == 1
         assert await scalar(h, "SELECT count(*) FROM app.outbox_events") == count_messages
         await no_appointment(h)

@@ -16,7 +16,7 @@ INBOX = "platform.payment_reconciliation_inbox"
 MOVEMENTS = "app.payment_movements"
 RECEIVE = "platform.payment_reconciliation_receive(text,text,text)"
 SEED = "platform.payment_reconciliation_seed()"
-CLAIM = "platform.payment_reconciliation_claim(text[])"
+CLAIM = "platform.payment_reconciliation_claim(jsonb)"
 RETRY = "platform.payment_reconciliation_retry(platform.payment_reconciliation_inbox,text)"
 FINISH = "platform.payment_reconciliation_finish(uuid,uuid,jsonb)"
 VIEW = "platform.payment_reconciliation_view(app.payment_obligations)"
@@ -154,15 +154,22 @@ FUNCTIONS = {
       END IF;
       RETURN NEW;
     END $$""",
-    CLAIM: r"""CREATE FUNCTION platform.payment_reconciliation_claim(p_shops text[])
+    CLAIM: r"""CREATE FUNCTION platform.payment_reconciliation_claim(p_shops jsonb)
     RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     DECLARE q platform.payment_reconciliation_inbox%ROWTYPE; moment timestamptz:=clock_timestamp();
+      verified_shops text[];
     BEGIN
       IF current_database()<>'asm_test' OR coalesce(current_setting('asm.actor_kind',true),'')<>''
-        OR coalesce(cardinality(p_shops),0)=0 THEN RETURN NULL; END IF;
+        OR jsonb_typeof(p_shops) IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+      -- Shop IDs are unique in the saved TEST bindings. The Inbox references that binding.
+      SELECT array_agg(binding.shop_id) INTO verified_shops
+      FROM platform.payment_checkout_test_shops binding
+      JOIN jsonb_to_recordset(p_shops) AS configured(workspace_id uuid,business_id uuid,shop_id text)
+        USING(workspace_id,business_id,shop_id);
+      IF verified_shops IS NULL THEN RETURN NULL; END IF;
       WITH exhausted AS (
         SELECT id FROM platform.payment_reconciliation_inbox
-        WHERE shop_id=ANY(p_shops)
+        WHERE shop_id=ANY(verified_shops)
           AND (status='READY' OR (status='LEASED' AND lease_until<=moment))
           AND attempts>0 AND (attempts>=6 OR (status='READY' AND deadline<=moment))
         ORDER BY available_at,id LIMIT 32 FOR UPDATE SKIP LOCKED
@@ -175,7 +182,7 @@ FUNCTIONS = {
       -- remaining attempt budget even after the normal retry deadline.
       -- Untouched rows, including REVIEW from the former sweep, get a first lookup.
       SELECT * INTO q FROM platform.payment_reconciliation_inbox
-      WHERE shop_id=ANY(p_shops) AND attempts<6
+      WHERE shop_id=ANY(verified_shops) AND attempts<6
         AND (
           (status='READY' AND available_at<=moment AND (attempts=0 OR deadline>moment))
           OR (status='LEASED' AND lease_until<=moment)

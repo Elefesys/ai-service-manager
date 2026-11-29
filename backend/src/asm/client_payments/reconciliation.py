@@ -22,7 +22,7 @@ class PaymentReconciliation:
         if not self.shops:
             return False
         claim = await self.database.claim_payment_reconciliation(
-            [shop.shop_id for shop in self.shops.values()]
+            {scope: shop.shop_id for scope, shop in self.shops.items()}
         )
         if claim is None:
             return False

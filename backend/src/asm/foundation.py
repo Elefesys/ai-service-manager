@@ -56,8 +56,8 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
 DATABASE_SCHEMA_REVISION = "0040"
-NATIVE_CONTEXT_PROFILE_SHA256 = "1d5c8644b5560811f022bfb72ad1827a78b4150966e568c2ed6eb3cde3b8c9e3"
-NATIVE_PROFILE_BODY_SHA256 = "c4d5302faea276f92e7126fc8c66b4e9ec927f490f1d70d8ad296c385311a478"
+NATIVE_CONTEXT_PROFILE_SHA256 = "6b8fbd0191ca89fd069253685f6134593c1d91f7a8b0cd096f208fc19059c3c3"
+NATIVE_PROFILE_BODY_SHA256 = "7ded2c9bf20c8cc5ccda59c0ba8a3393dbff9f761ac8ff76035aaa1847b96bb2"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -611,10 +611,14 @@ async def serve(
             )
         shop_config = os.environ.get("ASM_YOOKASSA_TEST_CONFIG") if role == "worker" else None
         if shop_config is not None:
+            shops = read_test_shops(Path(shop_config))
             yookassa = YooKassa(environment=settings.environment)
             checkout = Checkout(kernel, yookassa)
-            await checkout.register(read_test_shops(Path(shop_config)))
-            reconciliation = PaymentReconciliation(kernel, yookassa, checkout.shops)
+            await checkout.register(shops)
+            # Claims check saved TEST bindings for reconciliation after a provider outage.
+            reconciliation = PaymentReconciliation(
+                kernel, yookassa, {shop.scope: shop for shop in shops}
+            )
         storage_settings = StorageSettings()
         if storage_settings.environment != settings.environment:
             raise RuntimeError("Storage environment mismatch")
