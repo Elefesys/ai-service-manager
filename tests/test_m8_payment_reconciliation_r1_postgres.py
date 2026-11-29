@@ -1,4 +1,4 @@
-"""R1 through PostgreSQL, public webhook intake, the ordinary worker and owner reads."""
+"""Outage recovery and review receipts through PostgreSQL, webhook, worker and owner API."""
 
 import asyncio
 import json
@@ -17,6 +17,7 @@ from m7_scheduling_fixtures import ZONE, accept_pair
 from m8_payment_checkout_fixtures import (
     SHOP,
     PaymentWire,
+    SimulatedCrash,
     checkout_worker,
     open_checkout,
     run_checkout,
@@ -94,6 +95,7 @@ async def effects(h):
     return await scalar(
         h,
         """SELECT jsonb_build_object('appointments',(SELECT count(*) FROM app.appointments),
+           'messages',(SELECT count(*) FROM app.messages),
            'outbox',(SELECT count(*) FROM app.outbox_events))""",
     )
 
@@ -218,6 +220,184 @@ async def test_r1_known_payment_first_get_after_25_hours(
     assert {field: result[field] for field in expected} == expected
     if scenario == "replayed-expired-hold":
         assert result["hold_status"] == "EXPIRED"
+
+
+@pytest.mark.parametrize("stop_point,prior_gets", [("before-get", 0), ("after-get", 1)])
+async def test_r2_reclaims_interrupted_verification_after_25_hours(
+    scheduling_pg, auth, payment_webhook, monkeypatch, stop_point, prior_gets
+):
+    h = scheduling_pg
+    webhook, _ = payment_webhook
+    provider = ReconciliationWire()
+    work, attempt, checkout, adapter = await placed(h, auth, provider)
+    try:
+        hold_id = attempt["hold_id"]
+        expires_at = await shorten_hold_fixture(h, SimpleNamespace(hold_id=str(hold_id)), seconds=0)
+        await drain_dialogue(h)
+        baseline = await effects(h)
+        initial_posts = provider.counters(checkout.adapter)["post"]
+        assert initial_posts == 1
+        payment_id = provider.paid()["id"]
+        assert await notify(webhook, payment_id) == 200
+
+        interrupted = fresh_worker(h, adapter)
+        claim_payment = interrupted.database.claim_payment_reconciliation
+
+        async def stop_after_claim(shops):
+            claim = await claim_payment(shops)
+            assert claim is not None and claim.object_id == payment_id
+            raise SimulatedCrash
+
+        async def stop_before_finish(claim, observation):
+            assert claim.object_id == payment_id
+            assert observation is not None and observation["status"] == "succeeded"
+            raise SimulatedCrash
+
+        # Stop the ordinary worker at the two boundaries around the real adapter GET.
+        if stop_point == "before-get":
+            monkeypatch.setattr(
+                interrupted.database, "claim_payment_reconciliation", stop_after_claim
+            )
+        else:
+            monkeypatch.setattr(
+                interrupted.database, "finish_payment_reconciliation", stop_before_finish
+            )
+        with pytest.raises(SimulatedCrash):
+            await interrupted.run_once()
+        (lease,) = await query(
+            h,
+            """SELECT id,attempt_id,status,attempts,lease_token FROM platform.payment_reconciliation_inbox
+               WHERE object_id=:payment""",
+            payment=payment_id,
+        )
+        assert (lease["attempt_id"], lease["status"], lease["attempts"]) == (
+            attempt["id"],
+            "LEASED",
+            1,
+        )
+        assert lease["lease_token"] is not None and await movements(h) == []
+        expected_get = ("payments", payment_id)
+        assert provider.verified_gets == [expected_get] * prior_gets
+
+        await modify(
+            h,
+            """UPDATE platform.payment_reconciliation_inbox
+               SET notified_at=notified_at-interval '25 hours',
+                   available_at=available_at-interval '25 hours',
+                   deadline=deadline-interval '25 hours',
+                   lease_until=lease_until-interval '25 hours'
+               WHERE id=:id""",
+            id=lease["id"],
+        )
+        original = await card(auth, work, hold_id)
+        assert original["obligation"]["received_minor"] == 0
+        observe = adapter.observe
+        stale_finishes = []
+
+        async def check_stale_finish(shop, kind, object_id):
+            observation = await observe(shop, kind, object_id)
+            assert observation is not None and observation["status"] == "succeeded"
+            # Try the old token while the replacement lease still owns the row.
+            result = await scalar(
+                h,
+                "SELECT platform.payment_reconciliation_finish(:id,:lease,CAST(:observation AS jsonb))",
+                id=lease["id"],
+                lease=lease["lease_token"],
+                observation=json.dumps(observation),
+            )
+            assert result == "STALE" and await movements(h) == []
+            stale_finishes.append(result)
+            return observation
+
+        monkeypatch.setattr(adapter, "observe", check_stale_finish)
+        await h.runtime.engine.dispose()
+        workers = [fresh_worker(h, adapter), fresh_worker(h, adapter)]
+        worker_results = await asyncio.gather(*(worker.run_once() for worker in workers))
+        recovered_gets = len(provider.verified_gets) - prior_gets
+        recovered = await card(auth, work, hold_id)
+        first_row = await inbox(h, payment_id)
+        receipt_sql = """SELECT id,attempt_id,provider_id,amount_minor,currency,credited
+                         FROM app.payment_movements"""
+        receipts = await query(h, receipt_sql)
+
+        replay_http = await notify(webhook, payment_id)
+        await h.runtime.engine.dispose()
+        restarted = fresh_worker(h, adapter)
+        assert not await restarted.run_once()
+        final = await card(auth, work, hold_id)
+        final_row = await inbox(h, payment_id)
+        now = await effects(h)
+        totals = {
+            "prior_get": prior_gets,
+            "recovery_get": recovered_gets,
+            "total_get": len(provider.verified_gets),
+            "replay_restart_get": len(provider.verified_gets) - prior_gets - recovered_gets,
+            "movements": len(receipts),
+            "received_minor": recovered["obligation"]["received_minor"],
+            "post": provider.counters(checkout.adapter)["post"] - initial_posts,
+            "appointments": now["appointments"] - baseline["appointments"],
+            "messages": now["messages"] - baseline["messages"],
+            "outbox": now["outbox"] - baseline["outbox"],
+            "sends": sum(worker.adapter.calls for worker in [interrupted, *workers, restarted]),
+        }
+        print(
+            "M8.2A-R2",
+            json.dumps(
+                dict(
+                    totals,
+                    stop_point=stop_point,
+                    payment=payment_id,
+                    movement=receipts[0]["id"] if receipts else None,
+                    checkout_attempt=attempt["id"],
+                    inbox=first_row["id"],
+                    status=first_row["status"],
+                    reason=first_row["reason"],
+                    attempts=first_row["attempts"],
+                    replay_http=replay_http,
+                    old_lease_finishes=stale_finishes,
+                    hold=final["hold_id"],
+                    hold_status=final["hold_status"],
+                    expires_at=final["expires_at"],
+                    obligation=final["obligation"]["id"],
+                ),
+                default=str,
+            ),
+            flush=True,
+        )
+        assert recovered_gets == 1
+        assert sorted(worker_results) == [False, True] and stale_finishes == ["STALE"]
+        assert provider.verified_gets == [expected_get] * (prior_gets + 1)
+        assert all(
+            totals[key] == 0 for key in ("post", "appointments", "messages", "outbox", "sends")
+        )
+        assert (
+            first_row["id"],
+            first_row["status"],
+            first_row["attempts"],
+            first_row["reason"],
+        ) == (lease["id"], "DONE", 2, None)
+        assert replay_http == 200 and final_row == first_row and final == recovered
+        assert await query(h, receipt_sql) == receipts
+        (movement,) = receipts
+        assert (movement["attempt_id"], movement["provider_id"], movement["amount_minor"]) == (
+            attempt["id"],
+            payment_id,
+            50_000,
+        )
+        assert movement["currency"] == "RUB" and movement["credited"]
+        obligation = final["obligation"]
+        assert (
+            obligation["status"],
+            obligation["received_minor"],
+            obligation["credited_minor"],
+        ) == ("PAID", 50_000, 50_000)
+        assert obligation["id"] == original["obligation"]["id"] == str(attempt["obligation_id"])
+        assert final["hold_id"] == original["hold_id"] == str(hold_id)
+        assert final["hold_status"] == original["hold_status"] == "EXPIRED"
+        assert final["expires_at"] == original["expires_at"]
+        assert datetime.fromisoformat(final["expires_at"]) == expires_at
+    finally:
+        await adapter.aclose()
 
 
 async def test_r1_unavailable_shop_still_has_bounded_backoff(scheduling_pg, auth, payment_webhook):

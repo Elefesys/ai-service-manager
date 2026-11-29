@@ -164,19 +164,20 @@ FUNCTIONS = {
         SELECT id FROM platform.payment_reconciliation_inbox
         WHERE shop_id=ANY(p_shops)
           AND (status='READY' OR (status='LEASED' AND lease_until<=moment))
-          AND attempts>0 AND (deadline<=moment OR attempts>=6)
+          AND attempts>0 AND (attempts>=6 OR (status='READY' AND deadline<=moment))
         ORDER BY available_at,id LIMIT 32 FOR UPDATE SKIP LOCKED
       )
       UPDATE platform.payment_reconciliation_inbox inbox SET
         status='REVIEW',reason=coalesce(inbox.reason,'GET_UNAVAILABLE'),lease_token=NULL,lease_until=NULL
       FROM exhausted WHERE inbox.id=exhausted.id;
 
-      -- Read-only verification must have a first chance after a worker outage.
-      -- The stranded REVIEW case was produced by the former age-only sweep.
+      -- An expired lease has no durable GET result. Reclaim it within the
+      -- remaining attempt budget even after the normal retry deadline.
+      -- Untouched rows, including REVIEW from the former sweep, get a first lookup.
       SELECT * INTO q FROM platform.payment_reconciliation_inbox
-      WHERE shop_id=ANY(p_shops) AND attempts<6 AND (attempts=0 OR deadline>moment)
+      WHERE shop_id=ANY(p_shops) AND attempts<6
         AND (
-          (status='READY' AND available_at<=moment)
+          (status='READY' AND available_at<=moment AND (attempts=0 OR deadline>moment))
           OR (status='LEASED' AND lease_until<=moment)
           OR (status='REVIEW' AND attempts=0 AND reason='GET_UNAVAILABLE')
         )
