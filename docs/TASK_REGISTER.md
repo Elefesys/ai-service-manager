@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.1B IN_PROGRESS · C7 · 2026-11-28
+## CURRENT — M8.1B-R2 REVIEW · C8 · 2026-11-29
 
-Одна активная выдача — ссылка на предоплату за выбранное время. Для первого показа клиент получает ссылку на 500 ₽ в своём диалоге. Повтор возвращает ту же попытку, а после истечения Hold отложенное сообщение со ссылкой не уходит. Ветка `c7/m8-1b-hosted-checkout`, база `main` `e35e99a4df570d47b2af7b99ddf96e2f75eb849f`, миграция `0039_payment_checkout_attempts.py` поверх `0038`. Ведущий C7, доставка C3, C6 по необходимости. [Поручение P2](tasks/M8_HANDOFF.md#m8-1b) · [Пути](tasks/M8_HANDOFF.md#m8-1b-paths) · [Инструкция для тестового магазина](tasks/M8_HANDOFF.md#m8-1b-test-shop).
+C0 проверил исправление C7 в synthetic LOCAL/TEST. После одновременных проверок прав Telegram оба клиента получили по одной своей ссылке на 500 ₽ с исходным сроком удержания. Штатный CI прошёл 12/12 с первой попытки, включая 6/6 сценариев R2. Единственная активная задача — [перепроверка замечания `C8-M8.1B-01` для C8](tasks/M8_HANDOFF.md#m8-1b-r2-c8) в Draft PR #74. Ветка `c7/m8-1b-hosted-checkout`, head `044b92475fc9d685ec3950c44fa7911443ef3508`, база `main` `e35e99a4df570d47b2af7b99ddf96e2f75eb849f`, схема `0039` поверх `0038`. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/46167846374).
 
 ## История — M8.1A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-28
 
