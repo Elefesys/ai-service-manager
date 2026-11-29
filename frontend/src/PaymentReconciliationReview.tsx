@@ -51,7 +51,7 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
   return <section className="panel" aria-labelledby={title} aria-busy={reading === null}>
     <div className="billing-heading">
       <h2 id={title}>Поступления на разбор</h2>
-      <button className="secondary" type="button" disabled={reading === null}
+      <button type="button" disabled={reading === null}
         onClick={() => readPage([])}>Обновить поступления</button>
     </div>
     {reading === null && <p role="status">Загружаем поступления…</p>}
@@ -64,9 +64,9 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
         </li>)}
       </ul> : <p className="empty">Поступлений на разбор нет.</p>}
       {(cursors.length > 0 || nextCursor) && <div className="control-actions">
-        {cursors.length > 0 && <button className="secondary" type="button"
+        {cursors.length > 0 && <button type="button"
           onClick={() => readPage(cursors.slice(0, -1))}>Предыдущая страница</button>}
-        {nextCursor && <button className="secondary" type="button"
+        {nextCursor && <button type="button"
           onClick={() => readPage([...cursors, nextCursor])}>Следующая страница</button>}
       </div>}
     </>}
