@@ -39,7 +39,7 @@ function intakeChildFailure(error:unknown,operation:FixtureOperation,journey:Int
  return new Error(`E2E_INTAKE_RUNTIME_REFUSED:exit=${exit};${request};${diagnostic?.slice(prefix.length)??`diagnostic=UNAVAILABLE;timeout=${timeout}`}`);
 }
 
-async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver' | 'checkout-reconcile', {since, payment}: {since?: string; payment?: string} = {}) {
+async function checkoutFixture(action: 'checkout-register' | 'checkout-deliver' | 'checkout-reconcile' | 'checkout-reconcile-repeat', {since, payment}: {since?: string; payment?: string} = {}) {
   const envFile = process.env.ASM_BROWSER_ENV_FILE;
   if (!envFile) throw new Error('E2E_CHECKOUT_RUNTIME_REQUIRED');
   const args = ['compose', '--env-file', envFile, '-f', 'compose.yaml', '-f', 'compose.browser.yaml',
@@ -2844,6 +2844,47 @@ test('@narrow M7.3A opens the owner day and follows two works through conflict, 
     activeAfterCancellation: afterCancellation.entries.map(entry => entry.kind),
     historyAfterExpiry: expired.history.map(entry => entry.booking.outcome), newOutbound: sentAfter.length - sentBefore.length,
   }));
+
+  const reviewPath = '/payment-reconciliation-reviews';
+  const firstReviews = await ownerTab.request.get(businessPath + reviewPath);
+  expect(firstReviews.status()).toBe(200);
+  const beforeReview = await firstReviews.json() as {items: {id: string}[]; next_cursor: string | null};
+  expect(beforeReview.items.length).toBeLessThanOrEqual(1);
+  const unboundPayment = '90cdb7f3-8d31-4555-a0c0-9d8256046b33';
+  const firstDelivery = beforeReview.items.length === 0;
+  const verification = await checkoutFixture(firstDelivery ? 'checkout-reconcile' : 'checkout-reconcile-repeat', {payment: unboundPayment});
+  expect(verification).toEqual({verification_get: Number(firstDelivery), provider_post: 0, delivered: 0});
+  const verifiedReviews = await ownerTab.request.get(businessPath + reviewPath);
+  expect(verifiedReviews.status()).toBe(200);
+  const verifiedReview = await verifiedReviews.json();
+  expect(verifiedReview).toEqual({
+    items: [{id: expect.any(String), amount_minor: 50000, currency: 'RUB', reason: 'UNBOUND_PAYMENT'}],
+    next_cursor: null,
+  });
+  const reviewReplay = await checkoutFixture('checkout-reconcile-repeat', {payment: unboundPayment});
+  expect(reviewReplay).toEqual({verification_get: 0, provider_post: 0, delivered: 0});
+  expect(await (await ownerTab.request.get(businessPath + reviewPath)).json()).toEqual(verifiedReview);
+  expect(await outgoing()).toEqual(sentAfter);
+  expect((await getDay(ownerTab)).entries).toEqual(expired.entries);
+
+  await ownerTab.reload();
+  await openWorkspace(ownerTab);
+  await ownerTab.getByRole('button', {name: /Synthetic business/}).click();
+  await expect(ownerTab.getByText('Выберите диалог.', {exact: true})).toBeVisible();
+  const reviewPanel = ownerTab.getByRole('region', {name: 'Поступления на разбор', exact: true});
+  await expect(reviewPanel.getByText('500 ₽', {exact: true})).toHaveCount(1);
+  await expect(reviewPanel.getByText('Платёж получен, заказ не определён', {exact: true})).toBeVisible();
+  expect(await ownerTab.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const reviewImage = `m8-2a-r1-${info.project.name}.png`;
+  const reviewImagePath = process.env.ASM_BROWSER_REPORT_DIR
+    ? resolve(process.env.ASM_BROWSER_REPORT_DIR, reviewImage) : info.outputPath(reviewImage);
+  await reviewPanel.screenshot({path: reviewImagePath});
+  await info.attach(reviewImage, {path: reviewImagePath, contentType: 'image/png'});
+  await ownerTab.getByRole('button', {name: /Synthetic reconciliation comparison/}).click();
+  await expect(reviewPanel.getByText('500 ₽', {exact: true})).toHaveCount(0);
+  await expect(reviewPanel.getByText('Поступлений на разбор нет.', {exact: true})).toBeVisible();
+  console.log('M8.2A-R1 Chromium', JSON.stringify({viewport: info.project.name, payment: unboundPayment,
+    review: verifiedReview.items[0], review_rows: 1, verification, replay: reviewReplay, peer_business_rows: 0}));
 });
 
 function rowTime(booking: Booking | null) {

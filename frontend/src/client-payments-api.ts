@@ -1,4 +1,5 @@
-import {instant, integer, invalid, object, schedulingRequest, sessionPath, sessionReferences, uuid} from './scheduling-api';
+import {businessPath, instant, integer, invalid, object, schedulingRequest, sessionPath, sessionReferences, uuid} from './scheduling-api';
+import type {BusinessScope} from './owner-calendar-api';
 import type {SchedulingScope} from './scheduling-api';
 
 const paymentStatuses = ['UNPAID', 'CHECKING', 'PAID', 'REVIEW'] as const;
@@ -41,6 +42,36 @@ export type HoldPayment = {
 
 type Hold = {hold_id: string; allocation_id: string};
 const validMoney = (value: unknown) => integer(value, 1, 100000000000);
+
+type ReconciliationReview = {
+  id: string;
+  amount_minor: number;
+  currency: string;
+  reason: 'UNBOUND_PAYMENT';
+};
+export type PaymentReconciliationPage = {
+  items: ReconciliationReview[];
+  next_cursor: string | null;
+};
+
+function parseReconciliationReviews(value: unknown, cursor: string | null): PaymentReconciliationPage {
+  const page = object(value, ['items', 'next_cursor']);
+  if (!Array.isArray(page.items) || page.items.length > 50) return invalid();
+  const items = page.items.map(raw => {
+    const item = object(raw, ['id', 'amount_minor', 'currency', 'reason']);
+    if (!uuid(item.id) || !integer(item.amount_minor, 1, 9_999_999_999_999) ||
+        typeof item.currency !== 'string' || !/^[A-Z]{3}$/.test(item.currency) ||
+        item.reason !== 'UNBOUND_PAYMENT') return invalid();
+    return item as ReconciliationReview;
+  });
+  let before = cursor;
+  for (const {id} of items) {
+    if (before !== null && id >= before) return invalid();
+    before = id;
+  }
+  if (page.next_cursor !== null && (items.length !== 50 || page.next_cursor !== before)) return invalid();
+  return {items, next_cursor: page.next_cursor as string | null};
+}
 
 export function parseHoldPayment(value: unknown, hold: Hold): HoldPayment {
   const view = object(value, ['hold_id', 'allocation_id', 'expires_at', 'hold_status', 'requires_prepayment', 'obligation']);
@@ -102,6 +133,11 @@ function parseCheckout(value: unknown, hold: Hold, opening: boolean): Checkout |
 }
 
 export const clientPaymentsApi = {
+  async reconciliationReviews({workspace, business}: BusinessScope, cursor: string | null, signal: AbortSignal) {
+    const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+    const result = await schedulingRequest(`${businessPath(workspace, business)}/payment-reconciliation-reviews${query}`, signal);
+    return parseReconciliationReviews(result, cursor);
+  },
   async checkout(scope: SchedulingScope, hold: Hold, signal: AbortSignal) {
     const query = new URLSearchParams({...sessionReferences(scope), hold_id: hold.hold_id});
     return parseCheckout(await schedulingRequest(`${sessionPath(scope)}/payment-checkout?${query}`, signal), hold, false);

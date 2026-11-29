@@ -63,7 +63,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-CHECKOUT_ACTIONS = ("checkout-register", "checkout-deliver", "checkout-reconcile")
+RECONCILIATION_ACTIONS = ("checkout-reconcile", "checkout-reconcile-repeat")
+CHECKOUT_ACTIONS = ("checkout-register", "checkout-deliver", *RECONCILIATION_ACTIONS)
 MATERIAL_ACTIONS = ("material-edit", "material-delete") + tuple(
     f"material-{label}-{step}" for label in MATERIAL_PHOTOS for step in ("caption", "change")
 )
@@ -1064,7 +1065,9 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                         "amount": {"value": "500.00", "currency": "RUB"},
                     },
                 )
-            return httpx.Response(200, json={"type": "list", "items": []})
+            if request.url.path == "/v3/payments":
+                return httpx.Response(200, json={"type": "list", "items": []})
+            raise ProvisioningError("Unexpected checkout GET")
         post_calls += 1
         data = json.loads(request.content)
         return httpx.Response(
@@ -1106,7 +1109,7 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
             return {"registered": True}
         now = datetime.now(UTC)
         wire = Wire(environment="TEST")
-        if operation == "checkout-reconcile":
+        if operation in RECONCILIATION_ACTIONS:
             app = FastAPI()
             install_payment_webhook(app, kernel)
             async with httpx.AsyncClient(
@@ -1130,8 +1133,9 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 step="BUSY", scan_until=now, at=now, id=UUID(int=2**128 - 1)
             )
             await worker.run_once()
-            if (payment_gets, post_calls, send_calls) != (1, 0, 0):
-                raise ProvisioningError("One receipt GET without checkout or delivery required")
+            expected_gets = int(operation == "checkout-reconcile")
+            if (payment_gets, post_calls, send_calls) != (expected_gets, 0, 0):
+                raise ProvisioningError("Unexpected reconciliation GET, checkout or delivery")
             return {"verification_get": payment_gets, "provider_post": post_calls, "delivered": 0}
         if not now - timedelta(minutes=2) <= since <= now:
             raise ProvisioningError("Recent checkout choice required")
@@ -1270,7 +1274,7 @@ def main():
         preset = args.preset
         if (args.action in CHECKOUT_ACTIONS) != (args.checkout_scope is not None) or (
             (args.action == "checkout-deliver") != (args.checkout_since is not None)
-            or (args.action == "checkout-reconcile") != (args.checkout_payment is not None)
+            or (args.action in RECONCILIATION_ACTIONS) != (args.checkout_payment is not None)
             or args.checkout_since is not None
             and args.checkout_since.tzinfo is None
         ):

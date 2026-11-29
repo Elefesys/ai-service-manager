@@ -863,7 +863,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0037", "scheduling_intent_schema_profile", 453, 452),
         ("0038", "payment_obligation_schema_profile", 456, 455),
         ("0039", "payment_checkout_schema_profile", 470, 469),
-        ("0040", "payment_reconciliation_schema_profile", 477, 476),
+        ("0040", "payment_reconciliation_schema_profile", 478, 477),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -3779,7 +3779,9 @@ SCHEDULING_PROOF_PATHS = {
     "payment_reconciliation": {
         "backend/src/asm/client_payments/webhook.py",
         "backend/src/asm/messaging/worker.py",
+        "frontend/src/App.tsx",
         "frontend/src/PaymentObligation.tsx",
+        "frontend/src/PaymentReconciliationReview.tsx",
         "tests/test_m8_payment_reconciliation_postgres.py",
     },
     "payment_checkout": {

@@ -11,7 +11,7 @@ branch_labels = None
 depends_on = None
 
 PROFILE = "platform.payment_reconciliation_schema_profile()"
-NONFUNCTION = "26c5e48a749b402c3c6b5645b8aa4ccdba1beefa12e5e023609faeda27803c6f"
+NONFUNCTION = "17ec97b47c06838faeb7dbf678ca06169b61a3ce580eeea290f580a3016daa40"
 INBOX = "platform.payment_reconciliation_inbox"
 MOVEMENTS = "app.payment_movements"
 RECEIVE = "platform.payment_reconciliation_receive(text,text,text)"
@@ -20,6 +20,7 @@ CLAIM = "platform.payment_reconciliation_claim(text[])"
 RETRY = "platform.payment_reconciliation_retry(platform.payment_reconciliation_inbox,text)"
 FINISH = "platform.payment_reconciliation_finish(uuid,uuid,jsonb)"
 VIEW = "platform.payment_reconciliation_view(app.payment_obligations)"
+REVIEWS_OWNER = "platform.payment_reconciliation_reviews_owner(uuid,uuid)"
 
 TABLES = {
     INBOX: r"""CREATE TABLE platform.payment_reconciliation_inbox (
@@ -87,9 +88,14 @@ TABLES = {
 
 INDEXES = (
     """CREATE INDEX payment_reconciliation_due ON platform.payment_reconciliation_inbox
-        (shop_id,available_at,id) WHERE status IN ('READY','LEASED')""",
+        (shop_id,available_at,id) WHERE status IN ('READY','LEASED')
+          OR (status='REVIEW' AND attempts=0 AND reason='GET_UNAVAILABLE')""",
     """CREATE INDEX payment_reconciliation_attempt ON platform.payment_reconciliation_inbox
         (workspace_id,business_id,attempt_id) WHERE attempt_id IS NOT NULL""",
+    """CREATE INDEX payment_reconciliation_unbound ON platform.payment_reconciliation_inbox
+        (workspace_id,business_id,id DESC) WHERE kind='PAYMENT' AND status='REVIEW'
+          AND reason='UNBOUND_PAYMENT' AND attempt_id IS NULL
+          AND observed_amount_minor IS NOT NULL AND observed_currency IS NOT NULL""",
     """CREATE INDEX payment_movements_parent ON app.payment_movements
         (workspace_id,business_id,payment_movement_id) WHERE payment_movement_id IS NOT NULL""",
 )
@@ -158,19 +164,27 @@ FUNCTIONS = {
         SELECT id FROM platform.payment_reconciliation_inbox
         WHERE shop_id=ANY(p_shops)
           AND (status='READY' OR (status='LEASED' AND lease_until<=moment))
-          AND (deadline<=moment OR attempts>=6)
+          AND attempts>0 AND (deadline<=moment OR attempts>=6)
         ORDER BY available_at,id LIMIT 32 FOR UPDATE SKIP LOCKED
       )
       UPDATE platform.payment_reconciliation_inbox inbox SET
         status='REVIEW',reason=coalesce(inbox.reason,'GET_UNAVAILABLE'),lease_token=NULL,lease_until=NULL
       FROM exhausted WHERE inbox.id=exhausted.id;
 
+      -- Read-only verification must have a first chance after a worker outage.
+      -- The stranded REVIEW case was produced by the former age-only sweep.
       SELECT * INTO q FROM platform.payment_reconciliation_inbox
-      WHERE shop_id=ANY(p_shops) AND deadline>moment AND attempts<6
-        AND ((status='READY' AND available_at<=moment) OR (status='LEASED' AND lease_until<=moment))
+      WHERE shop_id=ANY(p_shops) AND attempts<6 AND (attempts=0 OR deadline>moment)
+        AND (
+          (status='READY' AND available_at<=moment)
+          OR (status='LEASED' AND lease_until<=moment)
+          OR (status='REVIEW' AND attempts=0 AND reason='GET_UNAVAILABLE')
+        )
       ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED;
       IF NOT FOUND THEN RETURN NULL; END IF;
       UPDATE platform.payment_reconciliation_inbox SET status='LEASED',attempts=attempts+1,
+        deadline=CASE WHEN q.attempts=0 AND q.deadline<=moment
+          THEN moment+interval '24 hours' ELSE q.deadline END,
         lease_token=gen_random_uuid(),lease_until=clock_timestamp()+interval '30 seconds'
       WHERE id=q.id RETURNING * INTO q;
       RETURN jsonb_build_object(
@@ -356,9 +370,36 @@ FUNCTIONS = {
         'refunded_minor',least(refunded,json_limit),'payment_review',discrepancy
       );
     END $$""",
+    REVIEWS_OWNER: r"""CREATE FUNCTION platform.payment_reconciliation_reviews_owner(
+      p_business uuid,p_before uuid
+    ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    DECLARE ws uuid:=platform.scheduling_owner_scope(p_business,'schedule');
+    BEGIN
+      RETURN (
+        WITH page AS MATERIALIZED (
+          SELECT q.id,q.observed_amount_minor,q.observed_currency,q.reason
+          FROM platform.payment_reconciliation_inbox q
+          WHERE (q.workspace_id,q.business_id)=(ws,p_business)
+            AND q.kind='PAYMENT' AND q.status='REVIEW' AND q.reason='UNBOUND_PAYMENT'
+            AND q.attempt_id IS NULL AND q.observed_amount_minor IS NOT NULL AND q.observed_currency IS NOT NULL
+            AND (p_before IS NULL OR q.id<p_before)
+          ORDER BY q.id DESC LIMIT 51
+        )
+        SELECT jsonb_build_object(
+          'items',coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+              'id',id,'amount_minor',observed_amount_minor,'currency',observed_currency,'reason',reason
+            ) ORDER BY id DESC)
+            FROM (SELECT * FROM page ORDER BY id DESC LIMIT 50) shown
+          ),'[]'::jsonb),
+          'next_cursor',CASE WHEN count(*)>50 THEN (array_agg(id ORDER BY id DESC))[50] END
+        )
+        FROM page
+      );
+    END $$""",
 }
 
-RUNTIME = (RECEIVE, CLAIM, FINISH)
+RUNTIME = (RECEIVE, CLAIM, FINISH, REVIEWS_OWNER)
 
 
 def prior_sql():

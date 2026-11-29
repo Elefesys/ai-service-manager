@@ -1,4 +1,4 @@
-"""Owner Console access to an accepted prepayment obligation."""
+"""Owner Console access to accepted prepayments and payment reconciliation."""
 
 from typing import Annotated, Literal
 from uuid import UUID
@@ -74,6 +74,22 @@ class HoldPaymentObligation(ConfigurationModel):
     obligation: PaymentObligation | None
 
 
+class PaymentReviewQuery(ConfigurationModel):
+    cursor: CanonicalUUID | None = None
+
+
+class UnboundPaymentReview(ConfigurationModel):
+    id: CanonicalUUID
+    amount_minor: Annotated[int, Field(ge=1, le=9999999999999)]
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+    reason: Literal["UNBOUND_PAYMENT"]
+
+
+class PaymentReconciliationReviews(ConfigurationModel):
+    items: Annotated[list[UnboundPaymentReview], Field(max_length=50)]
+    next_cursor: CanonicalUUID | None
+
+
 class CheckoutReferences(HoldReferences):
     replace_attempt_id: CanonicalUUID | None = None
 
@@ -115,11 +131,34 @@ class OpenCheckout(HoldCheckout):
 
 
 def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSettings) -> None:
-    router = APIRouter(
-        prefix="/api/v1/workspaces/{workspace_id}/businesses/{business_id}"
-        "/intake/conversations/{conversation_id}/service-requests/{request_id}/sessions/{session_id}",
+    business_router = APIRouter(
+        prefix="/api/v1/workspaces/{workspace_id}/businesses/{business_id}",
         tags=["client-payments"],
     )
+    router = APIRouter(
+        prefix="/intake/conversations/{conversation_id}/service-requests/{request_id}/sessions/{session_id}"
+    )
+
+    @business_router.get(
+        "/payment-reconciliation-reviews", response_model=PaymentReconciliationReviews
+    )
+    async def read_payment_reconciliation_reviews(
+        request: Request,
+        response: Response,
+        workspace_id: CanonicalUUID,
+        business_id: CanonicalUUID,
+        query: Annotated[PaymentReviewQuery, Query()],
+    ) -> PaymentReconciliationReviews:
+        check_query(request)
+        token = required_cookie(request, settings)
+        response.headers["Cache-Control"] = "no-store"
+        cursor = UUID(query.cursor) if query.cursor is not None else None
+        async with auth.workspace(token, UUID(workspace_id)) as unit:
+            raw = await unit.payment_reconciliation_reviews_owner(UUID(business_id), cursor)
+            try:
+                return PaymentReconciliationReviews.model_validate(raw)
+            except ValidationError:
+                raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
 
     async def load(
         token: str,
@@ -250,4 +289,5 @@ def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSetti
             except ValidationError:
                 raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
 
-    app.include_router(router)
+    business_router.include_router(router)
+    app.include_router(business_router)

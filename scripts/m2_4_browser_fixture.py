@@ -148,6 +148,14 @@ async def setup_messaging(password):
                 ).scalar_one()
                 if initialized != "CREATED":
                     raise ProvisioningError("Fresh messaging billing required")
+                if preset == "knowledge":
+                    await connection.execute(
+                        text(
+                            "INSERT INTO app.businesses(workspace_id,id,name) "
+                            "VALUES(:ws,uuidv7(),'Synthetic reconciliation comparison')"
+                        ),
+                        {"ws": ws},
+                    )
                 for index in range(27 if preset == "pagination" else 1):
                     params = {
                         "ws": ws,

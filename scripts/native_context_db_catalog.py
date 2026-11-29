@@ -123,7 +123,7 @@ SCHEDULING_INTENT_NONFUNCTION_SHA256 = (
     "6cf7f7e07901adba39b00776e99cd89f0583611717fa69e6bb622a08777bac4a"
 )
 PAYMENT_RECONCILIATION_NONFUNCTION_SHA256 = (
-    "26c5e48a749b402c3c6b5645b8aa4ccdba1beefa12e5e023609faeda27803c6f"
+    "17ec97b47c06838faeb7dbf678ca06169b61a3ce580eeea290f580a3016daa40"
 )
 PAYMENT_CHECKOUT_NONFUNCTION_SHA256 = (
     "243f593aa289ba930561195a9199aaa9e4d65e42cb2b00450420a553c9af696a"
@@ -593,7 +593,7 @@ def source_catalog(root, revision="0013"):
             "0037": 453,
             "0038": 456,
             "0039": 470,
-            "0040": 477,
+            "0040": 478,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -981,7 +981,7 @@ def compare_embedded_profile(expected):
             "0037": 452,
             "0038": 455,
             "0039": 469,
-            "0040": 476,
+            "0040": 477,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
