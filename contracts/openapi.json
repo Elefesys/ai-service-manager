@@ -8941,6 +8941,7 @@
         "additionalProperties": false,
         "properties": {
           "amount_minor": {
+            "description": "Verified amount received for the hold",
             "maximum": 9007199254740991.0,
             "minimum": 1.0,
             "title": "Amount Minor",
@@ -8973,6 +8974,12 @@
             "title": "Id",
             "type": "string"
           },
+          "overpaid_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Overpaid Minor",
+            "type": "integer"
+          },
           "reason": {
             "const": "PAID_HOLD_NOT_CONFIRMED",
             "title": "Reason",
@@ -8992,6 +8999,7 @@
         "required": [
           "id",
           "amount_minor",
+          "overpaid_minor",
           "currency",
           "reason",
           "booking_issue",

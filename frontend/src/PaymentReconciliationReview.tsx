@@ -65,9 +65,13 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
     {reading && 'error' in reading && <p role="alert">{reading.error}</p>}
     {page && <>
       {page.items.length > 0 ? <ul className="decisions" aria-label="Поступления">
-        {page.items.map(item => <li key={item.id}>
-          <strong>{reviewAmount(item.amount_minor, item.currency)}</strong>
-          {item.reason === 'UNBOUND_PAYMENT' ? <span>Платёж получен, заказ не определён</span> : <>
+        {page.items.map(item => <li key={item.id} data-review-id={item.id}>
+          {item.reason === 'UNBOUND_PAYMENT' ? <>
+            <strong>{reviewAmount(item.amount_minor, item.currency)}</strong>
+            <span>Платёж получен, заказ не определён</span>
+          </> : <>
+            <strong>Получено {reviewAmount(item.amount_minor, item.currency)}</strong>
+            {item.overpaid_minor > 0 && <span>Переплата {reviewAmount(item.overpaid_minor, item.currency)}</span>}
             <span>Оплата получена, визит не подтверждён</span>
             <span>{bookingIssueLabel[item.booking_issue]}</span>
             <time dateTime={item.visit_start}>{new Date(item.visit_start).toLocaleString('ru-RU', {

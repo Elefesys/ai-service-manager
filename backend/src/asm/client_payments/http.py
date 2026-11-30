@@ -87,7 +87,10 @@ class UnboundPaymentReview(ConfigurationModel):
 
 class PaidHoldReview(ConfigurationModel):
     id: CanonicalUUID
-    amount_minor: Annotated[int, Field(ge=1, le=9007199254740991)]
+    amount_minor: Annotated[
+        int, Field(ge=1, le=9007199254740991, description="Verified amount received for the hold")
+    ]
+    overpaid_minor: PaymentTotal
     currency: Literal["RUB"]
     reason: Literal["PAID_HOLD_NOT_CONFIRMED"]
     booking_issue: Literal[

@@ -4,6 +4,11 @@ import {clientPaymentsApi} from './client-payments-api';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const scope = {workspace: id(1), business: id(2)};
 const payment = (n: number) => ({id: id(n), amount_minor: 50_000, currency: 'RUB', reason: 'UNBOUND_PAYMENT'});
+const paidHold = {
+  ...payment(3), reason: 'PAID_HOLD_NOT_CONFIRMED', booking_issue: 'HOLD_EXPIRED',
+  hold_id: id(4), visit_start: '2026-11-30T09:00:00Z', timezone: 'Asia/Novosibirsk',
+  amount_minor: 100_000, overpaid_minor: 50_000,
+};
 
 test('reads a scoped page and continues strictly before the last shown receipt', async () => {
   const items = Array.from({length: 50}, (_, index) => payment(80 - index));
@@ -29,6 +34,9 @@ test.each([
   {items: [{...payment(3), currency: 'rub'}], next_cursor: null},
   {items: [{...payment(3), reason: 'GET_UNAVAILABLE'}], next_cursor: null},
   {items: [{...payment(3), object_id: 'unexpected-private-field'}], next_cursor: null},
+  {items: [{...paidHold, overpaid_minor: -1}], next_cursor: null},
+  {items: [{...paidHold, overpaid_minor: 100_001}], next_cursor: null},
+  {items: [{...paidHold, overpaid_minor: undefined}], next_cursor: null},
   {items: [payment(3)], next_cursor: id(2)},
 ])('rejects an invalid owner review response %#', async page => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(page)));

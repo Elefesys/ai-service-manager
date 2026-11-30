@@ -295,18 +295,36 @@ FUNCTIONS = {
             AND q.attempt_id IS NULL AND q.observed_amount_minor IS NOT NULL AND q.observed_currency IS NOT NULL
             AND (p_before IS NULL OR q.id<p_before)
           ORDER BY q.id DESC LIMIT 51
-        ), paid AS (
-          SELECT r.id,jsonb_build_object('id',r.id,'amount_minor',r.credited_minor,'currency','RUB',
-            'reason','PAID_HOLD_NOT_CONFIRMED','booking_issue',r.issue,'hold_id',r.hold_id,
-            'visit_start',platform.quote_timestamp(s.visit_start),'timezone',a.timezone) AS value
-          FROM platform.paid_hold_results r
-          JOIN app.payment_checkout_attempts a
-            ON (a.workspace_id,a.business_id,a.id)=(r.workspace_id,r.business_id,r.attempt_id)
-          JOIN app.reservation_holds h ON (h.workspace_id,h.business_id,h.id)=(r.workspace_id,r.business_id,r.hold_id)
-          JOIN app.availability_options s ON (s.workspace_id,s.business_id,s.id)=(h.workspace_id,h.business_id,h.option_id)
+        ), paid_page AS (
+          SELECT r.* FROM platform.paid_hold_results r
           WHERE (r.workspace_id,r.business_id)=(ws,p_business) AND r.issue IS NOT NULL
             AND (p_before IS NULL OR r.id<p_before)
           ORDER BY r.id DESC LIMIT 51
+        ), paid AS (
+          -- The review keeps the original decision. Its amounts come from the
+          -- current verified movements for the original hold and obligation.
+          SELECT r.id,jsonb_build_object('id',r.id,'amount_minor',least(totals.received,9007199254740991),
+            'overpaid_minor',least(greatest(totals.received-totals.refunded-o.amount_minor,0),9007199254740991),
+            'currency',o.currency,
+            'reason','PAID_HOLD_NOT_CONFIRMED','booking_issue',r.issue,'hold_id',r.hold_id,
+            'visit_start',platform.quote_timestamp(s.visit_start),'timezone',a.timezone) AS value
+          FROM paid_page r
+          JOIN app.payment_obligations o
+            ON (o.workspace_id,o.business_id,o.id)=(r.workspace_id,r.business_id,r.obligation_id)
+          JOIN app.payment_checkout_attempts a
+            ON (a.workspace_id,a.business_id,a.id,a.hold_id,a.obligation_id)
+              =(r.workspace_id,r.business_id,r.attempt_id,r.hold_id,r.obligation_id)
+          JOIN app.reservation_holds h ON (h.workspace_id,h.business_id,h.id)=(r.workspace_id,r.business_id,r.hold_id)
+          JOIN app.availability_options s ON (s.workspace_id,s.business_id,s.id)=(h.workspace_id,h.business_id,h.option_id)
+          CROSS JOIN LATERAL (
+            SELECT coalesce(sum(m.amount_minor) FILTER (WHERE m.kind='PAYMENT'),0) AS received,
+              coalesce(sum(m.amount_minor) FILTER (WHERE m.kind='REFUND'),0) AS refunded
+            FROM app.payment_checkout_attempts p JOIN app.payment_movements m
+              ON (m.workspace_id,m.business_id,m.attempt_id,m.shop_id)=(p.workspace_id,p.business_id,p.id,p.shop_id)
+            WHERE (p.workspace_id,p.business_id,p.hold_id,p.obligation_id)
+              =(r.workspace_id,r.business_id,r.hold_id,r.obligation_id)
+              AND m.currency=o.currency
+          ) totals
         ), page AS MATERIALIZED (
           SELECT * FROM (SELECT * FROM unbound UNION ALL SELECT * FROM paid) reviews ORDER BY id DESC LIMIT 51
         )

@@ -54,6 +54,7 @@ from test_m8_payment_reconciliation_postgres import scheduling_pg as scheduling_
 from test_m8_payment_reconciliation_postgres import search_pg as search_pg
 from test_m8_payment_reconciliation_postgres import seeded as seeded
 from test_m8_payment_reconciliation_postgres import service_request_pg as service_request_pg
+from test_m8_payment_reconciliation_r1_postgres import fresh_worker
 from test_tenancy_postgres import BA2
 
 pytestmark = pytest.mark.integration
@@ -237,19 +238,13 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
         payment = provider.paid()
         assert await notify(webhook, payment["id"]) == 200
         assert await pair_drain(h, await worker_for(h, adapter)) == []
-        assert await notify(webhook, payment["id"]) == 200
-        assert await pair_drain(h, await worker_for(h, adapter)) == []
         payment_view = await card(auth, a, hold.hold_id)
         assert (payment_view["hold_status"], payment_view["obligation"]["received_minor"]) == (
             "EXPIRED",
             50_000,
         )
         assert datetime.fromisoformat(payment_view["expires_at"]) == deadline
-        assert await owner_booking(auth, b) == b_before
-        assert await job_and_outbox(h) == []
-        assert len(await movements(h)) == 1
-        assert await scalar(h, "SELECT count(*) FROM app.appointments") == 1
-        assert (await card(auth, b, appointment.hold_id))["obligation"] is None
+        assert payment_view["obligation"]["overpaid_minor"] == 0
         (task,) = (await reviews(auth, a))["items"]
         assert (task["reason"], task["booking_issue"], task["hold_id"], task["amount_minor"]) == (
             "PAID_HOLD_NOT_CONFIRMED",
@@ -257,6 +252,56 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
             hold.hold_id,
             50_000,
         )
+        first_movements = [dict(row) for row in await movements(h)]
+        assert len(first_movements) == 1
+
+        second_id = str(uuid4())
+        provider.objects["late-second"] = payment | {"id": second_id}
+        assert await notify(webhook, second_id) == 200
+        assert await pair_drain(h, await worker_for(h, adapter)) == []
+        refreshed_card = await card(auth, a, hold.hold_id)
+        assert refreshed_card == payment_view | {
+            "obligation": payment_view["obligation"]
+            | {
+                "received_minor": 100_000,
+                "credited_minor": 100_000,
+                "overpaid_minor": 50_000,
+                "payment_review": "OVERPAYMENT",
+            }
+        }
+        (refreshed_task,) = (await reviews(auth, a))["items"]
+        proof(
+            "late-review-refresh",
+            before=task,
+            after=refreshed_task,
+            card_before_minor=payment_view["obligation"]["received_minor"],
+            card_received_minor=refreshed_card["obligation"]["received_minor"],
+            card_overpaid_minor=refreshed_card["obligation"]["overpaid_minor"],
+        )
+        assert refreshed_task == task | {"amount_minor": 100_000, "overpaid_minor": 50_000}
+        assert task["overpaid_minor"] == 0
+
+        assert await notify(webhook, second_id) == 200
+        await h.runtime.engine.dispose()
+        assert await pair_drain(h, fresh_worker(h, adapter)) == []
+        assert (await reviews(auth, a))["items"] == [refreshed_task]
+        assert await card(auth, a, hold.hold_id) == refreshed_card
+        assert await owner_booking(auth, b) == b_before
+        assert await job_and_outbox(h) == []
+        assert await scalar(h, "SELECT count(*) FROM app.appointments") == 1
+        assert (
+            await scalar(
+                h, "SELECT count(*) FROM platform.messaging_jobs WHERE kind='APPLY_PAID_HOLD'"
+            )
+            == 1
+        )
+        assert await scalar(h, "SELECT credited_minor FROM platform.paid_hold_results") == 50_000
+        assert (await card(auth, b, appointment.hold_id))["obligation"] is None
+        saved_movements = [dict(row) for row in await movements(h)]
+        assert saved_movements == first_movements + [
+            first_movements[0] | {"provider_id": second_id}
+        ]
+        assert provider.verified_gets == [("payments", payment["id"]), ("payments", second_id)]
         assert (await reviews(auth, a, BA2))["items"] == []
         assert provider.counters(checkout.adapter)["post"] == 1
         proof(
@@ -265,9 +310,12 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
             a_allocation=hold.allocation_id,
             expires_at=deadline,
             a_appointments=0,
-            a_received_minor=50_000,
+            a_received_minor=refreshed_task["amount_minor"],
+            a_overpaid_minor=refreshed_task["overpaid_minor"],
             a_confirmations=0,
             a_review=task["id"],
+            a_obligation=refreshed_card["obligation"]["id"],
+            movements=len(saved_movements),
             b_appointment=appointment.appointment_id,
             b_allocation=appointment.allocation_id,
             b_visit_start=b_before["booking"]["visit_start"],

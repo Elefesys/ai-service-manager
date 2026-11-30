@@ -48,7 +48,7 @@ type ReviewAmount = {id: string; amount_minor: number; currency: string};
 type ReconciliationReview = ReviewAmount & (
   {reason: 'UNBOUND_PAYMENT'} |
   {reason: 'PAID_HOLD_NOT_CONFIRMED'; booking_issue: typeof bookingIssues[number];
-    hold_id: string; visit_start: string; timezone: string}
+    hold_id: string; visit_start: string; timezone: string; overpaid_minor: number}
 );
 export type PaymentReconciliationPage = {
   items: ReconciliationReview[];
@@ -60,8 +60,10 @@ function parseReconciliationReviews(value: unknown, cursor: string | null): Paym
   if (!Array.isArray(page.items) || page.items.length > 50) return invalid();
   const items = page.items.map(raw => {
     if (typeof raw === 'object' && raw !== null && 'reason' in raw && raw.reason === 'PAID_HOLD_NOT_CONFIRMED') {
-      const paid = object(raw, ['id', 'amount_minor', 'currency', 'reason', 'booking_issue', 'hold_id', 'visit_start', 'timezone']);
+      const paid = object(raw, ['id', 'amount_minor', 'overpaid_minor', 'currency', 'reason', 'booking_issue',
+        'hold_id', 'visit_start', 'timezone']);
       if (!uuid(paid.id) || !integer(paid.amount_minor, 1, Number.MAX_SAFE_INTEGER) || paid.currency !== 'RUB' ||
+          !integer(paid.overpaid_minor, 0, paid.amount_minor) ||
           !uuid(paid.hold_id) || !instant(paid.visit_start) || typeof paid.timezone !== 'string' || !paid.timezone ||
           !bookingIssues.some(issue => issue === paid.booking_issue)) return invalid();
       return paid as ReconciliationReview;
