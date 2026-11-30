@@ -2,9 +2,13 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2B IN_PROGRESS · C1 · 2026-11-29
+## CURRENT — M8.2C IN_PROGRESS · C7 · 2026-11-30
 
-Единственная активная задача — подтвердить согласованный визит по проверенной предоплате за исходный Hold. C1 ведёт, C2 отвечает за транзакцию, C7 — за покрытие, C3 — за доставку после фиксации записи. База `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`, ветка `c1/m8-2b-paid-hold-confirmation`, миграция `migrations/versions/0041_paid_hold_confirmation.py` поверх `0040`. При действующем удержании мастер видит одну запись на прежней Allocation. Если место после истечения удержания занял другой клиент, мастер видит 500 ₽ и одну задачу для разбора. [Поручение и критерии](tasks/M8_HANDOFF.md#m8-2b) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2b-paths).
+Единственная активная задача — ручной учёт наличных и переводов, исправление ошибки с сохранением истории и полный или частичный возврат по решению владельца. C7 ведёт, C1 отвечает за права и owner API, C2 — за резерв и движения в PostgreSQL, C5 — за минимальные действия в карточке. База `main` `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`, ветка `c7/m8-2c-manual-payments-refunds`, миграция `migrations/versions/0042_manual_payments_refunds.py` поверх `0041`. Первый показ — одни и те же 500 ₽ наличными после повтора и перезагрузки. Проверка остатка — два одновременных возврата по 300 ₽ из одного поступления на 500 ₽. [Поручение и критерии P6](tasks/M8_HANDOFF.md#m8-2c) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2c-paths).
+
+## История — M8.2B INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-30
+
+PR #76 слит в `main` на `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`. Родители — `4f2fc6d83fffa64d940413c193eec997ca8f6447` и принятый `9e3a6b06a8b3f32b9ed61be1b8e7e3a13e0f971c`. Дерево `146adafa2139d44d4c3c10f955635757a1359feb` совпало с деревом кандидата. Отдельный `push/main` прошёл 12/12 с первой попытки. `m4-runtime-db` — 160/160 на `0041`, проверены 488 функций и 107 таблиц. По своевременной предоплате создана одна запись на исходной Allocation. После двух поздних поступлений по 500 ₽ та же задача мастера показала 1 000 ₽ и переплату 500 ₽. У A нет записи, у B сохранился визит на 16:00. Замечание `C0-M8.2B-01` закрыто. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/76#pullrequestreview-6107144126) · [Решение C0](https://github.com/Elefesys/ai-service-manager/blob/421215219e85df8b74be48aefda9c11bcfb8bbd7/docs/tasks/M8_HANDOFF.md#m8-2b-merge) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46358093272) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/46358093272/artifacts/15349352695).
 
 ## История — M8.2A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-29
 
