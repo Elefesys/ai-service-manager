@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2C IN_PROGRESS · C7 · 2026-11-30
+## CURRENT — M8.2C-R2 IN_PROGRESS · C7 · 2026-11-30
 
-Единственная активная задача — ручной учёт наличных и переводов, исправление ошибки с сохранением истории и полный или частичный возврат по решению владельца. C7 ведёт, C1 отвечает за права и owner API, C2 — за резерв и движения в PostgreSQL, C5 — за минимальные действия в карточке. База `main` `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`, ветка `c7/m8-2c-manual-payments-refunds`, миграция `migrations/versions/0042_manual_payments_refunds.py` поверх `0041`. Первый показ — одни и те же 500 ₽ наличными после повтора и перезагрузки. Проверка остатка — два одновременных возврата по 300 ₽ из одного поступления на 500 ₽. [Поручение и критерии P6](tasks/M8_HANDOFF.md#m8-2c) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2c-paths).
+Единственная активная задача — остаток `C0-M8.2C-02` в Draft PR #77. При двух одновременных сверках поздний ответ `pending` снова резервирует 300 ₽ после того, как другой воркер уже получил `succeeded` или `canceled` для того же возврата. C7 ведёт исправление в `c7/m8-2c-manual-payments-refunds` от head `11fb66873899c931849cec668d8888554d0deb87`, база `main` `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`. C2 отвечает за фиксацию результата в PostgreSQL. Используется миграция кандидата `0042_manual_payments_refunds.py` поверх `0041`. `C0-M8.2C-01` закрыто. Семь сценариев R1 прошли на PostgreSQL 18.6. [Результаты C0 и критерии R2](tasks/M8_HANDOFF.md#m8-2c-r2) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2c-paths).
 
 ## История — M8.2B INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-30
 
