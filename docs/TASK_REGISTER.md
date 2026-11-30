@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2B REVIEW · C8 · 2026-11-30
+## CURRENT — M8.2B REVIEW · C0 ожидает разрешения на слияние · 2026-11-30
 
-Единственная активная задача — независимое ревью M8.2B в Draft PR #76. Ветка `c1/m8-2b-paid-hold-confirmation`, head `9e3a6b06a8b3f32b9ed61be1b8e7e3a13e0f971c`, база `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`, миграция `0041_paid_hold_confirmation.py` поверх `0040`. C0 закрыл `C0-M8.2B-01` в synthetic LOCAL/TEST. После двух поздних оплат в карточке и в той же задаче мастера видны 1 000 ₽ и переплата 500 ₽. Запись другого клиента на 16:00 сохранилась. Штатный CI кандидата прошёл 12/12 с первой попытки. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Проверка C0 и поручение C8](tasks/M8_HANDOFF.md#m8-2b-c8) · [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/46342017435).
+C0 принял кандидата M8.2B в synthetic LOCAL/TEST. C8 подтвердил P4–P5 и закрытие `C0-M8.2B-01` на head `9e3a6b06a8b3f32b9ed61be1b8e7e3a13e0f971c`. Ветка `c1/m8-2b-paid-hold-confirmation`, фактическая база `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`, миграция `0041_paid_hold_confirmation.py` поверх `0040`. Штатный CI кандидата прошёл 12/12 с первой попытки. Draft PR #76 ожидает разрешения владельца на слияние обычным merge-коммитом. [Решение C0](tasks/M8_HANDOFF.md#m8-2b-merge) · [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/76#pullrequestreview-6107144126).
 
 ## История — M8.2A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-29
 

@@ -1,8 +1,8 @@
 # M8 — предоплата за согласованный визит, возврат и чек
 
-## CURRENT — M8.2B REVIEW
+## CURRENT — M8.2B REVIEW · ожидается разрешение на слияние
 
-30.11.2026 · Единственная активная задача — [независимое ревью M8.2B для C8](#m8-2b-c8). C0 проверил исправление R1 на новом head Draft PR #76. [Реестр](../TASK_REGISTER.md) · [IMPL-008](../decisions/IMPL-008-m8-pilot-payments.md).
+30.11.2026 · [Кандидат M8.2B принят в synthetic LOCAL/TEST](#m8-2b-merge). C8 подтвердил P4–P5. Draft PR #76 ожидает решения владельца о слиянии. [Реестр](../TASK_REGISTER.md) · [IMPL-008](../decisions/IMPL-008-m8-pilot-payments.md).
 
 **M8.2A INTEGRATED / VERIFIED в synthetic LOCAL/TEST.** Владелец слил PR #75 на `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`. Дерево совпало с принятым кандидатом `69a7fa3db3f515d0ee46a8589e9a58dcb0389758`. На отдельном `push/main` прошли 12/12 с первой попытки. В артефакте `m4-runtime-db` прошли 160/160, сверены 478 функций и 106 таблиц схемы `0040`. C8 закрыл замечание о восстановлении сверки по сохранённой TEST-привязке. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/75#pullrequestreview-6103194189) · [Решение C0](https://github.com/Elefesys/ai-service-manager/blob/9bfd84b2c3829139e3d98a5d961ed4f4b71cc832/docs/tasks/M8_HANDOFF.md#m8-2a-merge) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46270985425) · [Артефакт 0040](https://github.com/Elefesys/ai-service-manager/actions/runs/46270985425/artifacts/15314467497).
 
@@ -33,6 +33,17 @@
 | M8.3 · C7 (C1/C5; C2 по хранению) | 2A–C | Один выбранный тестовый фискальный профиль: обязанность, срок, исполнитель, доказательство или ошибка видны мастеру для оплаты/возврата. При неприменимом профиле новые реальные оплаты закрыты. P7 |
 | M8.4A · C5 (C7/C1/C3) | 2B–3 | Из карточки заказа/календаря и Action Center мастер понимает, сколько получено, записан ли клиент, что с возвратом и чеком. Клиент получает одно правдивое сообщение. P8 |
 | M8.4B · C8, приёмка C0 | 4A | На одном кандидате — GJ-A с предоплатой, GJ-E с занятым чужим слотом, регрессия NONE; отдельное доказательство тестового магазина. Передача M9, без запуска production |
+
+<a id="m8-2b-merge"></a>
+## M8.2B — решение C0 по кандидату PR #76
+
+C0 принял подтверждение согласованного визита по проверенной предоплате в synthetic LOCAL/TEST. Ветка `c1/m8-2b-paid-hold-confirmation`, head `9e3a6b06a8b3f32b9ed61be1b8e7e3a13e0f971c`, база `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`. C8 дал `APPROVE` в тексте ревью этого коммита и подтвердил закрытие `C0-M8.2B-01`. В GitHub ревью опубликовано как `COMMENTED`. [PR #76](https://github.com/Elefesys/ai-service-manager/pull/76) · [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/76#pullrequestreview-6107144126).
+
+На PostgreSQL 18.6 C8 принял P4–P5. При своевременной оплате 500 ₽ клиент получил одно подтверждение визита на 16:00, исходная Allocation перешла в одну запись. Остановка между учётом денег и календарём и остановка после commit записи до отправки привели к тому же результату после рестарта. Ровно в `expires_at` и после ожидания замка за пределами срока календарь вернул `HOLD_EXPIRED`. При отзыве права, отмене и переносе подтверждений старого времени было 0, а после `UNKNOWN` повторных отправок было 0. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/76#pullrequestreview-6107144126).
+
+В позднем сценарии A мастер открыл задачу после первых 500 ₽. Второй проверенный платёж на 500 ₽ дал второе движение. В Chromium на обеих ширинах карточка и та же задача показали «Получено 1 000 ₽» и «Переплата 500 ₽». У A остались одна задача `01a22ada-59c7-74dc-9b1b-143c8e435d7a`, ноль записей и подтверждений. У B по `NONE` сохранились Appointment `01a22ada-592a-7de0-8d5b-6d605fe3931b`, Allocation `01a22ada-5929-7b22-a841-28f02a1035b2` и время 16:00. Дубль второго уведомления и новый процесс воркера дали 0 дополнительных GET и POST к магазину. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/76#pullrequestreview-6107144126).
+
+Отдельная локальная проверка C8 прошла 13/13 сценариев PostgreSQL, включая переход `0040 → 0041` с сохранённой оплатой. CI `pull_request` прошёл 12/12 с первой попытки. Проверенный merge-коммит `247b971065b62788ae3e31d3f706feae8c3457ea` имеет родителей `4f2fc6d83fffa64d940413c193eec997ca8f6447` и `9e3a6b06a8b3f32b9ed61be1b8e7e3a13e0f971c` и дерево кандидата `146adafa2139d44d4c3c10f955635757a1359feb`. В `m4-runtime-db` прошло 160/160 на схеме `0041`. Фактическое слияние и отдельный `push/main` предстоят после разрешения владельца. Настоящий тестовый магазин ЮKassa — `NOT RUN`. Допуска к реальным платежам нет. [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/46342017435) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/46342017435/artifacts/15343460660).
 
 <a id="m8-2b-c8"></a>
 ## M8.2B — решение C0 по R1 и поручение C8
