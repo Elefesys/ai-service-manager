@@ -1,8 +1,8 @@
 # M8 — предоплата за согласованный визит, возврат и чек
 
-## CURRENT — M8.2B IN_PROGRESS
+## CURRENT — M8.2B-R1 IN_PROGRESS
 
-29.11.2026 · Единственная активная задача — [M8.2B для C1](#m8-2b). C2 отвечает за транзакцию календаря, C7 — за покрытие обязательства, C3 — за доставку подтверждения клиенту. [Реестр](../TASK_REGISTER.md) · [IMPL-008](../decisions/IMPL-008-m8-pilot-payments.md).
+30.11.2026 · C1 ведёт [M8.2B-R1 в Draft PR #76](#m8-2b-r1). C2 отвечает за актуальные суммы в задаче мастера. [Реестр](../TASK_REGISTER.md) · [IMPL-008](../decisions/IMPL-008-m8-pilot-payments.md).
 
 **M8.2A INTEGRATED / VERIFIED в synthetic LOCAL/TEST.** Владелец слил PR #75 на `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`. Дерево совпало с принятым кандидатом `69a7fa3db3f515d0ee46a8589e9a58dcb0389758`. На отдельном `push/main` прошли 12/12 с первой попытки. В артефакте `m4-runtime-db` прошли 160/160, сверены 478 функций и 106 таблиц схемы `0040`. C8 закрыл замечание о восстановлении сверки по сохранённой TEST-привязке. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/75#pullrequestreview-6103194189) · [Решение C0](https://github.com/Elefesys/ai-service-manager/blob/9bfd84b2c3829139e3d98a5d961ed4f4b71cc832/docs/tasks/M8_HANDOFF.md#m8-2a-merge) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46270985425) · [Артефакт 0040](https://github.com/Elefesys/ai-service-manager/actions/runs/46270985425/artifacts/15314467497).
 
@@ -33,6 +33,29 @@
 | M8.3 · C7 (C1/C5; C2 по хранению) | 2A–C | Один выбранный тестовый фискальный профиль: обязанность, срок, исполнитель, доказательство или ошибка видны мастеру для оплаты/возврата. При неприменимом профиле новые реальные оплаты закрыты. P7 |
 | M8.4A · C5 (C7/C1/C3) | 2B–3 | Из карточки заказа/календаря и Action Center мастер понимает, сколько получено, записан ли клиент, что с возвратом и чеком. Клиент получает одно правдивое сообщение. P8 |
 | M8.4B · C8, приёмка C0 | 4A | На одном кандидате — GJ-A с предоплатой, GJ-E с занятым чужим слотом, регрессия NONE; отдельное доказательство тестового магазина. Передача M9, без запуска production |
+
+<a id="m8-2b-r1"></a>
+## M8.2B-R1 — сумма в задаче мастера после второго поступления
+
+C1, исправь `C0-M8.2B-01` в текущем Draft PR #76. Ветка `c1/m8-2b-paid-hold-confirmation`, исходный head R1 `f8e0a925a555eeeb098641fa05520a186418b921`, база `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`. C2 отвечает за чтение движений, C1 — за owner API и результат в существующем списке. Миграция кандидата `migrations/versions/0041_paid_hold_confirmation.py` поверх `0040`. [Отчёт C1](https://github.com/Elefesys/ai-service-manager/pull/76#issue-6681291921) · [Исходное поручение](#m8-2b).
+
+**Что проверил C0.** Дерево кандидата `9b7d503610100afbc726d38b2e2e1f34e3cfaee4` совпало с деревом проверенного merge-коммита `51040838ed40e2f1950c3e5fcae6e7616e4c6e89`. CI прошёл 12/12 с первой попытки. В артефакте PostgreSQL прошли 160/160, проверены 488 функций и 107 таблиц схемы `0041`. В журнале Chromium на desktop и narrow при действующем удержании на 16:00 видны 500 ₽, одна запись, один проверочный GET, 0 новых POST и одно подтверждение. [CI](https://github.com/Elefesys/ai-service-manager/actions/runs/46301744327) · [PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/46301744327/artifacts/15326511784) · [Chromium](https://github.com/Elefesys/ai-service-manager/actions/runs/46301744327/artifacts/15326873803).
+
+**Воспроизведение C0 на PostgreSQL 18.6.** На схеме `0041` клиент B занял 16:00 по `NONE` после истечения удержания A. Для A штатная сверка подтвердила 500 ₽ через имитатор магазина. Два воркера обработали результат, owner GET вернул одну задачу. Только после чтения этой задачи пришёл второй успешный payment ID на 500 ₽ по той же попытке. Повтор второго уведомления вернул HTTP 200. Новый воркер и повторное чтение дали следующие результаты.
+
+| Что читает мастер | После первого ID | После второго ID и повтора |
+|---|---|---|
+| Карточка обязательства A | Получено 500 ₽ | Получено 1 000 ₽, переплата 500 ₽ |
+| Задача «Оплата получена, визит не подтверждён» | 500 ₽ | 500 ₽, тот же ID задачи |
+| Календарь | Одна запись B на 16:00 | Та же запись B, у A новых записей и подтверждений 0 |
+
+В БД два разных денежных движения. Hold A `01a22a44-cef9-78d8-a74b-238ccf9af98d`, обязательство `01a22a44-cf18-7af1-a494-4de85256a445`, задача `01a22a44-da1b-762c-a56c-68cedc6da4eb`, Appointment B `01a22a44-d977-7b9d-ad36-893fcfe23191`. Список читает `r.credited_minor`, сохранённый в момент отказа календаря. Кнопка обновления возвращает ту же сумму. Мастер, который разбирает поступление из этого списка, видит только половину полученных денег. [Запись результата](https://github.com/Elefesys/ai-service-manager/blob/f8e0a925a555eeeb098641fa05520a186418b921/migrations/versions/0041_paid_hold_confirmation.py#L159-L162) · [Чтение списка](https://github.com/Elefesys/ai-service-manager/blob/f8e0a925a555eeeb098641fa05520a186418b921/migrations/versions/0041_paid_hold_confirmation.py#L298-L308) · [Отображение суммы](https://github.com/Elefesys/ai-service-manager/blob/f8e0a925a555eeeb098641fa05520a186418b921/frontend/src/PaymentReconciliationReview.tsx#L66-L75).
+
+1. Сохрани ID и причину исходной задачи. Для её показа прочитай текущие проверенные суммы и переплату по тому же Hold и обязательству в пределах Workspace и Business. Используй уже сохранённые движения. На экране после «Обновить поступления» мастер должен видеть «Получено 1 000 ₽» и «Переплата 500 ₽» в той же строке.
+2. Повтори описанный порядок через штатный webhook, воркеры и owner API, затем проверь строку в Chromium. После повтора второго ID и рестарта остаются два движения, одна задача с прежним ID и причиной `HOLD_EXPIRED`, у A — 0 Appointment и подтверждений. У B прежние Appointment, Allocation и 16:00. Дополнительных POST к магазину — 0. Фиксацию денег, календарное решение и доставку повторный GET не запускает.
+3. Верни полный SHA исправления, результаты до и после в карточке и списке, ID задачи и записи B, штатный CI нового кандидата и артефакт `m4-runtime-db` со схемой `0041`. Настоящий тестовый магазин ЮKassa — `NOT RUN`.
+
+**Разрешённые пути R1.** Чтение и контракт — `migrations/versions/0041_paid_hold_confirmation.py`, `backend/src/asm/client_payments/http.py`, `contracts/openapi.json`. Показ — `frontend/src/PaymentReconciliationReview{,.test}.tsx`, `frontend/src/client-payments-api{,.test}.ts`. Сценарий — `tests/test_m8_paid_hold*.py`, `tests/m8_paid_hold_fixtures.py`, `frontend/e2e/{intake-duration,paid-hold-confirmation}.spec.ts`, при необходимости `scripts/{m2_4_browser_fixture.py,m2_4_browser_worker.py,test_browser.sh}`. Для обновлённого тела функции допустимы контрольные суммы каталога в `backend/src/asm/foundation.py` и `scripts/native_context_db_catalog.py`. [Общие границы M8.2B](#m8-2b-paths).
 
 <a id="m8-2b"></a>
 ## M8.2B — подтверждение визита по предоплате
