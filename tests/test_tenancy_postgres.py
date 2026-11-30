@@ -1297,6 +1297,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             (
                                 "platform.manual_payment",
                                 "platform.payment_activity",
+                                "platform.payment_online_uncertain(",
                                 "platform.payment_owner",
                                 "platform.payment_refund",
                                 "platform.paid_hold",
