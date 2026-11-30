@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2B IN_PROGRESS · C1 · 2026-11-29
+## CURRENT — M8.2B REVIEW · C8 · 2026-11-30
 
-Единственная активная задача — подтвердить согласованный визит по проверенной предоплате за исходный Hold. C1 ведёт, C2 отвечает за транзакцию, C7 — за покрытие, C3 — за доставку после фиксации записи. База `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`, ветка `c1/m8-2b-paid-hold-confirmation`, миграция `migrations/versions/0041_paid_hold_confirmation.py` поверх `0040`. При действующем удержании мастер видит одну запись на прежней Allocation. Если место после истечения удержания занял другой клиент, мастер видит 500 ₽ и одну задачу для разбора. [Поручение и критерии](tasks/M8_HANDOFF.md#m8-2b) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2b-paths).
+Единственная активная задача — независимое ревью M8.2B в Draft PR #76. Ветка `c1/m8-2b-paid-hold-confirmation`, head `9e3a6b06a8b3f32b9ed61be1b8e7e3a13e0f971c`, база `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`, миграция `0041_paid_hold_confirmation.py` поверх `0040`. C0 закрыл `C0-M8.2B-01` в synthetic LOCAL/TEST. После двух поздних оплат в карточке и в той же задаче мастера видны 1 000 ₽ и переплата 500 ₽. Запись другого клиента на 16:00 сохранилась. Штатный CI кандидата прошёл 12/12 с первой попытки. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Проверка C0 и поручение C8](tasks/M8_HANDOFF.md#m8-2b-c8) · [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/46342017435).
 
 ## История — M8.2A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-29
 
