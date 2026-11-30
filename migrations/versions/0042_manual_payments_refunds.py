@@ -163,6 +163,12 @@ FUNCTIONS = {
               WHERE (q.workspace_id,q.business_id,q.refund_payment_movement_id)=(ws,business,p_id)
                 AND q.status IN ('READY','LEASED')
                 AND NOT EXISTS(
+                  SELECT 1 FROM app.payment_movements m
+                  WHERE (m.workspace_id,m.business_id,m.shop_id,m.payment_movement_id,m.provider_id,m.kind)
+                    =(q.workspace_id,q.business_id,q.shop_id,q.refund_payment_movement_id,q.object_id,'REFUND')
+                    AND m.reason IS NULL
+                )
+                AND NOT EXISTS(
                   SELECT 1 FROM platform.payment_refund_intents r
                   WHERE (r.workspace_id,r.business_id,r.shop_id,r.payment_movement_id,r.provider_id)
                     =(q.workspace_id,q.business_id,q.shop_id,q.refund_payment_movement_id,q.object_id)
@@ -401,8 +407,9 @@ FUNCTIONS = FUNCTIONS | {
       original app.payment_movements,p_object jsonb
     ) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
     DECLARE d platform.payment_refund_intents%ROWTYPE;
-      known platform.payment_reconciliation_inbox%ROWTYPE; external_id text;
-      amount bigint; provider_status text; prior_refunds numeric; moment timestamptz:=clock_timestamp();
+      known platform.payment_reconciliation_inbox%ROWTYPE; recorded app.payment_movements%ROWTYPE;
+      external_id text; amount bigint; provider_status text; next_status text;
+      prior_refunds numeric; moment timestamptz:=clock_timestamp();
     BEGIN
       external_id:=p_object->>'id';
       provider_status:=p_object->>'status';
@@ -427,7 +434,18 @@ FUNCTIONS = FUNCTIONS | {
           OR (known.status='DONE' AND provider_status='canceled')
           OR (known.status='IGNORED' AND provider_status='succeeded')
       ) THEN RETURN false; END IF;
-      IF provider_status='pending' AND known.status IN ('DONE','IGNORED') THEN RETURN true; END IF;
+      -- Older successes can have a verified movement without a bound inbox row.
+      SELECT * INTO recorded FROM app.payment_movements m
+        WHERE (m.workspace_id,m.business_id,m.shop_id,m.provider,m.test,m.kind,m.provider_id)
+          =(original.workspace_id,original.business_id,original.shop_id,'YOOKASSA',true,'REFUND',external_id);
+      IF recorded.id IS NOT NULL AND (
+        (recorded.payment_movement_id,recorded.amount_minor,recorded.currency)
+          IS DISTINCT FROM (original.id,amount,original.currency)
+          OR (recorded.reason IS NULL AND provider_status='canceled')
+      ) THEN RETURN false; END IF;
+      IF provider_status='pending' AND (
+        known.status IN ('DONE','IGNORED') OR (recorded.id IS NOT NULL AND recorded.reason IS NULL)
+      ) THEN RETURN true; END IF;
 
       SELECT * INTO d FROM platform.payment_refund_intents r
         WHERE (r.workspace_id,r.business_id,r.shop_id,r.payment_movement_id,r.amount_minor)
@@ -464,27 +482,32 @@ FUNCTIONS = FUNCTIONS | {
           available_at=moment+make_interval(secs=>least(120,2 ^ least(d.attempts,7)))
         WHERE id=d.id;
       END IF;
-      IF provider_status='pending' AND (d.id IS NULL OR known.refund_payment_movement_id IS NOT NULL) THEN
+      -- Preserve final evidence from the very first authenticated observation.
+      -- The original payment lock makes it authoritative for later list snapshots.
+      next_status:=CASE provider_status WHEN 'succeeded' THEN 'DONE' WHEN 'canceled' THEN 'IGNORED'
+        ELSE 'READY' END;
+      IF next_status<>'READY' OR d.id IS NULL OR known.refund_payment_movement_id IS NOT NULL THEN
         INSERT INTO platform.payment_reconciliation_inbox AS q(
-          workspace_id,business_id,shop_id,kind,object_id,attempt_id,refund_payment_movement_id,
+          workspace_id,business_id,shop_id,kind,object_id,attempt_id,refund_payment_movement_id,status,
           observed_amount_minor,observed_currency,available_at,deadline
         ) VALUES(original.workspace_id,original.business_id,original.shop_id,'REFUND',external_id,
-          original.attempt_id,original.id,amount,original.currency,moment+interval '1 minute',moment+interval '24 hours'
+          original.attempt_id,original.id,next_status,amount,original.currency,
+          moment+interval '1 minute',moment+interval '24 hours'
         ) ON CONFLICT(shop_id,kind,object_id) DO UPDATE SET
           attempt_id=EXCLUDED.attempt_id,refund_payment_movement_id=EXCLUDED.refund_payment_movement_id,
           observed_amount_minor=EXCLUDED.observed_amount_minor,observed_currency=EXCLUDED.observed_currency,
-          status=CASE WHEN q.status='LEASED' THEN q.status ELSE 'READY' END,reason=NULL,
+          status=CASE WHEN EXCLUDED.status='READY' AND q.status='LEASED' THEN q.status ELSE EXCLUDED.status END,
+          reason=NULL,
+          lease_token=CASE WHEN EXCLUDED.status='READY' THEN q.lease_token END,
+          lease_until=CASE WHEN EXCLUDED.status='READY' THEN q.lease_until END,
           available_at=CASE WHEN q.refund_payment_movement_id IS NULL AND q.status<>'LEASED'
             THEN EXCLUDED.available_at ELSE q.available_at END
         WHERE (q.workspace_id,q.business_id)=(EXCLUDED.workspace_id,EXCLUDED.business_id)
-          AND q.status NOT IN ('DONE','IGNORED')
+          AND (q.status NOT IN ('DONE','IGNORED')
+            OR (q.status=EXCLUDED.status AND q.refund_payment_movement_id IS NULL))
           AND (q.refund_payment_movement_id IS NULL OR
             (q.refund_payment_movement_id,q.observed_amount_minor,q.observed_currency)
               =(EXCLUDED.refund_payment_movement_id,EXCLUDED.observed_amount_minor,EXCLUDED.observed_currency));
-      ELSIF known.refund_payment_movement_id IS NOT NULL AND provider_status<>'pending' THEN
-        UPDATE platform.payment_reconciliation_inbox SET
-          status=CASE WHEN provider_status='succeeded' THEN 'DONE' ELSE 'IGNORED' END,
-          reason=NULL,lease_token=NULL,lease_until=NULL WHERE id=known.id;
       END IF;
       RETURN true;
     END $$""",
@@ -823,10 +846,13 @@ def refund_reconciliation(recon, checkout):
       ELSIF provider_status IN ('pending','waiting_for_capture') THEN
         RETURN platform.payment_reconciliation_retry(q,'UNCONFIRMED_PAYMENT');""",
         """      ELSIF provider_status='canceled' THEN
-        next_status:='IGNORED';
-        IF q.kind='REFUND' AND original.id IS NOT NULL AND q.lease_until>clock_timestamp() THEN
-          PERFORM platform.payment_refund_observe(original,p_object);
-        END IF;
+        IF q.kind='REFUND' THEN
+          IF q.lease_until<=clock_timestamp() THEN RETURN 'STALE'; END IF;
+          IF original.id IS NOT NULL AND platform.payment_refund_observe(original,p_object) THEN
+            RETURN 'IGNORED';
+          END IF;
+          problem:='REFUND_MISMATCH';
+        ELSE next_status:='IGNORED'; END IF;
       ELSIF provider_status IN ('pending','waiting_for_capture') THEN
         IF q.kind='REFUND' AND provider_status='pending' AND original.id IS NOT NULL
           AND q.lease_until>clock_timestamp() AND platform.payment_refund_observe(original,p_object) THEN
@@ -851,15 +877,12 @@ def refund_reconciliation(recon, checkout):
     )
     finish = checkout.replace(
         finish,
-        """        ) ON CONFLICT(provider,shop_id,test,kind,provider_id) DO NOTHING;
-      END IF;
-      UPDATE platform.payment_reconciliation_inbox SET""",
-        """        ) ON CONFLICT(provider,shop_id,test,kind,provider_id) DO NOTHING;
-        IF q.kind='REFUND' AND problem IS NULL THEN
-          PERFORM platform.payment_refund_observe(original,p_object);
-        END IF;
-      END IF;
-      UPDATE platform.payment_reconciliation_inbox SET""",
+        "      IF next_status='DONE' THEN\n        INSERT INTO app.payment_movements(",
+        """      IF next_status='DONE' AND q.kind='REFUND' AND problem IS NULL THEN
+        IF platform.payment_refund_observe(original,p_object) THEN RETURN 'DONE'; END IF;
+        next_status:='REVIEW'; problem:='REFUND_MISMATCH';
+      ELSIF next_status='DONE' THEN
+        INSERT INTO app.payment_movements(""",
     )
     return {recon.RECEIVE: receive, recon.CLAIM: claim, recon.RETRY: retry, recon.FINISH: finish}
 
