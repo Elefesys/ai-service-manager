@@ -379,6 +379,7 @@ async def test_manual_receipt_and_independent_online_confirmation_share_one_appo
         initial = await effects(h)
         payment = provider.paid()["id"]
         assert await notify(webhook, payment) == 200
+        worker = refund_worker(h, adapter)
         assert await worker.reconciliation.run_once()
         assert await pair_drain(h, worker) == []
         result = await activity(auth, work, hold)
