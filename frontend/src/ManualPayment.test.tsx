@@ -149,6 +149,100 @@ test('shows the reserved amount and remaining balance while an online refund nee
   expect(screen.getByTestId(`payment-entry-${operation.id}`)).toHaveTextContent('Нужна сверка');
 });
 
+const onlineReceipt: PaymentReceipt = {...receipt, id: id(15), source: 'YOOKASSA', method: null,
+  actor_id: null, reason: null, status: 'RECORDED'};
+const onlineRefund: PaymentEntry = {...onlineReceipt, id: id(16), kind: 'REFUND', payment_id: onlineReceipt.id,
+  amount_minor: 30000, refunded_minor: null, reserved_minor: null, available_minor: null};
+
+test.each(['succeeded', 'canceled'])('restores a shop reserve after reload and refreshes the %s result', async result => {
+  const pending = {...onlineReceipt, reserved_minor: 30000, available_minor: 20000};
+  let entries: PaymentEntry[] = [pending];
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => view(false, entries));
+  vi.stubGlobal('fetch', fetch);
+  const first = show();
+  expect(await screen.findByTestId(`payment-entry-${pending.id}`)).toHaveTextContent('В резерве300 ₽');
+  first.unmount();
+
+  const {user} = show();
+  const original = await screen.findByTestId(`payment-entry-${pending.id}`);
+  expect(original).toHaveTextContent('Поступление 500 ₽');
+  expect(original).toHaveTextContent('В резерве300 ₽');
+  expect(original).toHaveTextContent('Доступно200 ₽');
+  expect(screen.queryByTestId(`payment-entry-${onlineRefund.id}`)).not.toBeInTheDocument();
+  await user.click(within(original).getByRole('button', {name: 'Вернуть деньги'}));
+  const amount = screen.getByLabelText('Сумма, ₽');
+  expect(amount).toHaveValue('200,00');
+  await user.clear(amount);
+  await user.type(amount, '300');
+  await user.type(screen.getByLabelText('Основание'), 'Частичный возврат');
+  expect(screen.getByText('Доступно 200 ₽.')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Подтвердить возврат'})).toBeDisabled();
+
+  const refresh = screen.getByRole('button', {name: 'Обновить поступления'});
+  if (result === 'succeeded') {
+    const local: PaymentEntry = {...onlineRefund, id: id(17), amount_minor: 20000,
+      actor_id: receipt.actor_id, reason: 'Остаток', status: 'SUCCEEDED'};
+    entries = [{...pending, refunded_minor: 20000, available_minor: 0}, local];
+    await user.click(refresh);
+    expect(await screen.findByTestId(`payment-entry-${local.id}`)).toBeVisible();
+    expect(original).toHaveTextContent('В резерве300 ₽');
+    expect(original).toHaveTextContent('Доступно0 ₽');
+    entries = [{...onlineReceipt, refunded_minor: 50000, available_minor: 0}, local, onlineRefund];
+    await user.click(refresh);
+    expect(await screen.findByTestId(`payment-entry-${onlineRefund.id}`)).toHaveTextContent('Возврат 300 ₽');
+    expect(original).toHaveTextContent('Возвращено500 ₽');
+    expect(original).toHaveTextContent('Доступно0 ₽');
+  } else {
+    entries = [onlineReceipt];
+    await user.click(refresh);
+    expect(await screen.findByText('500 ₽', {selector: 'dd'})).toBeVisible();
+    expect(original).toHaveTextContent('Возвращено0 ₽');
+    expect(original).toHaveTextContent('Доступно500 ₽');
+    expect(screen.getByRole('button', {name: 'Подтвердить возврат'})).toBeEnabled();
+  }
+  expect(original).toHaveTextContent('В резерве0 ₽');
+  expect(fetch.mock.calls.every(([, init]) => init.method !== 'POST')).toBe(true);
+});
+
+test('stops checking a verified shop reserve once the reserve is released', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(view(false, [{...onlineReceipt, reserved_minor: 30000, available_minor: 20000}]))
+    .mockResolvedValueOnce(view(false, [onlineReceipt]));
+  vi.stubGlobal('fetch', fetch);
+  vi.useFakeTimers();
+  try {
+    const {changed} = show();
+    await act(async () => {await vi.advanceTimersByTimeAsync(0);});
+    const original = screen.getByTestId(`payment-entry-${onlineReceipt.id}`);
+    expect(original).toHaveTextContent('Доступно200 ₽');
+    await act(async () => {await vi.advanceTimersByTimeAsync(2000);});
+    expect(original).toHaveTextContent('Доступно500 ₽');
+    expect(changed).toHaveBeenCalledTimes(1);
+    await act(async () => {await vi.advanceTimersByTimeAsync(6000);});
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('shows a rejected online decision with the full original amount available for a new decision', async () => {
+  const rejected: PaymentEntry = {...onlineRefund, actor_id: receipt.actor_id,
+    reason: 'Возврат по решению владельца', status: 'REJECTED'};
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => view(false, [onlineReceipt, rejected]));
+  vi.stubGlobal('fetch', fetch);
+  const {user} = show();
+  const original = await screen.findByTestId(`payment-entry-${onlineReceipt.id}`);
+  expect(original).toHaveTextContent('В резерве0 ₽');
+  expect(original).toHaveTextContent('Доступно500 ₽');
+  expect(screen.getByTestId(`payment-entry-${rejected.id}`)).toHaveTextContent('Возврат отклонён');
+  expect(screen.queryByText('Нужна сверка')).not.toBeInTheDocument();
+  await user.click(within(original).getByRole('button', {name: 'Вернуть деньги'}));
+  expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('500,00');
+  await user.type(screen.getByLabelText('Основание'), 'Новое решение');
+  expect(screen.getByRole('button', {name: 'Подтвердить возврат'})).toBeEnabled();
+  expect(fetch.mock.calls.every(([, init]) => init.method !== 'POST')).toBe(true);
+});
+
 test('refreshes the hold summary on a second confirmed payment and stops polling when the card closes', async () => {
   const online: PaymentReceipt = {...receipt, id: id(15), source: 'YOOKASSA', method: null, actor_id: null,
     reason: null, status: 'SUCCEEDED'};

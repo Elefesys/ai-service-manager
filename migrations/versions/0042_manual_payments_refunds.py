@@ -11,10 +11,11 @@ branch_labels = None
 depends_on = None
 
 PROFILE = "platform.manual_payments_refunds_schema_profile()"
-NONFUNCTION = "889646d1d220c05bb0cc16fa5f9a2ea8232a3e2acf39bf3f01545c6635cd4f24"
+NONFUNCTION = "c2639b42baa3972c241788a81ff2d50202c806d718dcc5b28203061bb33c5005"
 MANUAL = "platform.manual_payment_movements"
 REFUNDS = "platform.payment_refund_intents"
 RESULTS = "platform.paid_hold_results"
+INBOX = "platform.payment_reconciliation_inbox"
 TOTALS = "platform.payment_activity_totals(uuid,uuid,uuid,uuid)"
 BALANCE = "platform.payment_activity_balance(uuid,uuid,uuid,bigint,boolean)"
 UNCERTAIN = "platform.payment_online_uncertain(uuid,uuid,uuid)"
@@ -75,6 +76,7 @@ TABLES = {
       request_body text NOT NULL CHECK(length(request_body) BETWEEN 1 AND 1024),
       request_sha256 text NOT NULL CHECK(request_sha256=encode(sha256(convert_to(request_body,'UTF8')),'hex')),
       first_request_at timestamptz CHECK(isfinite(first_request_at) AND first_request_at>=recorded_at),
+      first_dispatch_lease uuid,
       available_at timestamptz NOT NULL CHECK(isfinite(available_at)),
       lease_token uuid,
       lease_until timestamptz CHECK(isfinite(lease_until)),
@@ -88,6 +90,7 @@ TABLES = {
       FOREIGN KEY(workspace_id,actor_id)
         REFERENCES platform.workspace_memberships(workspace_id,user_account_id),
       CHECK((lease_token IS NULL)=(lease_until IS NULL)),
+      CHECK((first_dispatch_lease IS NULL)=(first_request_at IS NULL)),
       CHECK(lease_token IS NULL OR status IN ('PENDING','UNKNOWN')),
       CHECK(provider_id IS NULL OR first_request_at IS NOT NULL),
       CHECK(status NOT IN ('UNKNOWN','SUCCEEDED') OR first_request_at IS NOT NULL),
@@ -102,6 +105,9 @@ INDEXES = (
       ON platform.payment_refund_intents(workspace_id,business_id,payment_movement_id)""",
     """CREATE INDEX payment_refund_intents_due
       ON platform.payment_refund_intents(shop_id,available_at,id) WHERE status IN ('PENDING','UNKNOWN')""",
+    """CREATE INDEX payment_reconciliation_refund_balance
+      ON platform.payment_reconciliation_inbox(workspace_id,business_id,refund_payment_movement_id)
+      WHERE refund_payment_movement_id IS NOT NULL AND status IN ('READY','LEASED')""",
 )
 
 FUNCTIONS = {
@@ -142,15 +148,27 @@ FUNCTIONS = {
               =(ws,business,p_id,'REFUND','RUB') AND m.reason IS NULL
           ),0) END AS refunded,
           CASE WHEN p_manual THEN 0 ELSE coalesce((
-            SELECT sum(r.amount_minor) FROM platform.payment_refund_intents r
-            WHERE (r.workspace_id,r.business_id,r.payment_movement_id)=(ws,business,p_id)
-              AND r.status IN ('PENDING','UNKNOWN')
-              AND NOT EXISTS(
-                SELECT 1 FROM app.payment_movements m
-                WHERE (m.workspace_id,m.business_id,m.payment_movement_id,m.provider_id,m.kind)
-                  =(r.workspace_id,r.business_id,r.payment_movement_id,r.provider_id,'REFUND')
-                  AND m.reason IS NULL
-              )
+            SELECT sum(held.amount_minor) FROM (
+              SELECT r.amount_minor FROM platform.payment_refund_intents r
+              WHERE (r.workspace_id,r.business_id,r.payment_movement_id)=(ws,business,p_id)
+                AND r.status IN ('PENDING','UNKNOWN')
+                AND NOT EXISTS(
+                  SELECT 1 FROM app.payment_movements m
+                  WHERE (m.workspace_id,m.business_id,m.payment_movement_id,m.provider_id,m.kind)
+                    =(r.workspace_id,r.business_id,r.payment_movement_id,r.provider_id,'REFUND')
+                    AND m.reason IS NULL
+                )
+              UNION ALL
+              SELECT q.observed_amount_minor FROM platform.payment_reconciliation_inbox q
+              WHERE (q.workspace_id,q.business_id,q.refund_payment_movement_id)=(ws,business,p_id)
+                AND q.status IN ('READY','LEASED')
+                AND NOT EXISTS(
+                  SELECT 1 FROM platform.payment_refund_intents r
+                  WHERE (r.workspace_id,r.business_id,r.shop_id,r.payment_movement_id,r.provider_id)
+                    =(q.workspace_id,q.business_id,q.shop_id,q.refund_payment_movement_id,q.object_id)
+                    AND r.status IN ('PENDING','UNKNOWN')
+                )
+            ) held
           ),0) END AS reserved,
           CASE WHEN p_manual THEN coalesce((
             SELECT sum(m.amount_minor) FROM platform.manual_payment_movements m
@@ -382,7 +400,8 @@ FUNCTIONS = FUNCTIONS | {
     REFUND_OBSERVE: r"""CREATE FUNCTION platform.payment_refund_observe(
       original app.payment_movements,p_object jsonb
     ) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
-    DECLARE d platform.payment_refund_intents%ROWTYPE; external_id text;
+    DECLARE d platform.payment_refund_intents%ROWTYPE;
+      known platform.payment_reconciliation_inbox%ROWTYPE; external_id text;
       amount bigint; provider_status text; prior_refunds numeric; moment timestamptz:=clock_timestamp();
     BEGIN
       external_id:=p_object->>'id';
@@ -396,6 +415,19 @@ FUNCTIONS = FUNCTIONS | {
         THEN RETURN false; END IF;
       amount:=(p_object->>'amount_minor')::bigint;
       IF amount>original.amount_minor THEN RETURN false; END IF;
+
+      -- Callers hold the original payment lock before changing a refund observation.
+      SELECT * INTO known FROM platform.payment_reconciliation_inbox
+        WHERE (workspace_id,business_id,shop_id,kind,object_id)
+          =(original.workspace_id,original.business_id,original.shop_id,'REFUND',external_id)
+        FOR UPDATE;
+      IF known.refund_payment_movement_id IS NOT NULL AND (
+        (known.refund_payment_movement_id,known.observed_amount_minor,known.observed_currency)
+          IS DISTINCT FROM (original.id,amount,original.currency)
+          OR (known.status='DONE' AND provider_status='canceled')
+          OR (known.status='IGNORED' AND provider_status='succeeded')
+      ) THEN RETURN false; END IF;
+      IF provider_status='pending' AND known.status IN ('DONE','IGNORED') THEN RETURN true; END IF;
 
       SELECT * INTO d FROM platform.payment_refund_intents r
         WHERE (r.workspace_id,r.business_id,r.shop_id,r.payment_movement_id,r.amount_minor)
@@ -431,6 +463,28 @@ FUNCTIONS = FUNCTIONS | {
           lease_token=NULL,lease_until=NULL,
           available_at=moment+make_interval(secs=>least(120,2 ^ least(d.attempts,7)))
         WHERE id=d.id;
+      END IF;
+      IF provider_status='pending' AND (d.id IS NULL OR known.refund_payment_movement_id IS NOT NULL) THEN
+        INSERT INTO platform.payment_reconciliation_inbox AS q(
+          workspace_id,business_id,shop_id,kind,object_id,attempt_id,refund_payment_movement_id,
+          observed_amount_minor,observed_currency,available_at,deadline
+        ) VALUES(original.workspace_id,original.business_id,original.shop_id,'REFUND',external_id,
+          original.attempt_id,original.id,amount,original.currency,moment+interval '1 minute',moment+interval '24 hours'
+        ) ON CONFLICT(shop_id,kind,object_id) DO UPDATE SET
+          attempt_id=EXCLUDED.attempt_id,refund_payment_movement_id=EXCLUDED.refund_payment_movement_id,
+          observed_amount_minor=EXCLUDED.observed_amount_minor,observed_currency=EXCLUDED.observed_currency,
+          status=CASE WHEN q.status='LEASED' THEN q.status ELSE 'READY' END,reason=NULL,
+          available_at=CASE WHEN q.refund_payment_movement_id IS NULL AND q.status<>'LEASED'
+            THEN EXCLUDED.available_at ELSE q.available_at END
+        WHERE (q.workspace_id,q.business_id)=(EXCLUDED.workspace_id,EXCLUDED.business_id)
+          AND q.status NOT IN ('DONE','IGNORED')
+          AND (q.refund_payment_movement_id IS NULL OR
+            (q.refund_payment_movement_id,q.observed_amount_minor,q.observed_currency)
+              =(EXCLUDED.refund_payment_movement_id,EXCLUDED.observed_amount_minor,EXCLUDED.observed_currency));
+      ELSIF known.refund_payment_movement_id IS NOT NULL AND provider_status<>'pending' THEN
+        UPDATE platform.payment_reconciliation_inbox SET
+          status=CASE WHEN provider_status='succeeded' THEN 'DONE' ELSE 'IGNORED' END,
+          reason=NULL,lease_token=NULL,lease_until=NULL WHERE id=known.id;
       END IF;
       RETURN true;
     END $$""",
@@ -468,7 +522,7 @@ FUNCTIONS = FUNCTIONS | {
     DECLARE d platform.payment_refund_intents%ROWTYPE; m app.payment_movements%ROWTYPE;
       authorized boolean; verified boolean:=false; rejected boolean:=false; ok boolean;
       observed jsonb; correlated text; correlations integer:=0; listed_refunded numeric;
-      external_pending numeric:=0; listed_pending numeric; already_returned numeric; held numeric;
+      listed_pending numeric; already_returned numeric; held numeric;
       moment timestamptz; send_before timestamptz;
     BEGIN
       PERFORM platform.turn_require_isolation();
@@ -492,7 +546,8 @@ FUNCTIONS = FUNCTIONS | {
       SELECT * INTO d FROM platform.payment_refund_intents
         WHERE id=p_id AND lease_token=p_claim AND status IN ('PENDING','UNKNOWN')
           AND provider_id IS NULL FOR UPDATE;
-      IF NOT FOUND OR d.lease_until<=clock_timestamp() THEN RETURN NULL; END IF;
+      IF NOT FOUND OR d.lease_until<=clock_timestamp() OR d.first_dispatch_lease=p_claim
+        THEN RETURN NULL; END IF;
 
       IF p_payment->>'id'=m.provider_id AND p_payment->>'shop_id'=m.shop_id
         AND p_payment->>'status'='succeeded' AND p_payment->'test'='true'::jsonb
@@ -534,14 +589,6 @@ FUNCTIONS = FUNCTIONS | {
           END IF;
           ok:=platform.payment_refund_observe(m,observed);
           verified:=verified AND ok;
-          IF observed->>'status'='pending' AND NOT EXISTS (
-            SELECT 1 FROM platform.payment_refund_intents r
-            WHERE (r.workspace_id,r.business_id,r.payment_movement_id,r.provider_id)
-              =(d.workspace_id,d.business_id,m.id,observed->>'id')
-              AND r.status IN ('PENDING','UNKNOWN')
-          ) THEN
-            external_pending:=external_pending+(observed->>'amount_minor')::numeric;
-          END IF;
         END LOOP;
 
         IF verified AND correlations=1 AND d.lease_until>clock_timestamp() THEN
@@ -559,7 +606,8 @@ FUNCTIONS = FUNCTIONS | {
       IF d.first_request_at IS NULL THEN
         rejected:=NOT authorized OR (verified AND (
           p_payment->'refundable'='false'::jsonb
-          OR already_returned+held+external_pending>m.amount_minor
+          OR already_returned+held>m.amount_minor
+          OR listed_refunded+listed_pending+d.amount_minor>m.amount_minor
           OR m.amount_minor-listed_refunded-listed_pending-d.amount_minor BETWEEN 1 AND 99
         ));
       END IF;
@@ -573,11 +621,13 @@ FUNCTIONS = FUNCTIONS | {
 
       IF authorized AND verified AND NOT rejected AND correlations=0
         AND p_payment->'refundable' IS DISTINCT FROM 'false'::jsonb
-        AND already_returned+held+external_pending<=m.amount_minor
+        AND already_returned+held<=m.amount_minor
+        AND listed_refunded+listed_pending+d.amount_minor<=m.amount_minor
         AND m.amount_minor-listed_refunded-listed_pending-d.amount_minor NOT BETWEEN 1 AND 99
         AND moment<send_before THEN
         UPDATE platform.payment_refund_intents SET
-          first_request_at=coalesce(first_request_at,moment),status='UNKNOWN'
+          first_request_at=coalesce(first_request_at,moment),
+          first_dispatch_lease=coalesce(first_dispatch_lease,p_claim),status='UNKNOWN'
           WHERE id=d.id;
         RETURN jsonb_build_object('idempotence_key',d.idempotence_key,'request_body',d.request_body,
           'request_sha256',d.request_sha256,'send_before',platform.quote_timestamp(send_before));
@@ -611,6 +661,12 @@ FUNCTIONS = FUNCTIONS | {
         WHERE id=p_id AND lease_token=p_claim AND status IN ('PENDING','UNKNOWN') FOR UPDATE;
       IF NOT FOUND OR d.lease_until<=clock_timestamp() THEN RETURN; END IF;
 
+      IF p_object=jsonb_build_object('first_post_rejected',true) AND d.first_dispatch_lease=p_claim
+        AND d.status='UNKNOWN' AND d.provider_id IS NULL THEN
+        UPDATE platform.payment_refund_intents SET status='REJECTED',lease_token=NULL,lease_until=NULL
+          WHERE id=d.id;
+        RETURN;
+      END IF;
       IF d.first_request_at IS NOT NULL AND p_object->>'amount_minor'=d.amount_minor::text
         AND ((d.provider_id IS NOT NULL AND p_object->>'id'=d.provider_id)
           OR (d.provider_id IS NULL AND p_object->>'refund_intent_id'=d.id::text))
@@ -679,12 +735,144 @@ def dependencies():
     return paid, recon, checkout, profile, callers
 
 
+def refund_reconciliation(recon, checkout):
+    receive = checkout.replace(
+        recon.FUNCTIONS[recon.RECEIVE],
+        "      WHERE q.notified_event IS NULL",
+        """      WHERE (q.refund_payment_movement_id IS NULL OR q.status<>'IGNORED') AND (
+        q.notified_event IS NULL""",
+    )
+    receive = checkout.replace(
+        receive,
+        "OR (q.notified_event='payment.canceled' AND p_event='payment.succeeded');",
+        "OR (q.notified_event='payment.canceled' AND p_event='payment.succeeded'));",
+    )
+    claim = (
+        recon.FUNCTIONS[recon.CLAIM]
+        .replace(
+            "          AND attempts>0 AND",
+            "          AND refund_payment_movement_id IS NULL AND attempts>0 AND",
+        )
+        .replace(
+            "WHERE shop_id=ANY(verified_shops) AND attempts<6",
+            "WHERE shop_id=ANY(verified_shops) AND (attempts<6 OR refund_payment_movement_id IS NOT NULL)",
+        )
+        .replace(
+            "(attempts=0 OR deadline>moment)",
+            "(attempts=0 OR deadline>moment OR refund_payment_movement_id IS NOT NULL)",
+        )
+        .replace(
+            "status='LEASED',attempts=attempts+1", "status='LEASED',attempts=least(attempts+1,6)"
+        )
+    )
+    retry = checkout.replace(
+        recon.FUNCTIONS[recon.RETRY],
+        "CASE WHEN q.attempts<6 AND q.deadline>moment THEN 'READY' ELSE 'REVIEW' END",
+        """CASE WHEN q.refund_payment_movement_id IS NOT NULL OR (q.attempts<6 AND q.deadline>moment)
+        THEN 'READY' ELSE 'REVIEW' END""",
+    )
+    retry = checkout.replace(
+        retry,
+        "          WHEN p_reason='UNCONFIRMED_PAYMENT' THEN least(q.deadline,",
+        """          -- A known pending refund needs only GET and retains its reserve through failures.
+          WHEN q.refund_payment_movement_id IS NOT NULL THEN
+            moment+make_interval(secs=>least(600,60*power(2,greatest(q.attempts-1,0))))
+          WHEN p_reason='UNCONFIRMED_PAYMENT' THEN least(q.deadline,""",
+    )
+    finish = checkout.replace(
+        recon.FUNCTIONS[recon.FINISH],
+        """      SELECT * INTO q FROM platform.payment_reconciliation_inbox
+      WHERE id=p_id AND status='LEASED' AND lease_token=p_claim FOR UPDATE;""",
+        """      -- Refund authorization, lookup and settlement use the original payment lock first.
+      SELECT * INTO q FROM platform.payment_reconciliation_inbox
+      WHERE id=p_id AND status='LEASED' AND lease_token=p_claim;
+      IF NOT FOUND OR q.lease_until<=clock_timestamp() THEN RETURN 'STALE'; END IF;
+      IF q.kind='REFUND' AND p_object->>'id'=q.object_id
+        AND p_object->>'payment_id' ~ '^[a-zA-Z0-9_-]{1,64}$' THEN
+        SELECT * INTO original FROM app.payment_movements
+        WHERE (workspace_id,business_id,shop_id,provider,test,kind,provider_id)
+          =(q.workspace_id,q.business_id,q.shop_id,'YOOKASSA',true,'PAYMENT',p_object->>'payment_id')
+          AND (q.refund_payment_movement_id IS NULL OR id=q.refund_payment_movement_id)
+        FOR UPDATE;
+      END IF;
+      SELECT * INTO q FROM platform.payment_reconciliation_inbox
+      WHERE id=p_id AND status='LEASED' AND lease_token=p_claim FOR UPDATE;""",
+    )
+    finish = checkout.replace(
+        finish,
+        "      provider_status:=p_object->>'status';",
+        """      provider_status:=p_object->>'status';
+      IF q.refund_payment_movement_id IS NOT NULL THEN
+        IF original.id IS DISTINCT FROM q.refund_payment_movement_id
+          OR p_object->>'id' IS DISTINCT FROM q.object_id
+          OR p_object->>'amount_minor' IS DISTINCT FROM q.observed_amount_minor::text
+          OR p_object->>'currency' IS DISTINCT FROM q.observed_currency
+          THEN RETURN platform.payment_reconciliation_retry(q,'REFUND_MISMATCH'); END IF;
+        IF provider_status='pending' THEN
+          RETURN platform.payment_reconciliation_retry(q,'UNCONFIRMED_PAYMENT');
+        END IF;
+        IF provider_status IN ('succeeded','canceled') AND platform.payment_refund_observe(original,p_object) THEN
+          RETURN CASE WHEN provider_status='succeeded' THEN 'DONE' ELSE 'IGNORED' END;
+        END IF;
+        RETURN platform.payment_reconciliation_retry(q,'REFUND_MISMATCH');
+      END IF;""",
+    )
+    finish = checkout.replace(
+        finish,
+        """      ELSIF provider_status='canceled' THEN next_status:='IGNORED';
+      ELSIF provider_status IN ('pending','waiting_for_capture') THEN
+        RETURN platform.payment_reconciliation_retry(q,'UNCONFIRMED_PAYMENT');""",
+        """      ELSIF provider_status='canceled' THEN
+        next_status:='IGNORED';
+        IF q.kind='REFUND' AND original.id IS NOT NULL AND q.lease_until>clock_timestamp() THEN
+          PERFORM platform.payment_refund_observe(original,p_object);
+        END IF;
+      ELSIF provider_status IN ('pending','waiting_for_capture') THEN
+        IF q.kind='REFUND' AND provider_status='pending' AND original.id IS NOT NULL
+          AND q.lease_until>clock_timestamp() AND platform.payment_refund_observe(original,p_object) THEN
+          SELECT * INTO STRICT q FROM platform.payment_reconciliation_inbox WHERE id=p_id;
+        END IF;
+        RETURN platform.payment_reconciliation_retry(q,'UNCONFIRMED_PAYMENT');""",
+    )
+    finish = checkout.replace(
+        finish,
+        """          SELECT * INTO original FROM app.payment_movements
+          WHERE (workspace_id,business_id,shop_id,provider,test,kind,provider_id)
+            =(q.workspace_id,q.business_id,q.shop_id,'YOOKASSA',true,'PAYMENT',p_object->>'payment_id')
+          FOR UPDATE;
+          IF NOT FOUND THEN""",
+        "          IF original.id IS NULL THEN",
+    )
+    finish = checkout.replace(
+        finish,
+        "AND m.kind='REFUND' AND m.currency=original.currency AND m.reason IS NULL;",
+        """AND m.kind='REFUND' AND m.currency=original.currency AND m.reason IS NULL
+            AND m.provider_id<>q.object_id;""",
+    )
+    finish = checkout.replace(
+        finish,
+        """        ) ON CONFLICT(provider,shop_id,test,kind,provider_id) DO NOTHING;
+      END IF;
+      UPDATE platform.payment_reconciliation_inbox SET""",
+        """        ) ON CONFLICT(provider,shop_id,test,kind,provider_id) DO NOTHING;
+        IF q.kind='REFUND' AND problem IS NULL THEN
+          PERFORM platform.payment_refund_observe(original,p_object);
+        END IF;
+      END IF;
+      UPDATE platform.payment_reconciliation_inbox SET""",
+    )
+    return {recon.RECEIVE: receive, recon.CLAIM: claim, recon.RETRY: retry, recon.FINISH: finish}
+
+
 def changed_functions(paid, recon, checkout):
     _, scoped, _, _ = recon.prior_sql()
     before = {
         checkout.SCOPED: recon.scoped_sql(checkout, scoped),
         recon.VIEW: recon.FUNCTIONS[recon.VIEW],
-        recon.FINISH: recon.FUNCTIONS[recon.FINISH],
+        **{
+            signature: recon.FUNCTIONS[signature]
+            for signature in (recon.RECEIVE, recon.CLAIM, recon.RETRY, recon.FINISH)
+        },
     } | {key: paid.FUNCTIONS[key] for key in (paid.NET, paid.APPLY, paid.DELIVERY, paid.REVIEWS)}
 
     # The original internal obligation function also validates immutable hold,
@@ -817,43 +1005,10 @@ def changed_functions(paid, recon, checkout):
     )
     reviews = checkout.replace(reviews, "'timezone',a.timezone", "'timezone',f.timezone")
 
-    finish = checkout.replace(
-        before[recon.FINISH],
-        "      ELSIF provider_status='canceled' THEN next_status:='IGNORED';",
-        """      ELSIF provider_status='canceled' THEN
-        next_status:='IGNORED';
-        IF q.kind='REFUND' THEN
-          SELECT * INTO original FROM app.payment_movements
-            WHERE (workspace_id,business_id,shop_id,provider,test,kind,provider_id)
-              =(q.workspace_id,q.business_id,q.shop_id,'YOOKASSA',true,'PAYMENT',p_object->>'payment_id')
-            FOR UPDATE;
-          IF FOUND AND q.lease_until>clock_timestamp() THEN
-            PERFORM platform.payment_refund_observe(original,p_object);
-          END IF;
-        END IF;""",
-    )
-    finish = checkout.replace(
-        finish,
-        "AND m.kind='REFUND' AND m.currency=original.currency AND m.reason IS NULL;",
-        """AND m.kind='REFUND' AND m.currency=original.currency AND m.reason IS NULL
-            AND m.provider_id<>q.object_id;""",
-    )
-    finish = checkout.replace(
-        finish,
-        """        ) ON CONFLICT(provider,shop_id,test,kind,provider_id) DO NOTHING;
-      END IF;
-      UPDATE platform.payment_reconciliation_inbox SET""",
-        """        ) ON CONFLICT(provider,shop_id,test,kind,provider_id) DO NOTHING;
-        IF q.kind='REFUND' AND problem IS NULL THEN
-          PERFORM platform.payment_refund_observe(original,p_object);
-        END IF;
-      END IF;
-      UPDATE platform.payment_reconciliation_inbox SET""",
-    )
     after = {
         checkout.SCOPED: opened,
         recon.VIEW: view,
-        recon.FINISH: finish,
+        **refund_reconciliation(recon, checkout),
         paid.NET: net,
         paid.APPLY: apply,
         paid.DELIVERY: delivery,
@@ -893,7 +1048,8 @@ def schema_sql(paid, profile, callers, definitions):
             r"^      ([a-z_0-9]+) (?:uuid|text|integer|bigint|boolean|timestamptz)\b", sql, re.M
         )
         columns.append(f"('{table}',ARRAY[{','.join(repr(name) for name in names)}]::text[])")
-    profile = checkout_columns(profile)
+    profile = append_columns(profile, RESULTS, "manual_movement_id", "control_generation")
+    profile = append_columns(profile, INBOX, "refund_payment_movement_id")
     profile = (
         profile.replace(paid.PROFILE, PROFILE)
         .replace(" AS (VALUES ", " AS (VALUES " + ",\n".join(additions) + ",\n", 1)
@@ -917,12 +1073,13 @@ def schema_sql(paid, profile, callers, definitions):
     return profile, new_callers
 
 
-def checkout_columns(profile):
-    match = re.search(r"\('" + re.escape(RESULTS) + r"',ARRAY\[([^\]]+)\]::text\[\]\)", profile)
+def append_columns(profile, table, *columns):
+    match = re.search(r"\('" + re.escape(table) + r"',ARRAY\[([^\]]+)\]::text\[\]\)", profile)
     assert match is not None
     return (
         profile[: match.end(1)]
-        + ",'manual_movement_id','control_generation'"
+        + ","
+        + ",".join(repr(column) for column in columns)
         + profile[match.end(1) :]
     )
 
@@ -938,6 +1095,13 @@ def upgrade():
             f"CREATE POLICY payment_owner_migrator ON {table} TO asm_migrator USING(true) WITH CHECK(true)"
         )
         op.execute(f"REVOKE ALL ON {table} FROM PUBLIC,asm_runtime")
+    op.execute(f"""ALTER TABLE {INBOX} ADD COLUMN refund_payment_movement_id uuid,
+      ADD CONSTRAINT payment_reconciliation_refund_source
+        FOREIGN KEY(workspace_id,business_id,attempt_id,shop_id,refund_payment_movement_id)
+        REFERENCES app.payment_movements(workspace_id,business_id,attempt_id,shop_id,id),
+      ADD CONSTRAINT payment_reconciliation_known_refund CHECK(refund_payment_movement_id IS NULL OR
+        (kind='REFUND' AND attempt_id IS NOT NULL AND observed_amount_minor IS NOT NULL
+          AND status IN ('READY','LEASED','DONE','IGNORED')))""")
     for sql in INDEXES:
         op.execute(sql)
     op.execute(f"""ALTER TABLE {RESULTS} ALTER COLUMN attempt_id DROP NOT NULL,
@@ -969,9 +1133,11 @@ def upgrade():
 def downgrade():
     paid, recon, checkout, _, callers = dependencies()
     before, _ = changed_functions(paid, recon, checkout)
-    op.execute(f"LOCK TABLE {RESULTS},{MANUAL},{REFUNDS} IN ACCESS EXCLUSIVE MODE")
+    op.execute(f"LOCK TABLE {RESULTS},{MANUAL},{REFUNDS},{INBOX} IN ACCESS EXCLUSIVE MODE")
     op.execute(f"""DO $$ BEGIN
       IF EXISTS(SELECT 1 FROM {MANUAL}) OR EXISTS(SELECT 1 FROM {REFUNDS})
+        OR EXISTS(SELECT 1 FROM {INBOX} WHERE refund_payment_movement_id IS NOT NULL
+          AND status IN ('READY','LEASED'))
         THEN RAISE EXCEPTION 'PAYMENT_OWNER_DURABLE_DATA' USING ERRCODE='55000'; END IF;
     END $$""")
     for sql in callers.values():
@@ -983,5 +1149,6 @@ def downgrade():
         op.execute(f"DROP FUNCTION {signature}")
     op.execute(f"""ALTER TABLE {RESULTS} ALTER COLUMN attempt_id SET NOT NULL,
       DROP COLUMN control_generation, DROP COLUMN manual_movement_id""")
+    op.execute(f"ALTER TABLE {INBOX} DROP COLUMN refund_payment_movement_id")
     for table in reversed(TABLES):
         op.execute(f"DROP TABLE {table}")

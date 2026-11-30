@@ -40,6 +40,19 @@ function entryMethod(entry: PaymentEntry) {
   return entry.method ? methods[entry.method] : '';
 }
 
+function hasPendingRefund(entries: PaymentEntry[]) {
+  const unknownByPayment = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.kind !== 'REFUND') continue;
+    if (entry.status === 'PENDING') return true;
+    if (entry.status === 'UNKNOWN') {
+      unknownByPayment.set(entry.payment_id, (unknownByPayment.get(entry.payment_id) ?? 0) + entry.amount_minor);
+    }
+  }
+  // A verified shop refund can reserve a balance before there is a refund movement.
+  return entries.some(entry => entry.kind === 'PAYMENT' && entry.reserved_minor > (unknownByPayment.get(entry.id) ?? 0));
+}
+
 function PaymentEntryLine({entry, parent, locked, open}: {
   entry: PaymentEntry;
   parent: PaymentReceipt | undefined;
@@ -174,11 +187,13 @@ export function ManualPayment({scope: {workspace, business, conversation, client
         setReadError('');
         if (previous && (previous.online_payment_uncertain !== result.online_payment_uncertain ||
             previous.entries.length !== result.entries.length || previous.entries.some((entry, index) =>
-              entry.id !== result.entries[index].id || entry.status !== result.entries[index].status))) {
+              entry.id !== result.entries[index].id || entry.status !== result.entries[index].status ||
+              entry.refunded_minor !== result.entries[index].refunded_minor || entry.reserved_minor !== result.entries[index].reserved_minor ||
+              entry.available_minor !== result.entries[index].available_minor))) {
           callbacks.current.changed();
         }
         previous = result;
-        if (result.online_payment_uncertain || result.entries.some(entry => entry.status === 'PENDING')) {
+        if (result.online_payment_uncertain || hasPendingRefund(result.entries)) {
           timer = setTimeout(() => void load(), 2000);
         }
       } catch (cause) {

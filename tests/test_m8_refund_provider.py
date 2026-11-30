@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from asm.client_payments.yookassa import YooKassa
+from asm.client_payments.yookassa import RefundRejection, YooKassa
 from asm.messaging.results import RefundClaim, RefundSend
 from m8_payment_checkout_fixtures import SHOP
 
@@ -50,7 +50,23 @@ async def test_refund_listing_is_complete_and_scoped(bad_page):
         await provider.aclose()
 
 
-async def test_refund_emits_only_admitted_immutable_request():
+@pytest.mark.parametrize(
+    ("status", "error", "expected_rejection"),
+    [
+        pytest.param(200, None, None, id="succeeded"),
+        pytest.param(
+            400,
+            {"type": "error", "code": "invalid_request"},
+            RefundRejection.INVALID_REQUEST,
+            id="confirmed-rejection",
+        ),
+        pytest.param(400, {"code": "invalid_request"}, None, id="malformed-rejection"),
+        pytest.param(400, {"type": "error", "code": "forbidden"}, None, id="other-error"),
+        pytest.param(500, {"type": "error", "code": "invalid_request"}, None, id="ambiguous-500"),
+        pytest.param(200, {"type": "error", "code": "invalid_request"}, None, id="wrong-status"),
+    ],
+)
+async def test_refund_emits_only_admitted_immutable_request(status, error, expected_rejection):
     claim = RefundClaim(
         id=uuid4(),
         lease_token=uuid4(),
@@ -85,7 +101,10 @@ async def test_refund_emits_only_admitted_immutable_request():
             permit.idempotence_key
         )
         return httpx.Response(
-            200, json=json.loads(body) | {"id": "refund-2", "status": "succeeded"}
+            status,
+            json=error
+            if error is not None
+            else json.loads(body) | {"id": "refund-2", "status": "succeeded"},
         )
 
     provider = YooKassa(environment="TEST", transport=httpx.MockTransport(wire))
@@ -105,14 +124,18 @@ async def test_refund_emits_only_admitted_immutable_request():
         mismatched = claim.model_copy(update={"payment_id": "other"})
         assert await provider.refund(SHOP, mismatched, permit) is None
         assert calls == 0
-        assert await provider.refund(SHOP, claim, permit) == {
-            "id": "refund-2",
-            "payment_id": "paid-1",
-            "status": "succeeded",
-            "refund_intent_id": str(claim.id),
-            "amount_minor": 30_000,
-            "currency": "RUB",
-        }
+        result = await provider.refund(SHOP, claim, permit)
+        if error is None:
+            assert result == {
+                "id": "refund-2",
+                "payment_id": "paid-1",
+                "status": "succeeded",
+                "refund_intent_id": str(claim.id),
+                "amount_minor": 30_000,
+                "currency": "RUB",
+            }
+        else:
+            assert result is expected_rejection
         assert calls == 1
     finally:
         await provider.aclose()

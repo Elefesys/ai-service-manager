@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from uuid import UUID
 
-from asm.client_payments.yookassa import TestShop, YooKassa
+from asm.client_payments.yookassa import RefundRejection, TestShop, YooKassa
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.results import RefundLookup
 
@@ -57,10 +57,16 @@ class PaymentReconciliation:
             permit = await self.database.begin_refund(claim, payment, refunds)
             if permit is None:
                 return True
-            observed = (
-                await self.provider.observe(shop, "REFUND", permit.provider_id)
-                if isinstance(permit, RefundLookup)
-                else await self.provider.refund(shop, claim, permit)
-            )
+            if isinstance(permit, RefundLookup):
+                observed = await self.provider.observe(shop, "REFUND", permit.provider_id)
+            else:
+                result = await self.provider.refund(shop, claim, permit)
+                if result is RefundRejection.INVALID_REQUEST:
+                    # A later rejection cannot resolve an earlier uncertain submission.
+                    observed = (
+                        {"first_post_rejected": True} if claim.first_request_at is None else None
+                    )
+                else:
+                    observed = result
         await self.database.finish_refund(claim, observed)
         return True

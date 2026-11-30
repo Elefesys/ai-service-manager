@@ -173,7 +173,7 @@ def test_foundation_real_catalog_failed_phase_journal(foundation_real_catalog_si
     node = "tests/test_constructed.py::test_call"
     journal = lane.GenericJournal(store, [node])
     # Include the current catalog with manual payment and refund capabilities.
-    assert len(journal.catalog["nonfunction_ddl"]) == 1666
+    assert len(journal.catalog["nonfunction_ddl"]) == 1668
     journal.start(node)
     append = store.append
 

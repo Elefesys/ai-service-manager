@@ -8,6 +8,7 @@ import re
 import stat
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Literal
@@ -37,6 +38,10 @@ WEBHOOK_SOURCES = tuple(
         "2a02:5180::/32",
     )
 )
+
+
+class RefundRejection(Enum):
+    INVALID_REQUEST = "invalid_request"
 
 
 def webhook_source(host: str) -> bool:
@@ -293,6 +298,18 @@ class YooKassa:
         body: str | None = None,
         key: UUID | None = None,
     ) -> dict[str, Any] | None:
+        response = await self._response(shop, method, path, body=body, key=key)
+        return response[1] if response is not None and response[0] in (200, 201) else None
+
+    async def _response(
+        self,
+        shop: TestShop,
+        method: str,
+        path: str,
+        *,
+        body: str | None = None,
+        key: UUID | None = None,
+    ) -> tuple[int, dict[str, Any]] | None:
         headers = {"Idempotence-Key": str(key), "Content-Type": "application/json"} if key else {}
         try:
             async with (
@@ -305,7 +322,8 @@ class YooKassa:
                     headers=headers,
                 ) as response,
             ):
-                if response.status_code not in (200, 201):
+                status = response.status_code
+                if status not in (200, 201) and (method, path, status) != ("POST", "refunds", 400):
                     return None
                 if response.headers.get("content-encoding", "identity").lower() != "identity":
                     return None
@@ -314,7 +332,7 @@ class YooKassa:
                     raw.extend(chunk)
                     if len(raw) > 65536:
                         return None
-                return strict_json(bytes(raw), 65536)
+                return status, strict_json(bytes(raw), 65536)
         except (TimeoutError, httpx.HTTPError, ValueError, MessagingError):
             # A lost response, including HTTP 500, may follow a real payment creation.
             return None
@@ -423,7 +441,7 @@ class YooKassa:
 
     async def refund(
         self, shop: TestShop, claim: RefundClaim, permit: RefundSend
-    ) -> dict[str, object] | None:
+    ) -> dict[str, object] | RefundRejection | None:
         body = permit.request_body.encode("utf-8")
         try:
             payload = json.loads(body)
@@ -440,10 +458,17 @@ class YooKassa:
             or datetime.now(UTC) >= permit.send_before
         ):
             return None
-        response = await self._request(
+        response = await self._response(
             shop, "POST", "refunds", body=permit.request_body, key=permit.idempotence_key
         )
-        observation = refund_observation(response, claim.payment_id)
+        if response is None:
+            return None
+        status, data = response
+        if status == 400:
+            if data.get("type") == "error" and data.get("code") == "invalid_request":
+                return RefundRejection.INVALID_REQUEST
+            return None
+        observation = refund_observation(data, claim.payment_id)
         if (
             observation is None
             or observation["amount_minor"] != claim.amount_minor
