@@ -122,6 +122,9 @@ APPOINTMENT_NONFUNCTION_SHA256 = "a4f5ebec5251129b25a4ecd7cb9de3cfd8ba00135d5f37
 SCHEDULING_INTENT_NONFUNCTION_SHA256 = (
     "6cf7f7e07901adba39b00776e99cd89f0583611717fa69e6bb622a08777bac4a"
 )
+MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256 = (
+    "889646d1d220c05bb0cc16fa5f9a2ea8232a3e2acf39bf3f01545c6635cd4f24"
+)
 PAID_HOLD_NONFUNCTION_SHA256 = "ae192e49e767021de646770a259b14aee78081f75aa7dcb4e1e418dee9f14571"
 PAYMENT_RECONCILIATION_NONFUNCTION_SHA256 = (
     "17ec97b47c06838faeb7dbf678ca06169b61a3ce580eeea290f580a3016daa40"
@@ -347,6 +350,7 @@ def capture_source(root, revision="0013"):
             "0039",
             "0040",
             "0041",
+            "0042",
         },
         "Unsupported catalog revision",
     )
@@ -490,13 +494,25 @@ def source_catalog(root, revision="0013"):
                         require(col[1] not in columns[m[1]], "Duplicate added column")
                         columns[m[1]].append(col[1])
                     elif (
-                        revision == "0031"
-                        and m[1] in {"app.service_assessments", "app.price_calculations"}
-                        and operation == "ALTER COLUMN actor_user_account_id DROP NOT NULL"
-                    ) or (
-                        revision == "0035"
-                        and m[1] == "app.appointments"
-                        and operation == "ALTER COLUMN hold_id DROP NOT NULL"
+                        (
+                            revision == "0031"
+                            and m[1] in {"app.service_assessments", "app.price_calculations"}
+                            and operation == "ALTER COLUMN actor_user_account_id DROP NOT NULL"
+                        )
+                        or (
+                            revision == "0035"
+                            and m[1] == "app.appointments"
+                            and operation == "ALTER COLUMN hold_id DROP NOT NULL"
+                        )
+                        or (
+                            revision == "0042"
+                            and m[1] == "platform.paid_hold_results"
+                            and operation
+                            in {
+                                "ALTER COLUMN attempt_id DROP NOT NULL",
+                                "ALTER COLUMN control_generation SET NOT NULL",
+                            }
+                        )
                     ):
                         continue
                     else:
@@ -539,6 +555,12 @@ def source_catalog(root, revision="0013"):
                     sql.removeprefix("ALTER FUNCTION ").removesuffix(" OWNER TO asm_migrator")
                 )
                 require(sig in functions, "Owner change on unknown function")
+            elif revision == "0042" and " ".join(sql.split()) == (
+                "UPDATE platform.paid_hold_results r SET control_generation=a.control_generation "
+                "FROM app.payment_checkout_attempts a WHERE (a.workspace_id,a.business_id,a.id)="
+                "(r.workspace_id,r.business_id,r.attempt_id)"
+            ):
+                continue
             elif revision == "0034" and sql == "DROP INDEX app.resource_allocation_active_session":
                 # 0034 replaces the hold-only key with one current allocation per session.
                 continue
@@ -597,6 +619,7 @@ def source_catalog(root, revision="0013"):
             "0039": 470,
             "0040": 478,
             "0041": 488,
+            "0042": 499,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -635,6 +658,7 @@ def source_catalog(root, revision="0013"):
             "0039": 104,
             "0040": 106,
             "0041": 107,
+            "0042": 109,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -765,6 +789,11 @@ def source_catalog(root, revision="0013"):
                 else set()
             )
             | ({"platform.paid_hold_results"} if revision >= "0041" else set())
+            | (
+                {"platform.manual_payment_movements", "platform.payment_refund_intents"}
+                if revision >= "0042"
+                else set()
+            )
         ),
         "Independent source column replay differs",
     )
@@ -885,11 +914,14 @@ def compare_embedded_profile(expected):
             "0039",
             "0040",
             "0041",
+            "0042",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.paid_hold_schema_profile()"
+        "platform.manual_payments_refunds_schema_profile()"
+        if revision == "0042"
+        else "platform.paid_hold_schema_profile()"
         if revision == "0041"
         else "platform.payment_reconciliation_schema_profile()"
         if revision == "0040"
@@ -991,6 +1023,7 @@ def compare_embedded_profile(expected):
             "0039": 469,
             "0040": 477,
             "0041": 487,
+            "0042": 498,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1050,6 +1083,7 @@ def compare_embedded_profile(expected):
             "0039": 104,
             "0040": 106,
             "0041": 107,
+            "0042": 109,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1178,6 +1212,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0039",
             "0040",
             "0041",
+            "0042",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1210,6 +1245,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0039": PAYMENT_CHECKOUT_NONFUNCTION_SHA256,
                 "0040": PAYMENT_RECONCILIATION_NONFUNCTION_SHA256,
                 "0041": PAID_HOLD_NONFUNCTION_SHA256,
+                "0042": MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3326,7 +3362,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0041"),
+            source_catalog(ROOT, "0042"),
         )
 
     def persist_partition(self, work):
@@ -3510,7 +3546,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0041"
+            and source["expected_revision"] == "0042"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

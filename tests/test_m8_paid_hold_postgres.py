@@ -16,6 +16,7 @@ from asm.messaging.database import MessagingDatabase, worker_active
 from asm.messaging.worker import Worker
 from m7_scheduling_fixtures import ZONE
 from m8_payment_checkout_fixtures import (
+    SHOP,
     PaymentWire,
     accept_telegram_work,
     accept_work,
@@ -488,12 +489,15 @@ async def test_p4_upgrade_0040_queues_existing_verified_payment(
         try:
             payment = provider.paid()
             assert await notify(webhook, payment["id"]) == 200
-            assert await (await worker_for(h, adapter)).reconciliation.run_once()
+            claim = await h.kernel.claim_payment_reconciliation({SHOP.scope: SHOP.shop_id})
+            assert claim is not None and claim.object_id == payment["id"]
+            observation = await adapter.observe(SHOP, claim.kind, claim.object_id)
+            await h.kernel.finish_payment_reconciliation(claim, observation)
             before = await movements(h)
             assert len(before) == 1
             assert await scalar(h, "SELECT count(*) FROM app.appointments") == 0
         finally:
-            await _migrate("upgrade", "0041")
+            await _migrate("upgrade", "0042")
         await h.runtime.check()
         permits = await pair_drain(h, await worker_for(h, adapter))
         assert len(permits) == 1
@@ -501,7 +505,7 @@ async def test_p4_upgrade_0040_queues_existing_verified_payment(
         assert await movements(h) == before
         assert len(provider.verified_gets) == provider.counters(checkout.adapter)["post"] == 1
         proof(
-            "upgrade-0040-0041",
+            "upgrade-0040-0042",
             hold=hold.hold_id,
             allocation=hold.allocation_id,
             appointment=booked["appointment_id"],

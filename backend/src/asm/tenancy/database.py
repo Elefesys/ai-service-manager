@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
@@ -171,7 +171,13 @@ class TenantUnitOfWork:
             self._failed = True
             raise database_error(error) from None
 
-    async def _service_request_execute(self, sql: str, params: dict[str, object]) -> Any:
+    async def _service_request_execute(
+        self,
+        sql: str,
+        params: dict[str, object],
+        *,
+        error_mapper: Callable[[DBAPIError], Exception] | None = None,
+    ) -> Any:
         from asm.messaging.database import physical_transaction
         from asm.service_requests.errors import database_error
 
@@ -181,7 +187,7 @@ class TenantUnitOfWork:
             return (await self._connection.execute(text(sql), params)).scalar_one()
         except DBAPIError as error:
             self._failed = True
-            raise database_error(error) from None
+            raise (error_mapper or database_error)(error) from None
         except BaseException:
             self._failed = True
             raise
@@ -486,6 +492,35 @@ class TenantUnitOfWork:
                 "key": key,
                 "replace": replace,
             },
+        )
+
+    async def payment_activity_owner(self, selection: dict[str, object], hold: UUID) -> Any:
+        return await self._service_request_execute(
+            "SELECT platform.payment_activity_owner(CAST(:selection AS jsonb),:hold)",
+            {"selection": json.dumps(selection, allow_nan=False), "hold": hold},
+        )
+
+    async def payment_owner_command(
+        self,
+        selection: dict[str, object],
+        hold: UUID,
+        key: str,
+        operation: str,
+        body: dict[str, object],
+    ) -> Any:
+        from asm.client_payments.errors import database_error
+
+        return await self._service_request_execute(
+            "SELECT platform.payment_owner_command(CAST(:selection AS jsonb),:hold,:key,:operation,"
+            "CAST(:body AS jsonb))",
+            {
+                "selection": json.dumps(selection, allow_nan=False),
+                "hold": hold,
+                "key": key,
+                "operation": operation,
+                "body": json.dumps(body, ensure_ascii=False, allow_nan=False),
+            },
+            error_mapper=database_error,
         )
 
     async def scheduling_owner_booking(self, selection: dict[str, object]) -> Any:

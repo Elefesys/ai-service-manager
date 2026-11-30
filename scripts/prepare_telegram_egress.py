@@ -2070,15 +2070,21 @@ SCHEMA_TABLES["0040"] = SCHEMA_TABLES["0039"] | {
 SCHEMA_TABLES["0041"] = SCHEMA_TABLES["0040"] | {"platform.paid_hold_results"}
 
 
+SCHEMA_TABLES["0042"] = SCHEMA_TABLES["0041"] | {
+    "platform.manual_payment_movements",
+    "platform.payment_refund_intents",
+}
+
+
 def native_source_profile():
     """Current inventory including planned sessions, holds and appointments."""
     from scripts import native_context_db_catalog as runner
 
     require(runner.ROOT == ROOT, "NATIVE_PROFILE_SOURCE_MISMATCH")
-    profile = runner.source_catalog(ROOT, "0041")
-    schema_inventory("0041", profile["columns"])
+    profile = runner.source_catalog(ROOT, "0042")
+    schema_inventory("0042", profile["columns"])
     require(
-        len(profile["functions"]) == 488 and sum(map(len, profile["columns"].values())) == 1490,
+        len(profile["functions"]) == 499 and sum(map(len, profile["columns"].values())) == 1528,
         "NATIVE_PROFILE_INVENTORY",
     )
     return profile
@@ -2106,7 +2112,7 @@ def native_host_profile(accepted_sha, accepted_tree):
         material = {
             "role": role,
             "source_tree": tree,
-            "schema_revision": "0041",
+            "schema_revision": "0042",
             "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
             "files": {name: entries[name] for name in paths},
         }

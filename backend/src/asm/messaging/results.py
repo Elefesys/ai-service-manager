@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from asm.billing.validation import MAX_BIGINT, Timestamp
 
@@ -93,6 +93,29 @@ class PaymentReconciliationClaim(Result):
     shop_id: str = Field(pattern=r"^[0-9]{1,20}$")
     kind: Literal["PAYMENT", "REFUND"]
     object_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+class RefundClaim(Result):
+    id: UUID
+    lease_token: UUID = Field(repr=False)
+    workspace_id: UUID
+    business_id: UUID
+    shop_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    payment_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    amount_minor: int = Field(gt=0, strict=True)
+    provider_id: str | None = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    first_request_at: AwareDatetime | None
+
+
+class RefundLookup(Result):
+    provider_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+class RefundSend(Result):
+    idempotence_key: UUID = Field(repr=False)
+    request_body: str = Field(repr=False)
+    request_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    send_before: AwareDatetime
 
 
 class JobClaim(Result):

@@ -55,9 +55,9 @@ def test_reply_rights_add_only_two_claim_bound_runtime_capabilities():
 def test_current_profile_pin_includes_the_additive_rights_boundary():
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_PROFILE_BODY_SHA256
 
-    current = source_catalog(Path("."), "0041")
-    assert DATABASE_SCHEMA_REVISION == "0041"
+    current = source_catalog(Path("."), "0042")
+    assert DATABASE_SCHEMA_REVISION == "0042"
     assert (
-        current["functions"]["platform.paid_hold_schema_profile()"]["body_sha256"]
+        current["functions"]["platform.manual_payments_refunds_schema_profile()"]["body_sha256"]
         == NATIVE_PROFILE_BODY_SHA256
     )

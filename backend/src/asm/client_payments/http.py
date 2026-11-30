@@ -1,18 +1,20 @@
 """Owner Console access to accepted prepayments and payment reconciliation."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, FastAPI, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import Field, ValidationError, field_validator
 
 from asm.auth.config import AuthSettings
 from asm.auth.http import mutation_token, required_cookie
 from asm.auth.service import AuthService
 from asm.billing.validation import CanonicalUUID, PositiveDecimal, Timestamp
+from asm.client_payments.errors import PaymentConflict, PaymentConflictCode
 from asm.client_payments.yookassa import checkout_url
 from asm.configuration.http import body_as, command_key, command_schema
-from asm.configuration.models import ConfigurationModel, PriceMinor
+from asm.configuration.models import ConfigurationModel, Nonblank, PriceMinor
 from asm.intake.models import Digest
 from asm.scheduling.http import SessionReferences, check_query, selected_session
 from asm.scheduling.service import SelectedSession
@@ -151,6 +153,66 @@ class OpenCheckout(HoldCheckout):
         return value
 
 
+PaymentMethod = Literal["CASH", "TRANSFER"]
+
+
+class PaymentActivityEntry(ConfigurationModel):
+    id: CanonicalUUID
+    kind: Literal["PAYMENT", "CORRECTION", "REFUND"]
+    source: Literal["MANUAL", "YOOKASSA"]
+    method: PaymentMethod | None
+    amount_minor: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    actor_id: CanonicalUUID | None
+    recorded_at: Timestamp
+    reason: Nonblank | None
+    payment_id: CanonicalUUID | None
+    status: Literal["RECORDED", "PENDING", "UNKNOWN", "SUCCEEDED", "REJECTED"]
+    refunded_minor: PaymentTotal | None
+    reserved_minor: PaymentTotal | None
+    available_minor: PaymentTotal | None
+
+
+class PaymentActivity(ConfigurationModel):
+    online_payment_uncertain: bool
+    entries: list[PaymentActivityEntry]
+
+
+class PaymentCommand(HoldReferences):
+    amount_minor: PriceMinor
+    reason: Annotated[Nonblank, Field(min_length=1, max_length=300)]
+
+    @field_validator("reason")
+    @classmethod
+    def trim_reason(cls, value: str) -> str:
+        return value.strip()
+
+
+class ManualPaymentReceipt(PaymentCommand):
+    method: PaymentMethod
+    acknowledge_online_risk: bool
+
+
+class ManualPaymentCorrection(PaymentCommand):
+    payment_id: CanonicalUUID
+
+
+class PaymentRefund(PaymentCommand):
+    payment_id: CanonicalUUID
+    confirm_offline: bool
+
+
+class PaymentCommandResult(ConfigurationModel):
+    id: CanonicalUUID
+
+
+class PaymentConflictDetail(ConfigurationModel):
+    code: PaymentConflictCode | Literal["STALE_STATE", "IDEMPOTENCY_KEY_CONFLICT"]
+
+
+class PaymentConflictResponse(ConfigurationModel):
+    error: PaymentConflictDetail
+
+
 def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSettings) -> None:
     business_router = APIRouter(
         prefix="/api/v1/workspaces/{workspace_id}/businesses/{business_id}",
@@ -159,6 +221,15 @@ def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSetti
     router = APIRouter(
         prefix="/intake/conversations/{conversation_id}/service-requests/{request_id}/sessions/{session_id}"
     )
+    command_conflict: dict[int | str, dict[str, Any]] = {409: {"model": PaymentConflictResponse}}
+
+    @app.exception_handler(PaymentConflict)
+    async def payment_conflict(_request: Request, error: PaymentConflict) -> JSONResponse:
+        return JSONResponse(
+            {"error": {"code": error.code.value}},
+            status_code=409,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @business_router.get(
         "/payment-reconciliation-reviews", response_model=PaymentReconciliationReviews
@@ -309,6 +380,147 @@ def install_client_payments(app: FastAPI, auth: AuthService, settings: AuthSetti
                 return OpenCheckout.model_validate(raw)
             except ValidationError:
                 raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
+
+    @router.get("/payment-activity", response_model=PaymentActivity)
+    async def read_payment_activity(
+        request: Request,
+        response: Response,
+        workspace_id: CanonicalUUID,
+        business_id: CanonicalUUID,
+        conversation_id: CanonicalUUID,
+        request_id: CanonicalUUID,
+        session_id: CanonicalUUID,
+        query: Annotated[HoldReferences, Query()],
+    ) -> PaymentActivity:
+        check_query(request)
+        token = required_cookie(request, settings)
+        response.headers["Cache-Control"] = "no-store"
+        selection = selected_session(
+            workspace_id, business_id, conversation_id, request_id, session_id, query
+        )
+        async with auth.workspace(token, UUID(workspace_id)) as unit:
+            raw = await unit.payment_activity_owner(
+                selection.model_dump(mode="json"), UUID(query.hold_id)
+            )
+            try:
+                return PaymentActivity.model_validate(raw)
+            except ValidationError:
+                raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
+
+    async def execute_owner_command(
+        request: Request,
+        response: Response,
+        workspace_id: str,
+        business_id: str,
+        conversation_id: str,
+        request_id: str,
+        session_id: str,
+        model: type[PaymentCommand],
+        operation: Literal["RECEIPT", "CORRECTION", "REFUND"],
+    ) -> PaymentCommandResult:
+        token = mutation_token(request, settings)
+        key = command_key(request)
+        body = await body_as(request, model)
+        response.headers["Cache-Control"] = "no-store"
+        selection = selected_session(
+            workspace_id, business_id, conversation_id, request_id, session_id, body
+        )
+        async with auth.workspace(token, UUID(workspace_id)) as unit:
+            raw = await unit.payment_owner_command(
+                selection.model_dump(mode="json"),
+                UUID(body.hold_id),
+                key,
+                operation,
+                body.model_dump(mode="json", exclude=set(HoldReferences.model_fields)),
+            )
+            try:
+                return PaymentCommandResult.model_validate(raw)
+            except ValidationError:
+                raise ServiceRequestError(ServiceRequestCode.UNAVAILABLE) from None
+
+    @router.post(
+        "/payment-receipts",
+        response_model=PaymentCommandResult,
+        openapi_extra=command_schema(ManualPaymentReceipt),
+        responses=command_conflict,
+        description="Record an offline receipt for the selected hold with current owner authority.",
+    )
+    async def record_manual_payment(
+        request: Request,
+        response: Response,
+        workspace_id: CanonicalUUID,
+        business_id: CanonicalUUID,
+        conversation_id: CanonicalUUID,
+        request_id: CanonicalUUID,
+        session_id: CanonicalUUID,
+    ) -> PaymentCommandResult:
+        return await execute_owner_command(
+            request,
+            response,
+            workspace_id,
+            business_id,
+            conversation_id,
+            request_id,
+            session_id,
+            ManualPaymentReceipt,
+            "RECEIPT",
+        )
+
+    @router.post(
+        "/payment-corrections",
+        response_model=PaymentCommandResult,
+        openapi_extra=command_schema(ManualPaymentCorrection),
+        responses=command_conflict,
+        description="Add an audited deduction to the original manual receipt.",
+    )
+    async def record_payment_correction(
+        request: Request,
+        response: Response,
+        workspace_id: CanonicalUUID,
+        business_id: CanonicalUUID,
+        conversation_id: CanonicalUUID,
+        request_id: CanonicalUUID,
+        session_id: CanonicalUUID,
+    ) -> PaymentCommandResult:
+        return await execute_owner_command(
+            request,
+            response,
+            workspace_id,
+            business_id,
+            conversation_id,
+            request_id,
+            session_id,
+            ManualPaymentCorrection,
+            "CORRECTION",
+        )
+
+    @router.post(
+        "/payment-refunds",
+        response_model=PaymentCommandResult,
+        openapi_extra=command_schema(PaymentRefund),
+        responses=command_conflict,
+        description="Reserve an online refund or record a confirmed offline refund for the selected receipt.",
+    )
+    async def request_payment_refund(
+        request: Request,
+        response: Response,
+        workspace_id: CanonicalUUID,
+        business_id: CanonicalUUID,
+        conversation_id: CanonicalUUID,
+        request_id: CanonicalUUID,
+        session_id: CanonicalUUID,
+    ) -> PaymentCommandResult:
+        return await execute_owner_command(
+            request,
+            response,
+            workspace_id,
+            business_id,
+            conversation_id,
+            request_id,
+            session_id,
+            PaymentRefund,
+            "REFUND",
+        )
 
     business_router.include_router(router)
     app.include_router(business_router)

@@ -1,5 +1,5 @@
 import {expect, test, vi} from 'vitest';
-import {clientPaymentsApi} from './client-payments-api';
+import {clientPaymentsApi, parsePaymentActivity, paymentAmountMinor} from './client-payments-api';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const scope = {workspace: id(1), business: id(2)};
@@ -42,4 +42,27 @@ test.each([
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(page)));
   await expect(clientPaymentsApi.reconciliationReviews(scope, null, new AbortController().signal))
     .rejects.toMatchObject({status: 502, code: 'INVALID_RESPONSE'});
+});
+
+test('parses exact RUB input in kopecks, with the same bound as owner commands', () => {
+  expect(['500', '500.01', '0,01', '1,2', '1000000000'].map(paymentAmountMinor)).toEqual([
+    50000, 50001, 1, 120, 100_000_000_000,
+  ]);
+  expect(['500.001', '0', '-2', '1e3', '1000000000,01'].map(paymentAmountMinor)).toEqual([
+    null, null, null, null, null,
+  ]);
+});
+
+test('validates movement IDs, signed corrections and the source before displaying owner activity', () => {
+  const receipt = {id: id(12), kind: 'PAYMENT', payment_id: null, source: 'MANUAL', method: 'CASH',
+    amount_minor: 50000, actor_id: id(20), recorded_at: '2026-11-30T09:10:13Z', reason: 'Наличные',
+    status: 'RECORDED', refunded_minor: 0, reserved_minor: 0, available_minor: 30000};
+  const correction = {...receipt, id: id(13), kind: 'CORRECTION', payment_id: receipt.id, amount_minor: -20000,
+    reason: 'Исправление', refunded_minor: null, reserved_minor: null, available_minor: null};
+  const activity = (entries: unknown[]) => ({online_payment_uncertain: false, entries});
+  expect(parsePaymentActivity(activity([receipt, correction]))).toEqual(activity([receipt, correction]));
+  for (const entries of [[receipt, receipt], [receipt, {...correction, amount_minor: 20000}],
+    [{...receipt, actor_id: null}], [{...receipt, amount_minor: 50000.1}], [{...receipt, reserved_minor: -1}]]) {
+    expect(() => parsePaymentActivity(activity(entries))).toThrow('INVALID_RESPONSE');
+  }
 });

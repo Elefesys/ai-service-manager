@@ -41,7 +41,94 @@ export type HoldPayment = {
 };
 
 type Hold = {hold_id: string; allocation_id: string};
-const validMoney = (value: unknown) => integer(value, 1, 100000000000);
+export const maxPaymentMinor = 100_000_000_000;
+export const maxPaymentReason = 300;
+const validMoney = (value: unknown) => integer(value, 1, maxPaymentMinor);
+
+export function paymentAmountMinor(input: string) {
+  const match = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(input.trim());
+  if (!match) return null;
+  const minor = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return validMoney(minor) ? minor : null;
+}
+
+export function paymentAmountText(minor: number) {
+  const absolute = Math.abs(minor);
+  const kopecks = absolute % 100;
+  const rubles = ((absolute - kopecks) / 100).toLocaleString('ru-RU');
+  const sign = minor < 0 ? '−' : '';
+  return sign + rubles + (kopecks ? `,${String(kopecks).padStart(2, '0')}` : '');
+}
+
+export type PaymentMethod = 'CASH' | 'TRANSFER';
+type PaymentSource = 'MANUAL' | 'YOOKASSA';
+type PaymentEntryStatus = 'RECORDED' | 'PENDING' | 'UNKNOWN' | 'SUCCEEDED' | 'REJECTED';
+
+type PaymentEntryBase = {
+  id: string;
+  source: PaymentSource;
+  method: PaymentMethod | null;
+  amount_minor: number;
+  actor_id: string | null;
+  recorded_at: string;
+  reason: string | null;
+  status: PaymentEntryStatus;
+};
+export type PaymentReceipt = PaymentEntryBase & {
+  kind: 'PAYMENT';
+  payment_id: null;
+  refunded_minor: number;
+  reserved_minor: number;
+  available_minor: number;
+};
+export type PaymentEntry = PaymentReceipt | (PaymentEntryBase & {
+  kind: 'CORRECTION' | 'REFUND';
+  payment_id: string;
+  refunded_minor: null;
+  reserved_minor: null;
+  available_minor: null;
+});
+export type PaymentActivity = {online_payment_uncertain: boolean; entries: PaymentEntry[]};
+
+type AmountAndReason = {amount_minor: number; reason: string};
+export type PaymentCommand = AmountAndReason & (
+  {kind: 'receipt'; method: PaymentMethod; acknowledge_online_risk: boolean} |
+  {kind: 'correction'; payment_id: string} |
+  {kind: 'refund'; payment_id: string; confirm_offline: boolean}
+);
+
+const paymentCommands = {receipt: 'payment-receipts', correction: 'payment-corrections', refund: 'payment-refunds'} as const;
+const paymentCommandConflicts = ['ONLINE_PAYMENT_UNCERTAIN', 'REFUND_BALANCE_INSUFFICIENT',
+  'REFUND_CONFIRMATION_REQUIRED', 'IDEMPOTENCY_KEY_CONFLICT', 'STALE_STATE'] as const;
+const paymentEntryStatuses = ['RECORDED', 'PENDING', 'UNKNOWN', 'SUCCEEDED', 'REJECTED'] as const;
+
+export function parsePaymentActivity(value: unknown): PaymentActivity {
+  const response = object(value, ['online_payment_uncertain', 'entries']);
+  if (typeof response.online_payment_uncertain !== 'boolean' || !Array.isArray(response.entries)) return invalid();
+  const ids = new Set<string>();
+  const entries = response.entries.map(raw => {
+    const entry = object(raw, ['id', 'kind', 'source', 'method', 'amount_minor', 'actor_id', 'recorded_at',
+      'reason', 'payment_id', 'status', 'refunded_minor', 'reserved_minor', 'available_minor']);
+    if (!uuid(entry.id) || typeof entry.id !== 'string' || ids.has(entry.id) || !instant(entry.recorded_at) ||
+        !paymentEntryStatuses.some(status => status === entry.status) ||
+        (entry.actor_id !== null && !uuid(entry.actor_id)) ||
+        (entry.reason !== null && (typeof entry.reason !== 'string' || !entry.reason.trim() ||
+          Array.from(entry.reason).length > maxPaymentReason))) return invalid();
+    if (entry.source === 'MANUAL') {
+      if ((entry.method !== 'CASH' && entry.method !== 'TRANSFER') || entry.actor_id === null || entry.reason === null) return invalid();
+    } else if (entry.source !== 'YOOKASSA' || entry.method !== null) return invalid();
+    const totals = [entry.refunded_minor, entry.reserved_minor, entry.available_minor];
+    if (entry.kind === 'PAYMENT') {
+      if (entry.payment_id !== null || !totals.every(total => integer(total, 0, Number.MAX_SAFE_INTEGER))) return invalid();
+    } else if ((entry.kind !== 'CORRECTION' && entry.kind !== 'REFUND') ||
+        !uuid(entry.payment_id) || !totals.every(total => total === null)) return invalid();
+    if (entry.kind === 'CORRECTION' ? entry.source !== 'MANUAL' || !integer(entry.amount_minor, -maxPaymentMinor, -1)
+      : !integer(entry.amount_minor, 1, Number.MAX_SAFE_INTEGER)) return invalid();
+    ids.add(entry.id);
+    return entry as PaymentEntry;
+  });
+  return {online_payment_uncertain: response.online_payment_uncertain, entries};
+}
 
 const bookingIssues = ['HOLD_EXPIRED', 'HOLD_RELEASED', 'AGREEMENT_CHANGED', 'CALENDAR_CONFLICT'] as const;
 type ReviewAmount = {id: string; amount_minor: number; currency: string};
@@ -143,6 +230,20 @@ function parseCheckout(value: unknown, hold: Hold, opening: boolean): Checkout |
 }
 
 export const clientPaymentsApi = {
+  async activity(scope: SchedulingScope, hold: Hold, signal: AbortSignal) {
+    const query = new URLSearchParams({...sessionReferences(scope), hold_id: hold.hold_id});
+    return parsePaymentActivity(await schedulingRequest(`${sessionPath(scope)}/payment-activity?${query}`, signal));
+  },
+  async command(scope: SchedulingScope, hold: Hold, command: PaymentCommand, key: string, csrf: string, signal: AbortSignal) {
+    const {kind, ...body} = command;
+    const result = object(await schedulingRequest(`${sessionPath(scope)}/${paymentCommands[kind]}`, signal, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Idempotency-Key': key},
+      body: JSON.stringify({...sessionReferences(scope), hold_id: hold.hold_id, ...body}),
+    }, paymentCommandConflicts), ['id']);
+    if (!uuid(result.id) || typeof result.id !== 'string') return invalid();
+    return {id: result.id};
+  },
   async reconciliationReviews({workspace, business}: BusinessScope, cursor: string | null, signal: AbortSignal) {
     const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
     const result = await schedulingRequest(`${businessPath(workspace, business)}/payment-reconciliation-reviews${query}`, signal);

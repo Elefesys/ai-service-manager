@@ -7,15 +7,17 @@ import os
 import re
 import stat
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, urlencode, urlsplit
 from uuid import UUID
 
 import httpx
 
 from asm.messaging.errors import MessagingError
+from asm.messaging.results import RefundClaim, RefundSend
 from asm.telegram.client import suppress_transport_logs
 from asm.telegram.normalization import strict_json
 
@@ -70,6 +72,34 @@ def observed_attempt(value: object) -> str | None:
         return value if str(UUID(value)) == value else None
     except ValueError:
         return None
+
+
+def refund_observation(value: object, payment_id: str) -> dict[str, object] | None:
+    if type(value) is not dict:
+        return None
+    refund_id = observed_id(value.get("id"))
+    amount, currency = observed_amount(value.get("amount"))
+    status = value.get("status")
+    if (
+        refund_id is None
+        or value.get("payment_id") != payment_id
+        or currency is None
+        or amount is None
+        or amount <= 0
+        or status not in ("pending", "succeeded", "canceled")
+    ):
+        return None
+    metadata = value.get("metadata")
+    return {
+        "id": refund_id,
+        "payment_id": payment_id,
+        "amount_minor": amount,
+        "currency": currency,
+        "status": status,
+        "refund_intent_id": observed_attempt(metadata.get("asm_refund_id"))
+        if type(metadata) is dict
+        else None,
+    }
 
 
 def read_private_file(path: Path, limit: int) -> str:
@@ -326,6 +356,7 @@ class YooKassa:
         recipient = raw.get("recipient")
         account = recipient.get("account_id") if isinstance(recipient, dict) else None
         metadata = raw.get("metadata")
+        refunded, refunded_currency = observed_amount(raw.get("refunded_amount"))
         return {
             "id": observed_id(raw.get("id")),
             "status": status
@@ -343,7 +374,84 @@ class YooKassa:
             if isinstance(metadata, dict)
             else None,
             "payment_id": observed_id(raw.get("payment_id")),
+            "refund_intent_id": observed_attempt(metadata.get("asm_refund_id"))
+            if kind == "REFUND" and isinstance(metadata, dict)
+            else None,
+            "refunded_minor": 0
+            if "refunded_amount" not in raw
+            else (refunded if refunded_currency == currency else None),
+            "refundable": raw["refundable"] if type(raw.get("refundable")) is bool else None,
         }
+
+    async def refunds_for_payment(
+        self, shop: TestShop, payment_id: str
+    ) -> list[dict[str, object]] | None:
+        if observed_id(payment_id) is None:
+            return None
+        params = {"payment_id": payment_id, "limit": "50"}
+        seen_cursors: set[str] = set()
+        observations: dict[object, dict[str, object]] = {}
+        try:
+            async with asyncio.timeout(10):
+                while True:
+                    page = await self._request(shop, "GET", f"refunds?{urlencode(params)}")
+                    if (
+                        page is None
+                        or page.get("type") != "list"
+                        or type(page.get("items")) is not list
+                    ):
+                        return None
+                    for item in page["items"]:
+                        row = refund_observation(item, payment_id)
+                        if row is None or row["id"] in observations:
+                            return None
+                        observations[row["id"]] = row
+                    if "next_cursor" not in page:
+                        return list(observations.values())
+                    cursor = page["next_cursor"]
+                    if (
+                        type(cursor) is not str
+                        or not 1 <= len(cursor) <= 2048
+                        or cursor in seen_cursors
+                        or not page["items"]
+                    ):
+                        return None
+                    seen_cursors.add(cursor)
+                    params["cursor"] = cursor
+        except TimeoutError:
+            return None
+
+    async def refund(
+        self, shop: TestShop, claim: RefundClaim, permit: RefundSend
+    ) -> dict[str, object] | None:
+        body = permit.request_body.encode("utf-8")
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return None
+        if (
+            hashlib.sha256(body).hexdigest() != permit.request_sha256
+            or payload
+            != {
+                "payment_id": claim.payment_id,
+                "amount": {"value": rubles(claim.amount_minor), "currency": "RUB"},
+                "metadata": {"asm_refund_id": str(claim.id)},
+            }
+            or datetime.now(UTC) >= permit.send_before
+        ):
+            return None
+        response = await self._request(
+            shop, "POST", "refunds", body=permit.request_body, key=permit.idempotence_key
+        )
+        observation = refund_observation(response, claim.payment_id)
+        if (
+            observation is None
+            or observation["amount_minor"] != claim.amount_minor
+            or observation["currency"] != "RUB"
+            or observation["refund_intent_id"] != str(claim.id)
+        ):
+            return None
+        return observation
 
     async def payment(
         self, shop: TestShop, request: CheckoutRequest, provider_id: str | None = None
