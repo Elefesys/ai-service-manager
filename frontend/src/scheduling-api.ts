@@ -86,6 +86,7 @@ export type SessionBookingView = {
   session_id: string;
   booking: Booking | null;
   history: CancelledAppointment[];
+  requires_prepayment?: true;
 };
 
 export const invalid = (): never => {throw new IntakeError(502, 'INVALID_RESPONSE');};
@@ -174,7 +175,12 @@ export function parseBooking(value: unknown): Booking {
 }
 
 export function parseSessionBooking(value: unknown, scope: SchedulingScope): SessionBookingView {
-  const view = object(value, ['request_id', 'quote_id', 'order_id', 'session_id', 'booking', 'history']);
+  const keys = ['request_id', 'quote_id', 'order_id', 'session_id', 'booking', 'history'];
+  if (record(value) && Object.hasOwn(value, 'requires_prepayment')) {
+    if (value.requires_prepayment !== true) return invalid();
+    keys.push('requires_prepayment');
+  }
+  const view = object(value, keys);
   if (view.request_id !== scope.request || view.quote_id !== scope.quote || view.order_id !== scope.order ||
       view.session_id !== scope.session || !Array.isArray(view.history)) return invalid();
   if (view.booking !== null) parseBooking(view.booking);

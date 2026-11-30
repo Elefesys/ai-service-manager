@@ -100,11 +100,14 @@ async def effects(h):
     )
 
 
-async def drain_dialogue(h):
-    worker = Worker(h.kernel, PaymentWire())
+async def drain_jobs(worker):
     async with asyncio.timeout(8):
         while await worker.run_once():
             pass
+
+
+async def drain_dialogue(h):
+    await drain_jobs(Worker(h.kernel, PaymentWire()))
 
 
 async def age_notification(h, payment_id, *, stranded=False):
@@ -148,6 +151,9 @@ async def run_outage(h, auth, webhook, scenario):
         await h.runtime.engine.dispose()
         workers = [fresh_worker(h, adapter), fresh_worker(h, adapter)]
         await asyncio.gather(*(worker.run_once() for worker in workers))
+        # The inbox is aged independently of the hold. Let the calendar
+        # consume the verified payment before comparing the replay snapshot.
+        await drain_jobs(workers[0])
         first_gets = len(provider.verified_gets)
         first_row = await inbox(h, payment["id"])
         first_view = await card(auth, work, hold_id)
@@ -155,17 +161,35 @@ async def run_outage(h, auth, webhook, scenario):
         replay_http = await notify(webhook, payment["id"])
         await h.runtime.engine.dispose()
         restarted = fresh_worker(h, adapter)
-        await restarted.run_once()
+        assert not await restarted.run_once()
         final = await card(auth, work, hold_id)
         final_row = await inbox(h, payment["id"])
         assert final_row["id"] == first_row["id"]
         assert final == first_view
-        for name in ("hold_id", "expires_at", "hold_status"):
+        for name in ("hold_id", "expires_at"):
             assert final[name] == original[name]
         assert final["obligation"]["id"] == original["obligation"]["id"]
         now = await effects(h)
         counts = provider.counters(checkout.adapter)
         assert counts["post"] == 1
+        review = await auth.client.get(reviews())
+        assert review.status_code == 200
+        paid_hold_reviews = review.json()["items"]
+        if scenario == "replayed-expired-hold":
+            (task,) = paid_hold_reviews
+            assert (
+                task["reason"],
+                task["booking_issue"],
+                task["hold_id"],
+                task["amount_minor"],
+            ) == (
+                "PAID_HOLD_NOT_CONFIRMED",
+                "HOLD_EXPIRED",
+                str(hold_id),
+                50_000,
+            )
+        else:
+            assert paid_hold_reviews == []
         result = {
             "scenario": scenario,
             "payment": payment["id"],
@@ -183,6 +207,7 @@ async def run_outage(h, auth, webhook, scenario):
             "total_get": len(provider.verified_gets),
             "new_post": counts["post"] - 1,
             "review_rows": int(final_row["status"] == "REVIEW"),
+            "paid_hold_reviews": len(paid_hold_reviews),
             "movements": len(await movements(h)),
             "new_appointments": now["appointments"] - baseline["appointments"],
             "new_outbox": now["outbox"] - baseline["outbox"],
@@ -202,6 +227,7 @@ async def test_r1_known_payment_first_get_after_25_hours(
 ):
     webhook, _ = payment_webhook
     result = await run_outage(scheduling_pg, auth, webhook, scenario)
+    expired = scenario == "replayed-expired-hold"
     expected = {
         "received_minor": 50_000,
         "status": "DONE",
@@ -212,14 +238,14 @@ async def test_r1_known_payment_first_get_after_25_hours(
         "total_get": 1,
         "new_post": 0,
         "review_rows": 0,
+        "paid_hold_reviews": int(expired),
         "movements": 1,
-        "new_appointments": 0,
-        "new_outbox": 0,
-        "new_sends": 0,
+        "hold_status": "EXPIRED" if expired else "CONFIRMED",
+        "new_appointments": int(not expired),
+        "new_outbox": int(not expired),
+        "new_sends": int(not expired),
     }
     assert {field: result[field] for field in expected} == expected
-    if scenario == "replayed-expired-hold":
-        assert result["hold_status"] == "EXPIRED"
 
 
 @pytest.mark.parametrize("stop_point,prior_gets", [("before-get", 0), ("after-get", 1)])
@@ -312,7 +338,8 @@ async def test_r2_reclaims_interrupted_verification_after_25_hours(
         monkeypatch.setattr(adapter, "observe", check_stale_finish)
         await h.runtime.engine.dispose()
         workers = [fresh_worker(h, adapter), fresh_worker(h, adapter)]
-        worker_results = await asyncio.gather(*(worker.run_once() for worker in workers))
+        await asyncio.gather(*(worker.run_once() for worker in workers))
+        await drain_jobs(workers[0])
         recovered_gets = len(provider.verified_gets) - prior_gets
         recovered = await card(auth, work, hold_id)
         first_row = await inbox(h, payment_id)
@@ -365,7 +392,7 @@ async def test_r2_reclaims_interrupted_verification_after_25_hours(
             flush=True,
         )
         assert recovered_gets == 1
-        assert sorted(worker_results) == [False, True] and stale_finishes == ["STALE"]
+        assert stale_finishes == ["STALE"]
         assert provider.verified_gets == [expected_get] * (prior_gets + 1)
         assert all(
             totals[key] == 0 for key in ("post", "appointments", "messages", "outbox", "sends")
@@ -396,6 +423,15 @@ async def test_r2_reclaims_interrupted_verification_after_25_hours(
         assert final["hold_status"] == original["hold_status"] == "EXPIRED"
         assert final["expires_at"] == original["expires_at"]
         assert datetime.fromisoformat(final["expires_at"]) == expires_at
+        review = await auth.client.get(reviews())
+        assert review.status_code == 200
+        (task,) = review.json()["items"]
+        assert (task["reason"], task["booking_issue"], task["hold_id"], task["amount_minor"]) == (
+            "PAID_HOLD_NOT_CONFIRMED",
+            "HOLD_EXPIRED",
+            str(hold_id),
+            50_000,
+        )
     finally:
         await adapter.aclose()
 

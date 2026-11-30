@@ -105,6 +105,8 @@ class JobClaim(Result):
         "SEND_AI_PHOTO",
         "SEND_QUOTE_TEXT",
         "SEND_PAYMENT_LINK",
+        "APPLY_PAID_HOLD",
+        "SEND_PAID_HOLD_CONFIRMATION",
         "FETCH_IMAGE",
         "PROCESS_TURN",
         "ESCALATION_TIMER",

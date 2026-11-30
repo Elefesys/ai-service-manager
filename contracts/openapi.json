@@ -8937,6 +8937,79 @@
         "title": "OwnerState",
         "type": "object"
       },
+      "PaidHoldReview": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "description": "Verified amount received for the hold",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "booking_issue": {
+            "enum": [
+              "HOLD_EXPIRED",
+              "HOLD_RELEASED",
+              "AGREEMENT_CHANGED",
+              "CALENDAR_CONFLICT"
+            ],
+            "title": "Booking Issue",
+            "type": "string"
+          },
+          "currency": {
+            "const": "RUB",
+            "title": "Currency",
+            "type": "string"
+          },
+          "hold_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "overpaid_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Overpaid Minor",
+            "type": "integer"
+          },
+          "reason": {
+            "const": "PAID_HOLD_NOT_CONFIRMED",
+            "title": "Reason",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "visit_start": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "title": "Visit Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount_minor",
+          "overpaid_minor",
+          "currency",
+          "reason",
+          "booking_issue",
+          "hold_id",
+          "visit_start",
+          "timezone"
+        ],
+        "title": "PaidHoldReview",
+        "type": "object"
+      },
       "PaymentCheckout": {
         "additionalProperties": false,
         "properties": {
@@ -9220,7 +9293,21 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/UnboundPaymentReview"
+              "discriminator": {
+                "mapping": {
+                  "PAID_HOLD_NOT_CONFIRMED": "#/components/schemas/PaidHoldReview",
+                  "UNBOUND_PAYMENT": "#/components/schemas/UnboundPaymentReview"
+                },
+                "propertyName": "reason"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/UnboundPaymentReview"
+                },
+                {
+                  "$ref": "#/components/schemas/PaidHoldReview"
+                }
+              ]
             },
             "maxItems": 50,
             "title": "Items",
@@ -12920,6 +13007,18 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "title": "Request Id",
             "type": "string"
+          },
+          "requires_prepayment": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Prepayment"
           },
           "session_id": {
             "format": "uuid",

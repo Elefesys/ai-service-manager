@@ -74,6 +74,8 @@ export function SessionBooking({scope: {workspace, business, conversation, clien
 
   const current = reading?.key === key ? reading : null;
   const booking = current && 'view' in current ? current.view.booking : null;
+  const paymentBooking = booking?.hold_id ? booking
+    : current && 'view' in current ? current.view.history.find(entry => entry.hold_id) : null;
   return <section className="session-booking" aria-label="Запись сейчас" aria-busy={current === null}
     data-session-id={session} data-booking-id={booking ? ('appointment_id' in booking ? booking.appointment_id : booking.hold_id) : undefined}
     data-booking-status={booking?.outcome}>
@@ -82,10 +84,10 @@ export function SessionBooking({scope: {workspace, business, conversation, clien
       {current === null ? <p>Проверяем состояние записи…</p> :
         'error' in current ? <p role="alert">{current.error}</p> : <>
           <BookingDetails booking={current.view.booking}/>
-          {csrf && booking && 'expires_at' in booking &&
-            <PaymentObligation key={`${key}/${booking.hold_id}`}
+          {csrf && current.view.requires_prepayment && paymentBooking?.hold_id &&
+            <PaymentObligation key={`${key}/${paymentBooking.hold_id}`}
               scope={{workspace, business, conversation, client, request, quote, order, session}}
-              booking={booking} csrf={csrf} expired={expired}/>}
+              booking={{...paymentBooking, hold_id: paymentBooking.hold_id}} csrf={csrf} expired={expired}/>}
           <BookingHistory history={current.view.history}/>
           {actions?.(current.view.booking)}
         </>}

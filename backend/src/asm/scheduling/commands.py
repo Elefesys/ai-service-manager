@@ -340,6 +340,7 @@ async def read_booking(unit: TenantUnitOfWork, selection: SelectedSession) -> Se
         session_id=projection.session_id,
         booking=projection.booking,
         history=projection.history,
+        requires_prepayment=projection.requires_prepayment,
     )
 
 

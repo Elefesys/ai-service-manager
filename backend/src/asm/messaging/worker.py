@@ -213,6 +213,12 @@ class Worker:
             await self.database.execute_escalation_timer(claim)
             return
 
+        if claim.kind == "APPLY_PAID_HOLD":
+            await self.database.checkpoint("paid_hold_before_apply")
+            await self.database.apply_paid_hold(claim)
+            await self.database.checkpoint("paid_hold_after_commit")
+            return
+
         if claim.kind == "PROCESS_INBOX":
             try:
                 await self.database.process_inbox(claim)
@@ -287,7 +293,7 @@ class Worker:
         # conservatively marks the durable DISPATCHING attempt UNKNOWN.
         transport = self.telegram
         if (
-            claim.kind in ("SEND_PAYMENT_LINK", "SEND_QUOTE_TEXT")
+            claim.kind in ("SEND_PAYMENT_LINK", "SEND_QUOTE_TEXT", "SEND_PAID_HOLD_CONFIRMATION")
             and transport is not None
             and (not transport.synthetic_ai or transport.provider_runtime is not None)
         ):
@@ -313,6 +319,19 @@ class Worker:
                 )
             permit = await self.database.begin_checkout_send(
                 claim, payment_probe, payment_observation
+            )
+            probe = None
+        elif claim.kind == "SEND_PAID_HOLD_CONFIRMATION":
+            confirmation_probe = await self.database.paid_hold_send_probe(claim)
+            confirmation_observation = None
+            if confirmation_probe is not None and transport is not None:
+                confirmation_observation = await transport.observe(
+                    confirmation_probe.bot_identity,
+                    confirmation_probe.external_connection_id,
+                    confirmation_probe.owner_user_id,
+                )
+            permit = await self.database.begin_paid_hold_send(
+                claim, confirmation_probe, confirmation_observation
             )
             probe = None
         elif isinstance(claim, QuoteSendJobClaim):

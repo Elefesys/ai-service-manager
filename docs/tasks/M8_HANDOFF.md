@@ -1,8 +1,10 @@
 # M8 — предоплата за согласованный визит, возврат и чек
 
-## CURRENT — M8.2A IN_PROGRESS
+## CURRENT — M8.2B IN_PROGRESS
 
-29.11.2026 · Единственная активная задача — [M8.2A для C7](#m8-2a). C2 отвечает за БД. [Реестр](../TASK_REGISTER.md) · [IMPL-008](../decisions/IMPL-008-m8-pilot-payments.md).
+29.11.2026 · Единственная активная задача — [M8.2B для C1](#m8-2b). C2 отвечает за транзакцию календаря, C7 — за покрытие обязательства, C3 — за доставку подтверждения клиенту. [Реестр](../TASK_REGISTER.md) · [IMPL-008](../decisions/IMPL-008-m8-pilot-payments.md).
+
+**M8.2A INTEGRATED / VERIFIED в synthetic LOCAL/TEST.** Владелец слил PR #75 на `main` `4f2fc6d83fffa64d940413c193eec997ca8f6447`. Дерево совпало с принятым кандидатом `69a7fa3db3f515d0ee46a8589e9a58dcb0389758`. На отдельном `push/main` прошли 12/12 с первой попытки. В артефакте `m4-runtime-db` прошли 160/160, сверены 478 функций и 106 таблиц схемы `0040`. C8 закрыл замечание о восстановлении сверки по сохранённой TEST-привязке. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/75#pullrequestreview-6103194189) · [Решение C0](https://github.com/Elefesys/ai-service-manager/blob/9bfd84b2c3829139e3d98a5d961ed4f4b71cc832/docs/tasks/M8_HANDOFF.md#m8-2a-merge) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46270985425) · [Артефакт 0040](https://github.com/Elefesys/ai-service-manager/actions/runs/46270985425/artifacts/15314467497).
 
 **M8.1B INTEGRATED / VERIFIED в synthetic LOCAL/TEST.** Владелец слил PR #74. На фактическом `main` `9f0529737d5f6924f00c1697af2d0683b26ba586` дерево `b12838d55099a91fb6a096e96b42c98d67ba0c7e` совпало с деревом принятого кандидата `044b92475fc9d685ec3950c44fa7911443ef3508`. Отдельный `push/main` прошёл 12/12 с первой попытки. На схеме `0039` проверены 470 функций, 104 таблицы и готовность приложения. C8 закрыл замечание о выдаче ссылок двум клиентам одного Telegram-подключения. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/74#pullrequestreview-6100749834) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46208233416) · [Артефакт 0039](https://github.com/Elefesys/ai-service-manager/actions/runs/46208233416/artifacts/15289026487).
 
@@ -31,6 +33,37 @@
 | M8.3 · C7 (C1/C5; C2 по хранению) | 2A–C | Один выбранный тестовый фискальный профиль: обязанность, срок, исполнитель, доказательство или ошибка видны мастеру для оплаты/возврата. При неприменимом профиле новые реальные оплаты закрыты. P7 |
 | M8.4A · C5 (C7/C1/C3) | 2B–3 | Из карточки заказа/календаря и Action Center мастер понимает, сколько получено, записан ли клиент, что с возвратом и чеком. Клиент получает одно правдивое сообщение. P8 |
 | M8.4B · C8, приёмка C0 | 4A | На одном кандидате — GJ-A с предоплатой, GJ-E с занятым чужим слотом, регрессия NONE; отдельное доказательство тестового магазина. Передача M9, без запуска production |
+
+<a id="m8-2b"></a>
+## M8.2B — подтверждение визита по предоплате
+
+Репозиторий `Elefesys/ai-service-manager`. C1 ведёт один Draft PR из `c1/m8-2b-paid-hold-confirmation` в `main`. База `4f2fc6d83fffa64d940413c193eec997ca8f6447`. C2 отвечает за блокировку и транзакцию PostgreSQL, C7 — за связь с зачтёнными деньгами M8.2A, C3 — за доставку после commit. Новая миграция `migrations/versions/0041_paid_hold_confirmation.py`, `revision="0041"`, `down_revision="0040"`. [Критерии P4–P5](#приёмка) · [Решение о подтверждении](../decisions/IMPL-008-m8-pilot-payments.md).
+
+**Первый показ.** У клиента удержание на 16:00 и согласованная предоплата 500 ₽. Пока удержание действует, штатный воркер применяет проверенные 500 ₽. В карточке мастера после перезагрузки видно, сколько получено и на какое время записан клиент. В календаре одна запись на 16:00 с прежней Allocation. При разрешённой доставке клиент получает одно подтверждение этого времени. Затем покажи другой исход. Срок удержания A истёк, на 16:00 уже записан B. У A видны 500 ₽ и одна задача мастеру «Оплата получена, визит не подтверждён». Запись B сохраняет свои ID и время.
+
+1. На базе `0040` деньги уже учитывает `payment_reconciliation_finish`, а `scheduling_complete_choice` подтверждает выбор по `NONE`. Добавь отдельную внутреннюю команду для оплаченного Hold. Зафиксируй достаточное проверенное покрытие и постановку задания в одной транзакции. Воркер должен восстановить задание без нового webhook. Применяй зачтённую сумму по исходному обязательству с учётом известных возвратов. Сумма из уведомления, страница возврата и флаг от клиента или LLM права на запись не дают. Проверь переход с существующими данными `0040` и повторную обработку. [Учёт движения](../../migrations/versions/0040_payment_reconciliation.py) · [Подтверждение по NONE](../../migrations/versions/0034_scheduling_appointments.py).
+2. В короткой транзакции под тем же замком ресурса, что и в M7, перечитай Workspace, Business, клиента, Session, принятые условия, исходные Hold, Option и Allocation, текущую занятость с буферами и отсутствие отмены или замены. Сравни часы БД с исходным `expires_at` **после получения замка**. При допустимом результате образуется один `CONFIRMED` на той же Allocation. Ровно на границе, позже или при конфликте сохрани деньги и одну причину для разбора. Исходный срок и чужая бронь сохраняются. Поздний повтор после переноса или отмены не возвращает старое время и не привязывает платёж к другому Hold.
+3. Подтверждение точного времени допускается к отправке после commit через существующий Outbox. Проверь адресата, актуальность записи, режим HUMAN и права канала перед отправкой. Если процесс остановился после записи, дальнейшая обработка восстанавливает доставку с теми же ID. После неопределённого результата отправки сохрани `UNKNOWN` по правилам транспорта. Мастер должен видеть исход оплаты и записи также при недоступном канале. На базе `0040` карточка показывает предоплату только для результата с `expires_at`. Проверь отображение после перехода в Appointment. [Карточка сеанса](../../frontend/src/SessionBooking.tsx).
+4. На PostgreSQL 18.x используй два независимых соединения и два штатных воркера. Предъяви успешное подтверждение, точную границу, ожидание блокировки до истечения срока и позднее поступление при занятом чужом слоте. Останови процесс между учётом денег и календарём, затем отдельно после commit записи до отправки. Для повтора одного ID, двух проверенных ID по 500 ₽ и недоплаты сверь движения, зачтённую сумму, остаток или переплату, число Appointment, задач мастеру и отправок. Два разных поступления сохраняют 1 000 ₽ и переплату 500 ₽ при обязательстве на 500 ₽. При недостаточном покрытии новых записей — 0. Сверь изоляцию двух клиентов и бизнеса, повтор после переноса/отмены и путь `NONE` с одной записью и нулём денежных строк.
+
+Верни Draft PR, полный SHA кандидата, результаты до срока и после со стабильными ID Hold, Allocation и Appointment и счётчиками по каждому клиенту. Приложи проверку карточки и календаря в Chromium, переход `0040 → 0041`, штатный CI кандидата и артефакт `m4-runtime-db` для `0041`. Используй имитатор магазина и тестовый транспорт. Число новых POST к провайдеру при применении уже учтённой оплаты — 0. Настоящий тестовый магазин ЮKassa — `NOT RUN`. Возвраты по команде владельца и оформление чека остаются в последующих срезах.
+
+<a id="m8-2b-paths"></a>
+### Разрешённые пути M8.2B
+
+| Назначение | Пути |
+|---|---|
+| От проверенного движения к исходному визиту | `migrations/versions/0041_paid_hold_confirmation.py`, `backend/src/asm/{client_payments,scheduling}/*.py`, `backend/src/asm/tenancy/database.py`, `backend/src/asm/foundation.py` |
+| Штатный воркер, доставка и разбор мастером | `backend/src/asm/messaging/{worker,database,models,results,commands}.py`, `backend/src/asm/conversations/{escalations,escalation_http,escalation_http_models}.py`, `contracts/openapi.json` |
+| Результат в существующей карточке, календаре и задачах мастера | `frontend/src/{SessionBooking,PaymentObligation,PaymentReconciliationReview,OwnerCalendar,OwnerCalendarWork,EscalationsPanel,App}{,.test}.tsx`, `frontend/src/{client-payments-api,scheduling-api,escalation-api}{,.test}.ts`, `frontend/e2e/{intake-duration,paid-hold-confirmation}.spec.ts` |
+| Адресные проверки и показ | `tests/test_m8_paid_hold*.py`, `tests/m8_paid_hold_fixtures.py`, `tests/test_m8_payment_reconciliation*.py`, `tests/m8_payment_{checkout,obligation,reconciliation}_fixtures.py`, `tests/m7_scheduling_fixtures.py`, `tests/test_m7_scheduling_{appointments,reschedule}_postgres.py`, `tests/test_auth_contract.py`, `scripts/{m2_4_browser_fixture.py,m2_4_browser_worker.py,test_browser.sh}` |
+| Допуск текущей схемы и очистка тестовых данных | `scripts/{m4_runtime_db.py,native_context_db_catalog.py,prepare_telegram_egress.py,test_telegram_egress.sh,m5_intake_fixture.py}`, `backend/src/asm/telegram/provisioning.py`, `tests/{generic_pg_schema.py,test_m4_runtime_db_runner.py,test_native_context_db_runner.py,test_m2_4_browser_fixture.py,test_m1_3_c0_acceptance.py,test_m6_owner_decisions_postgres.py}`. В существующих тестах из команды ниже допускается обновление привязки к текущей схеме. |
+
+```sh
+git grep -l -w 0040 4f2fc6d83fffa64d940413c193eec997ca8f6447 -- 'tests/*.py'
+```
+
+Для `m4-runtime-db` добавь допуск ветки и её будущего `push/main` на `0041` с проверкой исходной базы, трёх файлов стартового поручения, родителей merge-коммита, дерева и разрешённых путей. Исторические проверки выполняются на своих ревизиях.
 
 <a id="m8-2a"></a>
 ## M8.2A — проверенное поступление за согласованный визит

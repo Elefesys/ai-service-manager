@@ -328,7 +328,9 @@ async def policy(
     binding["owner_user_id"] = state[0]["owner_user_id"] if state else None
     revision = getattr(h, "schema_revision", "0013")
     capability = (
-        "payment_reconciliation_schema_profile"
+        "paid_hold_schema_profile"
+        if revision == "0041"
+        else "payment_reconciliation_schema_profile"
         if revision == "0040"
         else "payment_checkout_schema_profile"
         if revision == "0039"

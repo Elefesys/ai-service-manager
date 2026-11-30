@@ -206,6 +206,9 @@ class BookingProjection(ConfigurationModel):
         | None
     )
     history: list[CancelledBooking]
+    requires_prepayment: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class SessionBooking(BookingProjection):
