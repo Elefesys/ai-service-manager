@@ -11,7 +11,7 @@ branch_labels = None
 depends_on = None
 
 PROFILE = "platform.fiscal_receipt_schema_profile()"
-NONFUNCTION = "06c08388f6b5ce4e37c7361ce0f744b7d4ff173ea2eee5fce6a2595c14493d48"
+NONFUNCTION = "ddb444ec56b76af1ed74b87f700c4b573c37b0e0a751f6a956225e3b81839ff6"
 PROFILES = "platform.fiscal_receipt_profiles"
 REQUISITES = "platform.fiscal_receipt_requisites"
 RECEIPTS = "platform.fiscal_receipt_obligations"
@@ -99,7 +99,7 @@ TABLES = {
       CHECK(status<>'REVIEW' OR error_code IN (
         'HISTORICAL_PROFILE_UNKNOWN','HISTORICAL_OPERATION_TIME_UNKNOWN','FISCAL_PROFILE_ERROR')),
       CHECK((source_at IS NULL)=(error_code IS NOT DISTINCT FROM 'HISTORICAL_OPERATION_TIME_UNKNOWN')),
-      CHECK(source_at IS NOT NULL OR (kind='PREPAYMENT' AND provider_movement_id IS NOT NULL
+      CHECK(source_at IS NOT NULL OR (kind IN ('PREPAYMENT','REFUND') AND provider_movement_id IS NOT NULL
         AND due_at IS NULL AND registered_at IS NULL))
     )""",
     EVIDENCE: r"""CREATE TABLE platform.fiscal_receipt_evidence (
@@ -192,7 +192,15 @@ FUNCTIONS = {
         FROM platform.manual_payment_movements m
         UNION ALL
         SELECT m.workspace_id,m.business_id,NULL::uuid,m.id,
-          CASE WHEN m.kind='PAYMENT' THEN m.provider_captured_at ELSE m.verified_at END,
+          CASE WHEN m.kind='PAYMENT' THEN m.provider_captured_at
+            -- Bound the receipt deadline by the earliest possible execution, provided the
+            -- same profile governed the entire request that confirmed the refund.
+            WHEN NOT EXISTS(
+              SELECT 1 FROM platform.fiscal_receipt_profiles v
+              WHERE (v.workspace_id,v.business_id)=(m.workspace_id,m.business_id)
+                AND v.effective_from>lower(m.refund_succeeded_during)
+                AND v.effective_from<=upper(m.refund_succeeded_during)
+            ) THEN lower(m.refund_succeeded_during) END,
           CASE m.kind WHEN 'PAYMENT' THEN 'PREPAYMENT' ELSE m.kind END,m.amount_minor
         FROM app.payment_movements m
         -- A confirmed RUB receipt can differ from the expected Hold amount.
@@ -503,6 +511,11 @@ def provider_admission(prior, checkout):
         "      IF authorized AND verified AND NOT rejected AND correlations=0",
         "      IF authorized AND verified AND NOT rejected AND correlations=0 AND fiscal_block IS NULL",
     )
+    refund = checkout.replace(
+        refund,
+        "ok:=platform.payment_refund_observe(m,observed);",
+        "ok:=platform.payment_refund_observe(m,observed-'first_post_succeeded_at');",
+    )
     return before, {
         signature: sql.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
         for signature, sql in {
@@ -537,6 +550,14 @@ def capture_reconciliation(prior, recon, checkout):
     )
     finish = checkout.replace(
         finish,
+        "      IF p_object IS NULL THEN RETURN platform.payment_reconciliation_retry(q,'GET_UNAVAILABLE'); END IF;",
+        """      IF p_object IS NULL THEN RETURN platform.payment_reconciliation_retry(q,'GET_UNAVAILABLE'); END IF;
+      IF q.kind='REFUND' AND jsonb_typeof(p_object)='object' THEN
+        p_object:=p_object-'first_post_succeeded_at';
+      END IF;""",
+    )
+    finish = checkout.replace(
+        finish,
         """      ELSIF next_status='DONE' THEN
         INSERT INTO app.payment_movements(""",
         r"""      ELSIF next_status='DONE' THEN
@@ -561,6 +582,42 @@ def capture_reconciliation(prior, recon, checkout):
         "amount,currency_code,movement_credit,problem,observed_at,captured_at",
     )
     return before, finish.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
+
+
+def refund_timing(prior, checkout):
+    before = prior.FUNCTIONS[prior.REFUND_OBSERVE]
+    observed = checkout.replace(
+        before,
+        "      prior_refunds numeric; moment timestamptz:=clock_timestamp();",
+        """      prior_refunds numeric; moment timestamptz:=clock_timestamp();
+      succeeded_at timestamptz; succeeded_during tstzrange;""",
+    )
+    observed = checkout.replace(
+        observed,
+        "        IF prior_refunds+amount>original.amount_minor THEN RETURN false; END IF;",
+        r"""        IF prior_refunds+amount>original.amount_minor THEN RETURN false; END IF;
+        -- Only a successful reply under the original dispatch lease can bound execution.
+        IF d.status='UNKNOWN' AND d.provider_id IS NULL AND d.first_dispatch_lease=d.lease_token
+          AND p_object->>'first_post_succeeded_at'
+            ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?[+]00:00$'
+          AND pg_input_is_valid(p_object->>'first_post_succeeded_at','timestamptz') THEN
+          succeeded_at:=(p_object->>'first_post_succeeded_at')::timestamptz;
+          IF succeeded_at BETWEEN d.first_request_at AND moment THEN
+            succeeded_during:=tstzrange(d.first_request_at,succeeded_at,'[]');
+          END IF;
+        END IF;""",
+    )
+    observed = checkout.replace(
+        observed,
+        "attempt_id,payment_movement_id,amount_minor,currency,credited,verified_at)",
+        "attempt_id,payment_movement_id,amount_minor,currency,credited,verified_at,refund_succeeded_during)",
+    )
+    observed = checkout.replace(
+        observed,
+        "original.attempt_id,original.id,amount,original.currency,original.credited,moment)",
+        "original.attempt_id,original.id,amount,original.currency,original.credited,moment,succeeded_during)",
+    )
+    return before, observed.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
 
 
 def schema_sql(prior, profile, callers, definitions):
@@ -591,12 +648,9 @@ def schema_sql(prior, profile, callers, definitions):
             r"^      ([a-z_0-9]+) (?:uuid|text|integer|bigint|boolean|timestamptz)\b", sql, re.M
         )
         columns.append(f"('{table}',ARRAY[{','.join(repr(name) for name in names)}]::text[])")
-    profile, movement_columns = re.subn(
-        r"(\('app\.payment_movements',ARRAY\[[^\]]+'verified_at')(\]::text\[\]\))",
-        r"\1,'provider_captured_at'\2",
-        profile,
+    profile = prior.append_columns(
+        profile, PROVIDER_MOVEMENTS, "provider_captured_at", "refund_succeeded_during"
     )
-    assert movement_columns == 1
     new_tables = 109 + len(TABLES)
     profile = (
         profile.replace(prior.PROFILE, PROFILE)
@@ -625,9 +679,14 @@ def upgrade():
     prior, recon, checkout, profile, callers = dependencies()
     _, changed = provider_admission(prior, checkout)
     _, changed[recon.FINISH] = capture_reconciliation(prior, recon, checkout)
+    _, changed[prior.REFUND_OBSERVE] = refund_timing(prior, checkout)
     op.execute(f"""ALTER TABLE {PROVIDER_MOVEMENTS} ADD COLUMN provider_captured_at timestamptz
       CHECK(provider_captured_at IS NULL OR (
-        kind='PAYMENT' AND isfinite(provider_captured_at) AND provider_captured_at<=verified_at))""")
+        kind='PAYMENT' AND isfinite(provider_captured_at) AND provider_captured_at<=verified_at)),
+      ADD COLUMN refund_succeeded_during tstzrange
+      CHECK(refund_succeeded_during IS NULL OR (
+        kind='REFUND' AND lower_inc(refund_succeeded_during) AND upper_inc(refund_succeeded_during)
+        AND isfinite(lower(refund_succeeded_during)) AND upper(refund_succeeded_during)<=verified_at))""")
     for table, sql in TABLES.items():
         op.execute(sql)
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
@@ -656,13 +715,13 @@ def downgrade():
     prior, recon, checkout, _, callers = dependencies()
     before, _ = provider_admission(prior, checkout)
     before[recon.FINISH], _ = capture_reconciliation(prior, recon, checkout)
+    before[prior.REFUND_OBSERVE], _ = refund_timing(prior, checkout)
     op.execute(
         "LOCK TABLE " + ",".join((*TABLES, PROVIDER_MOVEMENTS)) + " IN ACCESS EXCLUSIVE MODE"
     )
     durable = " OR ".join(f"EXISTS(SELECT 1 FROM {table})" for table in TABLES)
-    durable += (
-        f" OR EXISTS(SELECT 1 FROM {PROVIDER_MOVEMENTS} WHERE provider_captured_at IS NOT NULL)"
-    )
+    durable += f""" OR EXISTS(SELECT 1 FROM {PROVIDER_MOVEMENTS}
+      WHERE provider_captured_at IS NOT NULL OR refund_succeeded_during IS NOT NULL)"""
     op.execute(f"""DO $$ BEGIN
       IF {durable} THEN RAISE EXCEPTION 'FISCAL_RECEIPT_DURABLE_DATA' USING ERRCODE='55000'; END IF;
     END $$""")
@@ -675,4 +734,6 @@ def downgrade():
         op.execute(f"DROP FUNCTION {signature}")
     for table in reversed(TABLES):
         op.execute(f"DROP TABLE {table}")
-    op.execute(f"ALTER TABLE {PROVIDER_MOVEMENTS} DROP COLUMN provider_captured_at")
+    op.execute(
+        f"ALTER TABLE {PROVIDER_MOVEMENTS} DROP COLUMN provider_captured_at, DROP COLUMN refund_succeeded_during"
+    )

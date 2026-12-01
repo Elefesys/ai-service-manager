@@ -17,6 +17,7 @@ async def seed_fiscal_profile(
     effective_from=None,
     status="ACTIVE",
     prepayment_minutes=60,
+    refund_minutes=30,
     requires_delivery=True,
     checkout_details_required=False,
     refund_details_required=False,
@@ -31,7 +32,7 @@ async def seed_fiscal_profile(
                     requires_delivery,checkout_details_required,refund_details_required
                 ) VALUES (
                     :workspace,:business,:id,coalesce(CAST(:effective AS timestamptz),clock_timestamp()),
-                    :responsible,:status,:prepayment_minutes,30,120,45,:delivery,:checkout,:refund
+                    :responsible,:status,:prepayment_minutes,:refund_minutes,120,45,:delivery,:checkout,:refund
                 )
             """),
             {
@@ -42,6 +43,7 @@ async def seed_fiscal_profile(
                 "responsible": responsible,
                 "status": status,
                 "prepayment_minutes": prepayment_minutes,
+                "refund_minutes": refund_minutes,
                 "delivery": requires_delivery,
                 "checkout": checkout_details_required,
                 "refund": refund_details_required,

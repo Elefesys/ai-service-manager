@@ -108,9 +108,11 @@ test('shows independent overdue return and correction, and records service only 
   expect(JSON.parse(String(post?.[1].body))).toMatchObject({hold_id: holdId, action: 'SERVICE_PERFORMED'});
 });
 
-test('opens the exact hold card from the single unresolved Action Center task', async () => {
+test('opens the exact hold card from one refund task with no confirmed execution time', async () => {
   const allocation = id(30);
-  const task = {...receipt, scope: {workspace_id: scope.workspace, business_id: scope.business,
+  const review: FiscalReceipt = {...refund, status: 'REVIEW', profile_version_id: null, responsible_id: null,
+    due_at: null, requires_delivery: false, error_code: 'HISTORICAL_OPERATION_TIME_UNKNOWN'};
+  const task = {...review, scope: {workspace_id: scope.workspace, business_id: scope.business,
     conversation_id: scope.conversation, client_id: scope.client, request_id: scope.request, quote_id: scope.quote,
     order_id: scope.order, session_id: scope.session, hold_id: holdId, allocation_id: allocation}};
   const fetch = vi.fn(async (url: string) => {
@@ -120,17 +122,22 @@ test('opens the exact hold card from the single unresolved Action Center task', 
     if (url.includes('/payment-obligation?')) return Response.json({hold_id: holdId, allocation_id: allocation,
       expires_at: date, hold_status: 'EXPIRED', requires_prepayment: true, obligation: null});
     if (url.includes('/payment-activity?')) return Response.json({online_payment_uncertain: false, entries: []});
-    if (url.includes('/fiscal-receipts?')) return view([receipt]);
+    if (url.includes('/fiscal-receipts?')) return view([receipt, review]);
     throw new Error('Unexpected console request');
   });
   vi.stubGlobal('fetch', fetch);
   render(<FiscalReceiptTasks scope={scope} csrf="controlled" expired={vi.fn()}/>);
   const user = userEvent.setup();
-  const unresolved = await screen.findByTestId(`fiscal-task-${receipt.id}`);
+  const unresolved = await screen.findByTestId(`fiscal-task-${review.id}`);
+  expect(unresolved).toHaveTextContent('Тестовый чек на возврат 300 ₽ — нужно проверить время возврата');
+  expect(unresolved.querySelector('time')).toBeNull();
   expect(within(screen.getByRole('list', {name: 'Задачи по чекам'})).getAllByRole('listitem')).toHaveLength(1);
   await user.click(within(unresolved).getByRole('button', {name: 'Открыть карточку чека'}));
   const card = screen.getByRole('region', {name: 'Карточка чека из Action Center'});
-  expect(await within(card).findByTestId(`fiscal-receipt-${receipt.id}`)).toBeVisible();
+  const returned = await within(card).findByTestId(`fiscal-receipt-${review.id}`);
+  expect(returned).toHaveAttribute('data-related-receipt-id', receipt.id);
+  expect(returned).toHaveTextContent('Не удалось подтвердить время возврата для выбора профиля и срока чека.');
+  expect(returned.querySelector('time')).toBeNull();
   expect(fetch.mock.calls.map(([url]) => url)).toContain(`/api/v1/workspaces/${scope.workspace}/businesses/${scope.business}` +
     `/intake/conversations/${scope.conversation}/service-requests/${scope.request}/sessions/${scope.session}/fiscal-receipts` +
     `?client_id=${scope.client}&quote_id=${scope.quote}&order_id=${scope.order}&hold_id=${holdId}`);

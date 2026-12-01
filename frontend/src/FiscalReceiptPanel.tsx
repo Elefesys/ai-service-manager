@@ -25,7 +25,6 @@ const errorText: Record<string, string> = {
   FISCAL_REQUISITE_REQUIRED: 'В тестовом профиле отсутствуют реквизиты для чека.',
   FISCAL_PROFILE_ERROR: 'Тестовый профиль чека требует проверки.',
   HISTORICAL_PROFILE_UNKNOWN: 'Не удалось определить профиль чека на дату операции.',
-  HISTORICAL_OPERATION_TIME_UNKNOWN: 'Не удалось подтвердить время оплаты для выбора профиля и срока чека.',
   EVIDENCE_MISMATCH: 'Доказательство не подходит для выбранного действия с этим чеком.',
   IDEMPOTENCY_KEY_CONFLICT: 'Команда с этим ключом уже сохранена с другими данными. Обновите чеки.',
   STALE_STATE: 'Состояние чека изменилось. Обновите чеки и проверьте действие.',
@@ -35,9 +34,13 @@ export function fiscalReceiptTitle(receipt: FiscalReceipt) {
   return `${operations[receipt.kind]} ${paymentAmountText(receipt.amount_minor)} ₽`;
 }
 
+function operationTime(receipt: FiscalReceipt) {
+  return receipt.kind === 'REFUND' ? 'время возврата' : 'время оплаты';
+}
+
 export function fiscalReceiptStatus(receipt: FiscalReceipt) {
   if (receipt.status === 'REVIEW' && receipt.error_code === 'HISTORICAL_OPERATION_TIME_UNKNOWN') {
-    return 'нужно проверить время оплаты';
+    return `нужно проверить ${operationTime(receipt)}`;
   }
   const status = receipt.status === 'REGISTERED' && receipt.requires_delivery && !receipt.delivered_at
     ? 'зарегистрирован, ждём передачи' : statuses[receipt.status];
@@ -228,7 +231,9 @@ export function FiscalReceiptPanel({scope, holdId, csrf, expired, changed, refre
               <dt>Автор передачи</dt><dd><ReceiptActor value={receipt.delivered_by}/></dd>
             </>}
           </dl>}
-          {receipt.error_code && <p className="error">{errorText[receipt.error_code] ?? 'Не удалось завершить тестовую процедуру.'}</p>}
+          {receipt.error_code && <p className="error">{receipt.error_code === 'HISTORICAL_OPERATION_TIME_UNKNOWN'
+            ? `Не удалось подтвердить ${operationTime(receipt)} для выбора профиля и срока чека.`
+            : errorText[receipt.error_code] ?? 'Не удалось завершить тестовую процедуру.'}</p>}
           {actions.length > 0 && <div className="actions">
             {actions.map(next => <button key={next} type="button" className="secondary" disabled={locked || Boolean(readError)}
               onClick={() => choose(receipt.id, next)}>{next === 'REGISTER' ? 'Зарегистрировать чек' : next === 'DELIVER'

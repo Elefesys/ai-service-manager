@@ -37,7 +37,14 @@ from test_m8_paid_hold_postgres import assert_booked, pair_drain, start_checkout
 from test_m8_payment_checkout_postgres import attempts, modify
 from test_m8_payment_reconciliation_postgres import notify
 from test_m8_payment_reconciliation_r1_postgres import effects
-from test_m8_refund_postgres import activity, balance, refund_worker, request_refund, verify_visit
+from test_m8_refund_postgres import (
+    activity,
+    balance,
+    refund_status,
+    refund_worker,
+    request_refund,
+    verify_visit,
+)
 from test_m8_refund_postgres import approval_pg as approval_pg
 from test_m8_refund_postgres import assessment_pg as assessment_pg
 from test_m8_refund_postgres import auth as auth
@@ -233,6 +240,9 @@ async def test_manual_receipts_recover_and_preserve_money_and_visit(
     balances = {row["id"]: row for row in (await activity(auth, work, hold))["entries"]}
     assert balances[payment]["amount_minor"] == 50_000
     assert balance(balances[payment]) == (30_000, 0, 20_000)
+    assert datetime.fromisoformat(second["due_at"]) == (
+        datetime.fromisoformat(balances[refund]["recorded_at"]) + timedelta(minutes=30)
+    )
     await restart_workers(h)
     assert {item["kind"]: item for item in (await receipt_view(auth, work, hold))["items"]} == final
 
@@ -332,6 +342,190 @@ async def test_shop_receipts_survive_webhook_replay_and_new_worker(paid_checkout
         checkout_posts=1,
         refund_posts=1,
         extra_posts=0,
+    )
+
+
+async def test_late_refund_get_keeps_money_and_reviews_execution_time(paid_checkout):
+    p = paid_checkout
+    profile_a = await seed_fiscal_profile(
+        p.h, effective_from=datetime.now(UTC) - timedelta(minutes=5), refund_minutes=1
+    )
+    assert any(await restart_workers(p.h))
+    (advance,) = (await receipt_view(p.auth, p.work, p.hold))["items"]
+    p.provider.loss = "timeout"
+    request = await request_refund(p, "r2-late-refund", 30_000)
+    assert request.status_code == 200
+    intent = request.json()["id"]
+    assert await refund_worker(p.h, p.adapter).reconciliation.run_once()
+    pending_payment, pending = await refund_status(p.auth, p.work, p.hold, p.receipt, intent)
+    assert pending["status"] == "UNKNOWN" and balance(pending_payment) == (0, 30_000, 20_000)
+
+    # Switch profiles after the simulator has executed the refund and lost its reply.
+    (provider_id,) = p.provider.refunds
+    simulator_created_at = datetime.now(UTC)
+    p.provider.refunds[provider_id]["created_at"] = simulator_created_at.isoformat()
+    await modify(
+        p.h,
+        """UPDATE platform.payment_refund_intents SET available_at=clock_timestamp()+interval '1 minute'
+          WHERE id=:id""",
+        id=intent,
+    )
+    profile_b = await seed_fiscal_profile(
+        p.h,
+        refund_minutes=120,
+        requires_delivery=False,
+    )
+    assert await notify(p.webhook, provider_id, "refund.succeeded") == 200
+    await restart_workers(p.h, p.adapter)
+    await restart_workers(p.h)
+
+    advance_after, refund = (await receipt_view(p.auth, p.work, p.hold))["items"]
+    assert advance_after == advance
+    assert (refund["kind"], refund["amount_minor"], refund["related_receipt_id"]) == (
+        "REFUND",
+        30_000,
+        advance["id"],
+    )
+    assert refund["related_movement_id"] == p.receipt
+    saved_tasks = await tasks(p.auth, p.work)
+    (refund_task,) = [t for t in saved_tasks if t["kind"] == "REFUND"]
+    assert {k: v for k, v in refund_task.items() if k != "scope"} == refund
+    before_replay = await activity(p.auth, p.work, p.hold)
+    assert len(before_replay["entries"]) == 2
+    active = {entry["kind"]: entry for entry in before_replay["entries"]}
+    payment, returned = active["PAYMENT"], active["REFUND"]
+    assert payment["amount_minor"] == 50_000 and balance(payment) == (30_000, 0, 20_000)
+    assert (returned["id"], returned["status"], returned["amount_minor"]) == (
+        intent,
+        "SUCCEEDED",
+        30_000,
+    )
+    (movement,) = await query(
+        p.h,
+        """SELECT id,verified_at FROM app.payment_movements
+        WHERE kind='REFUND' AND provider_id=:provider""",
+        provider=provider_id,
+    )
+    assert str(movement["id"]) == refund["source_movement_id"]
+    assert (await request_refund(p, "r2-late-refund", 30_000)).json() == {"id": intent}
+    for _ in range(2):
+        assert await notify(p.webhook, provider_id, "refund.succeeded") == 200
+    await restart_workers(p.h, p.adapter)
+    assert (await receipt_view(p.auth, p.work, p.hold))["items"] == [advance, refund]
+    assert await tasks(p.auth, p.work) == saved_tasks
+    assert await activity(p.auth, p.work, p.hold) == before_replay
+    await verify_visit(p)
+    assert checkout_posts(p.provider) == len(p.provider.refund_posts) == 1
+    assert p.provider.verified_gets.count(("refunds", provider_id)) == 1
+    report(
+        "late-refund",
+        profile_a=profile_a,
+        profile_b=profile_b,
+        profile=refund["profile_version_id"],
+        amount_minor=returned["amount_minor"],
+        provider_created_at=simulator_created_at,
+        verified_at=movement["verified_at"].astimezone(UTC),
+        due_at=refund["due_at"],
+        status=refund["status"],
+        overdue=refund["overdue"],
+        requires_delivery=refund["requires_delivery"],
+        error_code=refund["error_code"],
+        payment=p.receipt,
+        refund=movement["id"],
+        provider_refund=provider_id,
+        intent=intent,
+        advance_receipt=advance["id"],
+        refund_receipt=refund["id"],
+        tasks=len(saved_tasks),
+        appointment=p.appointment["appointment_id"],
+        allocation=p.hold.allocation_id,
+        confirmation=p.confirmation,
+        reserved_minor=0,
+        available_minor=20_000,
+        checkout_posts=1,
+        refund_posts=1,
+        refund_gets=1,
+        extra_posts=0,
+    )
+    assert (
+        refund["status"] == "REVIEW" and refund["error_code"] == "HISTORICAL_OPERATION_TIME_UNKNOWN"
+    )
+    assert refund["profile_version_id"] is None and refund["due_at"] is None
+
+
+@pytest.mark.parametrize("switch", ["after_response", "during_request"])
+async def test_refund_receipt_uses_initial_success_interval(paid_checkout, monkeypatch, switch):
+    p = paid_checkout
+    profile_a = await seed_fiscal_profile(
+        p.h, effective_from=datetime.now(UTC) - timedelta(minutes=5), refund_minutes=1
+    )
+    post = p.adapter.refund
+
+    async def switch_profile(_intent):
+        await seed_fiscal_profile(p.h, refund_minutes=120, requires_delivery=False)
+
+    async def confirm_then_switch(shop, claim, permit):
+        result = await post(shop, claim, permit)
+        assert result["status"] == "succeeded"
+        await switch_profile(claim.id)
+        return result
+
+    if switch == "after_response":
+        monkeypatch.setattr(p.adapter, "refund", confirm_then_switch)
+    else:
+        p.provider.before_refund = switch_profile
+    requested = await request_refund(p, "r2-first-post", 30_000)
+    assert requested.status_code == 200
+    assert await refund_worker(p.h, p.adapter).reconciliation.run_once()
+    assert any(await restart_workers(p.h))
+    (refund,) = [t for t in await tasks(p.auth, p.work) if t["kind"] == "REFUND"]
+    (timing,) = await query(
+        p.h,
+        """SELECT d.first_request_at,lower(m.refund_succeeded_during) AS earliest,
+            upper(m.refund_succeeded_during) AS latest,m.verified_at,r.source_at,
+            (SELECT max(effective_from) FROM platform.fiscal_receipt_profiles v
+             WHERE (v.workspace_id,v.business_id)=(m.workspace_id,m.business_id)) AS switch_at
+          FROM app.payment_movements m JOIN platform.payment_refund_intents d
+            ON (d.workspace_id,d.business_id,d.shop_id,d.payment_movement_id,d.provider_id)
+              =(m.workspace_id,m.business_id,m.shop_id,m.payment_movement_id,m.provider_id)
+          JOIN platform.fiscal_receipt_obligations r
+            ON (r.workspace_id,r.business_id,r.provider_movement_id)=(m.workspace_id,m.business_id,m.id)
+          WHERE m.id=:refund AND m.kind='REFUND' AND d.id=:intent""",
+        refund=refund["source_movement_id"],
+        intent=requested.json()["id"],
+    )
+    assert (
+        timing["earliest"] == timing["first_request_at"] < timing["latest"] < timing["verified_at"]
+    )
+    if switch == "after_response":
+        assert timing["latest"] < timing["switch_at"] <= timing["verified_at"]
+        assert timing["source_at"] == timing["earliest"]
+        assert refund["profile_version_id"] == str(profile_a) and refund["requires_delivery"]
+        assert refund["status"] == "REQUIRED" and refund["overdue"] is False
+        assert datetime.fromisoformat(refund["due_at"]) == timing["earliest"] + timedelta(minutes=1)
+    else:
+        assert timing["earliest"] < timing["switch_at"] <= timing["latest"]
+        assert timing["source_at"] is None and refund["due_at"] is None
+        assert (
+            refund["status"] == "REVIEW"
+            and refund["error_code"] == "HISTORICAL_OPERATION_TIME_UNKNOWN"
+        )
+    assert checkout_posts(p.provider) == len(p.provider.refund_posts) == 1
+    await verify_visit(p)
+    report(
+        switch,
+        source="first successful POST response",
+        earliest=timing["earliest"].astimezone(UTC),
+        latest=timing["latest"].astimezone(UTC),
+        verified_at=timing["verified_at"].astimezone(UTC),
+        switched_at=timing["switch_at"].astimezone(UTC),
+        due_at=refund["due_at"],
+        status=refund["status"],
+        profile_a=profile_a,
+        profile=refund["profile_version_id"],
+        delivery=refund["requires_delivery"],
+        refund=refund["source_movement_id"],
+        receipt=refund["id"],
     )
 
 

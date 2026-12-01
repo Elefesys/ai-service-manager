@@ -492,6 +492,10 @@ class YooKassa:
             or observation["refund_intent_id"] != str(claim.id)
         ):
             return None
+        if claim.first_request_at is None and observation["status"] == "succeeded":
+            # A final response to the first POST bounds execution to that request.
+            # The refund object's created_at and later reads give no such evidence.
+            observation["first_post_succeeded_at"] = datetime.now(UTC).isoformat()
         return observation
 
     async def payment(
