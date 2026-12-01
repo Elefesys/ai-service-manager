@@ -88,6 +88,7 @@ BOOKING_JOURNEYS = {
     "quote-reschedule",
     "quote-day",
     "quote-paid-hold",
+    "quote-manual-payment",
     *OWNER_DAY_R1_JOURNEYS,
 }
 QUOTE_JOURNEYS = {

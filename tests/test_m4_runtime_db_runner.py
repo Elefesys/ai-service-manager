@@ -808,6 +808,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0039", "payment_checkout_schema_profile"),
         ("0040", "payment_reconciliation_schema_profile"),
         ("0041", "paid_hold_schema_profile"),
+        ("0042", "manual_payments_refunds_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -866,6 +867,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0039", "payment_checkout_schema_profile", 470, 469),
         ("0040", "payment_reconciliation_schema_profile", 478, 477),
         ("0041", "paid_hold_schema_profile", 488, 487),
+        ("0042", "manual_payments_refunds_schema_profile", 499, 498),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -900,7 +902,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.paid_hold_schema_profile()"
+    profile_name = "platform.manual_payments_refunds_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3816,6 +3818,11 @@ SCHEDULING_PROOF_PATHS = {
         "frontend/e2e/scheduling-day.spec.ts",
         "tests/test_m7_scheduling_owner_day_postgres.py",
     },
+    "manual_payments_refunds": {
+        "backend/src/asm/client_payments/reconciliation.py",
+        "frontend/src/PaymentObligation.tsx",
+        "tests/test_m8_refund_postgres.py",
+    },
     "holds": HOLD_PROOF_PATHS,
     "appointments": APPOINTMENT_PROOF_PATHS,
     "reschedule": {
@@ -3827,7 +3834,13 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature in {"payment_obligation", "payment_checkout", "payment_reconciliation", "paid_hold"}:
+    if feature in {
+        "payment_obligation",
+        "payment_checkout",
+        "payment_reconciliation",
+        "paid_hold",
+        "manual_payments_refunds",
+    }:
         return "M8_" + feature.upper()
     return ("M7_" if feature in SCHEDULING_FEATURES else "M6_") + feature.upper()
 
@@ -3934,6 +3947,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("payment_checkout", "0039"),
         ("payment_reconciliation", "0040"),
         ("paid_hold", "0041"),
+        ("manual_payments_refunds", "0042"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4089,6 +4103,7 @@ def test_m7_booking_refuses_ineligible_source(
         ("payment_checkout", "0039"),
         ("payment_reconciliation", "0040"),
         ("paid_hold", "0041"),
+        ("manual_payments_refunds", "0042"),
     ],
 )
 @pytest.mark.parametrize(

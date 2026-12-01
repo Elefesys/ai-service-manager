@@ -591,7 +591,7 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
         async with h.migrator.connect() as connection:
             await assert_schema(connection, "0038", "payment_obligation_schema_profile")
     finally:
-        await _migrate("upgrade", "0041")
+        await _migrate("upgrade", "0042")
     await h.runtime.check()
     current = (await post_open(auth, token, work, hold.hold_id, "0038")).json()
     before["obligation"].update(
@@ -630,7 +630,7 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
         assert await scalar(h, "SELECT count(*) FROM app.appointments") == 1
         assert await scalar(h, "SELECT count(*) FROM app.payment_obligations") == 1
         proof(
-            "upgrade-0038-0041",
+            "upgrade-0038-0042",
             **sent,
             none_appointment=appointment.appointment_id,
             pg_connections=[p1, p2],

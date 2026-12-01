@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
-import {clientPaymentsApi} from './client-payments-api';
+import {clientPaymentsApi, paymentAmountText as money} from './client-payments-api';
 import type {Checkout, HoldPayment, PaymentReview} from './client-payments-api';
 import {IntakeError} from './intake-api';
+import {ManualPayment} from './ManualPayment';
 import type {Booking, SchedulingScope} from './scheduling-api';
 import {deadlineText} from './scheduling-api';
 
@@ -12,12 +13,6 @@ type Props = {
   csrf: string;
 };
 type State = HoldPayment | {error: string; retry?: boolean};
-
-function money(minor: number) {
-  const rubles = Math.floor(minor / 100).toLocaleString('ru-RU');
-  const kopecks = minor % 100;
-  return kopecks ? `${rubles},${String(kopecks).padStart(2, '0')}` : rubles;
-}
 
 function checkoutMessage(attempt: Checkout) {
   if (attempt.delivery === 'SENT') return 'Ссылка на предоплату отправлена клиенту.';
@@ -62,6 +57,7 @@ export function PaymentObligation({
   const expiresAt = 'expires_at' in booking ? booking.expires_at : null;
   const [state, setState] = useState<State | null>(null);
   const [retry, setRetry] = useState(0);
+  const [summaryRevision, setSummaryRevision] = useState(0);
   const key = useRef<string>(null);
   const [attempt, setAttempt] = useState<Checkout | null>(null);
   const [checkoutError, setCheckoutError] = useState('');
@@ -103,7 +99,7 @@ export function PaymentObligation({
     }
     void load();
     return () => controller.abort();
-  }, [workspace, business, conversation, client, request, quote, order, session, hold_id, allocation_id, outcome, csrf, retry]);
+  }, [workspace, business, conversation, client, request, quote, order, session, hold_id, allocation_id, outcome, csrf, retry, summaryRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,41 +156,54 @@ export function PaymentObligation({
     {state.retry && <button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}>Повторить</button>}
   </div>;
   const payment = state.obligation;
-  if (payment === null) return null;
-  const price = payment.price_range === null
-    ? `Цена ${money(payment.price_minor)} ₽`
-    : `Предварительная цена ${money(payment.price_range.lower_minor)}–${money(payment.price_range.upper_minor)} ₽`;
-  const deposit = {
-    FIXED_DEPOSIT: 'фиксированная предоплата',
-    FULL_PREPAYMENT: 'полная предоплата',
-    PERCENT_DEPOSIT: `предоплата ${payment.percent}%`,
-  }[payment.mode];
   const active = outcome === 'HELD' && state.hold_status === 'HELD';
-  const deadline = expiresAt && Date.parse(expiresAt) === Date.parse(state.expires_at) ? expiresAt : state.expires_at;
-  const checkout = attempt?.obligation_id === payment.id && attempt.hold_id === hold_id ? attempt : null;
-  const result = payment.received_minor > 0 ? `Получено ${money(payment.received_minor)} ₽`
-    : payment.status === 'CHECKING' ? 'Проверяем предоплату'
-    : payment.status === 'REVIEW' ? 'Нужна сверка предоплаты'
-    : 'оплата ещё не получена';
-  const underpaid = payment.payment_review === 'AMOUNT_MISMATCH' &&
-    payment.received_minor > 0 && payment.received_minor < payment.amount_minor;
-  return <><p data-testid="payment-obligation" data-obligation-id={payment.id} data-payment-status={payment.status}>
-    {price} · {deposit} {money(payment.amount_minor)} ₽ · {active && <>
-      удержано до <time dateTime={state.expires_at}>{deadlineText(deadline)}</time> · </>
-    }{result}
-    {payment.overpaid_minor > 0 && ` · Переплата ${money(payment.overpaid_minor)} ₽`}
-    {underpaid && ` · Недоплата ${money(payment.amount_minor - payment.received_minor)} ₽`}
-    {payment.refunded_minor > 0 && ` · Возвращено ${money(payment.refunded_minor)} ₽`}
-  </p>
-    {payment.payment_review && payment.payment_review !== 'OVERPAYMENT' &&
-      <p data-testid="payment-review">{reviewText[payment.payment_review]}</p>}
-    {checkout && <div data-testid="payment-checkout" data-attempt-id={checkout.id}>
-      <p role="status">{checkoutMessage(checkout)}</p>
-      {active && payment.received_minor === 0 && payment.status === 'UNPAID' && checkout.status === 'CANCELED' &&
-        <button type="button" className="secondary" disabled={replacing} onClick={() => void replace(checkout)}>
-          Создать новую ссылку
-        </button>}
-      {checkoutError && <p role="alert">{checkoutError}</p>}
-    </div>}
+  const paymentDeadline = state.expires_at;
+  const deadline = expiresAt && Date.parse(expiresAt) === Date.parse(paymentDeadline) ? expiresAt : paymentDeadline;
+  const scope = {workspace, business, conversation, client, request, quote, order, session};
+  const due = payment && payment.amount_minor - payment.credited_minor;
+
+  function summary(payment: NonNullable<HoldPayment['obligation']>) {
+    const price = payment.price_range === null
+      ? `Цена ${money(payment.price_minor)} ₽`
+      : `Предварительная цена ${money(payment.price_range.lower_minor)}–${money(payment.price_range.upper_minor)} ₽`;
+    const deposit = {
+      FIXED_DEPOSIT: 'фиксированная предоплата',
+      FULL_PREPAYMENT: 'полная предоплата',
+      PERCENT_DEPOSIT: `предоплата ${payment.percent}%`,
+    }[payment.mode];
+    const checkout = attempt?.obligation_id === payment.id && attempt.hold_id === hold_id ? attempt : null;
+    const result = payment.received_minor > 0 ? `Получено ${money(payment.received_minor)} ₽`
+      : payment.status === 'CHECKING' ? 'Проверяем предоплату'
+      : payment.status === 'REVIEW' ? 'Нужна сверка предоплаты'
+      : 'оплата ещё не получена';
+    const underpaid = payment.payment_review === 'AMOUNT_MISMATCH' &&
+      payment.received_minor > 0 && payment.received_minor < payment.amount_minor;
+    return <>
+      <p data-testid="payment-obligation" data-obligation-id={payment.id} data-payment-status={payment.status}>
+        {price} · {deposit} {money(payment.amount_minor)} ₽ · {active && <>
+          удержано до <time dateTime={paymentDeadline}>{deadlineText(deadline)}</time> · </>
+        }{result}
+        {payment.overpaid_minor > 0 && ` · Переплата ${money(payment.overpaid_minor)} ₽`}
+        {underpaid && ` · Недоплата ${money(payment.amount_minor - payment.received_minor)} ₽`}
+        {payment.refunded_minor > 0 && ` · Возвращено ${money(payment.refunded_minor)} ₽`}
+      </p>
+      {payment.payment_review && payment.payment_review !== 'OVERPAYMENT' &&
+        <p data-testid="payment-review">{reviewText[payment.payment_review]}</p>}
+      {checkout && <div data-testid="payment-checkout" data-attempt-id={checkout.id}>
+        <p role="status">{checkoutMessage(checkout)}</p>
+        {active && payment.received_minor === 0 && payment.status === 'UNPAID' && checkout.status === 'CANCELED' &&
+          <button type="button" className="secondary" disabled={replacing} onClick={() => void replace(checkout)}>
+            Создать новую ссылку
+          </button>}
+        {checkoutError && <p role="alert">{checkoutError}</p>}
+      </div>}
+    </>;
+  }
+
+  return <>{payment && summary(payment)}
+    {state.requires_prepayment && <ManualPayment key={[...Object.values(scope), hold_id, allocation_id].join('/')}
+      scope={scope} holdId={hold_id} allocationId={allocation_id} csrf={csrf} expired={expired}
+      suggestedMinor={due !== null && due > 0 ? due : null}
+      changed={() => setSummaryRevision(value => value + 1)}/>}
   </>;
 }

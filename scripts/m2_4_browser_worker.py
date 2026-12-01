@@ -64,7 +64,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 RECONCILIATION_ACTIONS = ("checkout-reconcile", "checkout-reconcile-repeat", "checkout-confirm")
-CHECKOUT_ACTIONS = ("checkout-register", "checkout-deliver", *RECONCILIATION_ACTIONS)
+MANUAL_PAYMENT_ACTION = "manual-payment-apply"
+CHECKOUT_ACTIONS = (
+    "checkout-register",
+    "checkout-deliver",
+    *RECONCILIATION_ACTIONS,
+    MANUAL_PAYMENT_ACTION,
+)
 MATERIAL_ACTIONS = ("material-edit", "material-delete") + tuple(
     f"material-{label}-{step}" for label in MATERIAL_PHOTOS for step in ("caption", "change")
 )
@@ -1095,7 +1101,7 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 or permit.external_connection_id != route("knowledge")
                 or not (
                     permit.text.startswith("Запись подтверждена на ") and "16:00" in permit.text
-                    if operation == "checkout-confirm"
+                    if operation in ("checkout-confirm", MANUAL_PAYMENT_ACTION)
                     else "Предоплата 500 ₽" in permit.text
                     and "Время удержано до" in permit.text
                     and permit.text.endswith(link)
@@ -1104,18 +1110,35 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 raise ProvisioningError("Scoped checkout delivery required")
             return await super().send(permit)
 
-    async def run_scoped_job(worker, after, kind):
+    async def run_scoped_job(worker, after, kind, job_id=None):
         kernel._claim_scan[worker.worker_id] = ScanStep(
             step="BUSY", scan_until=datetime.now(UTC), at=after, id=UUID(int=0)
         )
         claim = await kernel.claim_job(worker.worker_id)
-        if claim is None or (claim.kind, claim.workspace_id, claim.connection_id) != (
-            kind,
-            workspace,
-            connection_id,
+        if (
+            claim is None
+            or (claim.kind, claim.workspace_id, claim.connection_id)
+            != (
+                kind,
+                workspace,
+                connection_id,
+            )
+            or (job_id is not None and claim.job_id != job_id)
         ):
             raise ProvisioningError("Fresh scoped payment job required")
         await worker.execute(claim)
+
+    if operation == MANUAL_PAYMENT_ACTION:
+        now = datetime.now(UTC)
+        if not now - timedelta(minutes=2) <= since <= now:
+            raise ProvisioningError("Recent manual receipt required")
+        wire = Wire(environment="TEST")
+        no_shop_worker = Worker(kernel, wire)
+        await run_scoped_job(no_shop_worker, since, "APPLY_PAID_HOLD", job_id=payment_id)
+        await run_scoped_job(no_shop_worker, since, "SEND_PAID_HOLD_CONFIRMATION")
+        if wire.effects != 1 or send_calls != 1:
+            raise ProvisioningError("One manual paid visit confirmation required")
+        return {"verification_get": 0, "provider_post": 0, "delivered": wire.effects}
 
     provider = YooKassa(environment="TEST", transport=httpx.MockTransport(mock))
     try:
@@ -1284,8 +1307,10 @@ def main():
         args = parser.parse_args()
         preset = args.preset
         if (args.action in CHECKOUT_ACTIONS) != (args.checkout_scope is not None) or (
-            (args.action == "checkout-deliver") != (args.checkout_since is not None)
-            or (args.action in RECONCILIATION_ACTIONS) != (args.checkout_payment is not None)
+            (args.action in ("checkout-deliver", MANUAL_PAYMENT_ACTION))
+            != (args.checkout_since is not None)
+            or (args.action in (*RECONCILIATION_ACTIONS, MANUAL_PAYMENT_ACTION))
+            != (args.checkout_payment is not None)
             or args.checkout_since is not None
             and args.checkout_since.tzinfo is None
         ):

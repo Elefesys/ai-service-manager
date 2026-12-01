@@ -6,7 +6,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
 
 from psycopg import AsyncConnection as PsycopgAsyncConnection
@@ -51,6 +51,9 @@ from asm.messaging.results import (
     PaymentReconciliationClaim,
     QuoteSendJobClaim,
     QuoteSendPermit,
+    RefundClaim,
+    RefundLookup,
+    RefundSend,
     ScanStep,
     SendPermit,
     TerminalRejection,
@@ -571,17 +574,24 @@ class MessagingDatabase:
     async def claim_payment_reconciliation(
         self, shops: dict[tuple[UUID, UUID], str]
     ) -> PaymentReconciliationClaim | None:
+        result = await self._claim_for_test_shops("payment_reconciliation_claim", shops)
+        return PaymentReconciliationClaim.model_validate(result) if result is not None else None
+
+    async def _claim_for_test_shops(
+        self,
+        capability: Literal["payment_reconciliation_claim", "payment_refund_claim"],
+        shops: dict[tuple[UUID, UUID], str],
+    ) -> Any:
         configured = [
             {"workspace_id": str(workspace), "business_id": str(business), "shop_id": shop}
             for (workspace, business), shop in shops.items()
         ]
         async with self._transaction() as connection:
-            result = await call(
+            return await call(
                 connection,
-                "SELECT platform.payment_reconciliation_claim(CAST(:shops AS jsonb))",
+                f"SELECT platform.{capability}(CAST(:shops AS jsonb))",
                 {"shops": json.dumps(configured)},
             )
-            return PaymentReconciliationClaim.model_validate(result) if result is not None else None
 
     async def finish_payment_reconciliation(
         self, claim: PaymentReconciliationClaim, observation: dict[str, object] | None
@@ -590,6 +600,43 @@ class MessagingDatabase:
             await call(
                 connection,
                 "SELECT platform.payment_reconciliation_finish(:id,:lease,CAST(:observation AS jsonb))",
+                {
+                    "id": claim.id,
+                    "lease": claim.lease_token,
+                    "observation": json.dumps(observation) if observation is not None else None,
+                },
+            )
+
+    async def claim_refund(self, shops: dict[tuple[UUID, UUID], str]) -> RefundClaim | None:
+        result = await self._claim_for_test_shops("payment_refund_claim", shops)
+        return RefundClaim.model_validate(result) if result is not None else None
+
+    async def begin_refund(
+        self, claim: RefundClaim, payment: dict[str, object], refunds: list[dict[str, object]]
+    ) -> RefundLookup | RefundSend | None:
+        async with self._transaction() as connection:
+            result = await call(
+                connection,
+                "SELECT platform.payment_refund_begin(:id,:lease,CAST(:payment AS jsonb),CAST(:refunds AS jsonb))",
+                {
+                    "id": claim.id,
+                    "lease": claim.lease_token,
+                    "payment": json.dumps(payment),
+                    "refunds": json.dumps(refunds),
+                },
+            )
+        if result is None:
+            return None
+        model = RefundLookup if "provider_id" in result else RefundSend
+        return model.model_validate(result)
+
+    async def finish_refund(
+        self, claim: RefundClaim, observation: dict[str, object] | None
+    ) -> None:
+        async with self._transaction() as connection:
+            await call(
+                connection,
+                "SELECT platform.payment_refund_finish(:id,:lease,CAST(:observation AS jsonb))",
                 {
                     "id": claim.id,
                     "lease": claim.lease_token,
