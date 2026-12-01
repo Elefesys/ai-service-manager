@@ -398,7 +398,19 @@ M8_PLAN = PlanningSource(
         }
     ),
 )
-PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN)
+# This post-merge repair keeps schema 0042. The pinned commit changes one test fixture.
+M8_REFUND_CI = PlanningSource(
+    prefix="M8_REFUND_CI",
+    pr=78,
+    branch="c0/m8-2c-foundation",
+    base="99dd12f7b636f2b83eac0dbc673776c4d61f8187",
+    base_tree="f5e325e59b2e7b9089a39d761079501f688d9d8f",
+    initial="aac1c17f11bcf933b093418ac84252a14bdb3ce5",
+    revision="0042",
+    review_paths=frozenset({"scripts/m4_runtime_db.py", "tests/test_m4_runtime_db_runner.py"}),
+    inherited_paths=frozenset({"tests/test_m8_refund_postgres.py"}),
+)
+PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI)
 
 # M7.1A handoff scope on the accepted M7.0 base. Historical lanes stay closed.
 M7_SCHEDULING_BASE = "ac30da7897cbf088cd8c9fb9262a52d67a278582"

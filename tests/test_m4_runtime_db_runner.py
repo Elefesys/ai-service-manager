@@ -3621,17 +3621,23 @@ def test_v7_fix_refuses_other_pr_branch(r11_event, monkeypatch):
     assert not r["boundary"]
 
 
+PINNED_SOURCES = {
+    "M6": (carrier.M6_PLAN, "docs/tasks/M6_HANDOFF.md"),
+    "M7": (carrier.M7_PLAN, "docs/tasks/M7_HANDOFF.md"),
+    "M8": (carrier.M8_PLAN, "docs/tasks/M8_HANDOFF.md"),
+    "refund_ci": (carrier.M8_REFUND_CI, "tests/test_m8_refund_postgres.py"),
+}
+
+
 def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
     f = r["f"]
-    name = milestone + "_PLAN"
-    plan = getattr(carrier, name)
+    plan, initial_path = PINNED_SOURCES[milestone]
     base_tree = f.git("rev-parse", "HEAD^{tree}")
     # The generic M5 route also recognizes this ancestry on a main push.
     monkeypatch.setattr(carrier, "M5_V7_FIX_BASE", r["base"])
-    handoff = f"docs/tasks/{milestone}_HANDOFF.md"
-    document = f.root / handoff
-    document.parent.mkdir(parents=True)
-    document.write_text("initial plan\n")
+    document = f.root / initial_path
+    document.parent.mkdir(parents=True, exist_ok=True)
+    document.write_text("# Pinned source\n")
     f.git("add", ".")
     f.git("commit", "-qm", "initial plan")
     initial = f.git("rev-parse", "HEAD")
@@ -3643,16 +3649,21 @@ def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
     monkeypatch.setattr(
         carrier,
         "PLANNING_SOURCES",
-        tuple(plan if source.prefix == name else source for source in carrier.PLANNING_SOURCES),
+        tuple(
+            plan if source.prefix == plan.prefix else source for source in carrier.PLANNING_SOURCES
+        ),
     )
     if damage == "lineage":
         f.git("checkout", "--detach", r["source"])
     changed = {
         "application": "backend/src/asm/ai/runtime.py",
         "migration": "migrations/versions/future.py",
-        "history": next(path for path in plan.inherited_paths if path.startswith("docs/tasks/")),
+        "history": next(
+            (p for p in plan.inherited_paths if p.startswith("docs/tasks/")), initial_path
+        ),
         "decision": next(
-            path for path in plan.inherited_paths if path.startswith("docs/decisions/")
+            (p for p in plan.inherited_paths if p.startswith("docs/decisions/")),
+            "docs/decisions/unrelated.md",
         ),
         "other_workflow": ".github/workflows/other.yml",
     }.get(damage, "scripts/m4_runtime_db.py")
@@ -3683,7 +3694,9 @@ def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
     return plan, head, merge
 
 
-@pytest.mark.parametrize("milestone,revision", [("M6", "0024"), ("M7", "0031"), ("M8", "0037")])
+@pytest.mark.parametrize(
+    "milestone,revision", [("M6", "0024"), ("M7", "0031"), ("M8", "0037"), ("refund_ci", "0042")]
+)
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
 def test_planning_source_runs_accepted_schema(
     aggregate_driver, monkeypatch, route, milestone, revision
@@ -3700,7 +3713,7 @@ def test_planning_source_runs_accepted_schema(
     assert (
         admitted["paths"]
         == source["paths"]
-        == [f"docs/tasks/{milestone}_HANDOFF.md", "scripts/m4_runtime_db.py"]
+        == sorted([PINNED_SOURCES[milestone][1], "scripts/m4_runtime_db.py"])
     )
     assert admitted["base"] == source["base"] == r["source"]
     assert (
@@ -3728,7 +3741,7 @@ def test_planning_source_runs_accepted_schema(
     assert summary["result"] == "PASS" and summary["sql_test_budget_seconds"] == 900
 
 
-@pytest.mark.parametrize("milestone", ["M6", "M7", "M8"])
+@pytest.mark.parametrize("milestone", list(PINNED_SOURCES))
 @pytest.mark.parametrize(
     "route,damage,reason",
     [

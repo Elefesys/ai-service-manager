@@ -20,6 +20,8 @@ from m8_refund_fixtures import RefundWire
 from sqlalchemy import text
 from test_m2_1_postgres import query
 from test_m2_1_schema_postgres import _migrate
+from test_m3_1_native_context_postgres import scalar
+from test_m3_1_turns_postgres import wait_due
 from test_m7_scheduling_holds_postgres import owner_get
 from test_m7_scheduling_owner_day_postgres import shorten_hold_fixture
 from test_m7_scheduling_reschedule_postgres import owner_booking
@@ -45,7 +47,7 @@ from test_m8_payment_reconciliation_postgres import scheduling_pg as scheduling_
 from test_m8_payment_reconciliation_postgres import search_pg as search_pg
 from test_m8_payment_reconciliation_postgres import seeded as seeded
 from test_m8_payment_reconciliation_postgres import service_request_pg as service_request_pg
-from test_m8_payment_reconciliation_r1_postgres import effects
+from test_m8_payment_reconciliation_r1_postgres import drain_dialogue, effects
 from test_tenancy_postgres import UA, A
 
 pytestmark = pytest.mark.integration
@@ -99,6 +101,16 @@ async def paid_checkout(scheduling_pg, auth, payment_webhook):
     provider = RefundWire()
     token, work, hold, day, _, adapter = await start_checkout(h, auth, provider)
     try:
+        # Finish the client's quote-acceptance turn before measuring any payment effects.
+        acceptance_turn = await scalar(
+            h,
+            """SELECT turn_id FROM app.conversation_turn_messages
+               WHERE workspace_id=:workspace AND message_id=:message""",
+            workspace=work.selection.workspace_id,
+            message=work.agreement["source"]["message_id"],
+        )
+        await wait_due(h, acceptance_turn)
+        await drain_dialogue(h)
         payment = provider.paid()["id"]
         assert await notify(webhook, payment) == 200
         worker = refund_worker(h, adapter)
