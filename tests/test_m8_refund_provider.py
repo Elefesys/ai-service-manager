@@ -104,7 +104,12 @@ async def test_refund_emits_only_admitted_immutable_request(status, error, expec
             status,
             json=error
             if error is not None
-            else json.loads(body) | {"id": "refund-2", "status": "succeeded"},
+            else json.loads(body)
+            | {
+                "id": "refund-2",
+                "status": "succeeded",
+                "first_post_succeeded_at": "2000-01-01T00:00:00Z",
+            },
         )
 
     provider = YooKassa(environment="TEST", transport=httpx.MockTransport(wire))
@@ -124,9 +129,12 @@ async def test_refund_emits_only_admitted_immutable_request(status, error, expec
         mismatched = claim.model_copy(update={"payment_id": "other"})
         assert await provider.refund(SHOP, mismatched, permit) is None
         assert calls == 0
+        sent_at = datetime.now(UTC)
         result = await provider.refund(SHOP, claim, permit)
+        received_at = datetime.now(UTC)
+        assert calls == 1
         if error is None:
-            assert result == {
+            expected = {
                 "id": "refund-2",
                 "payment_id": "paid-1",
                 "status": "succeeded",
@@ -134,8 +142,15 @@ async def test_refund_emits_only_admitted_immutable_request(status, error, expec
                 "amount_minor": 30_000,
                 "currency": "RUB",
             }
+            assert isinstance(result, dict)
+            confirmed_at = result["first_post_succeeded_at"]
+            assert isinstance(confirmed_at, str)
+            assert sent_at <= datetime.fromisoformat(confirmed_at) <= received_at
+            assert result == expected | {"first_post_succeeded_at": confirmed_at}
+            retry = claim.model_copy(update={"first_request_at": sent_at})
+            assert await provider.refund(SHOP, retry, permit) == expected
+            assert calls == 2
         else:
             assert result is expected_rejection
-        assert calls == 1
     finally:
         await provider.aclose()
