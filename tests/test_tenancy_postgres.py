@@ -1339,7 +1339,11 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                         )
                         or revision == "0043"
                         and signature.startswith(
-                            ("platform.fiscal_receipt_", "platform.fiscal_post_gate(")
+                            (
+                                "platform.fiscal_receipt_",
+                                "platform.fiscal_receipts_owner(",
+                                "platform.fiscal_post_gate(",
+                            )
                         )
                         or revision in {"0038", "0039", "0040", "0041", "0042", "0043"}
                         and signature.startswith(
