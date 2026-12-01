@@ -14,6 +14,7 @@ import httpx
 import pytest
 from asm.messaging.database import MessagingDatabase, worker_active
 from asm.messaging.worker import Worker
+from generic_pg_schema import assert_schema
 from m7_scheduling_fixtures import ZONE
 from m8_payment_checkout_fixtures import (
     SHOP,
@@ -498,7 +499,8 @@ async def test_p4_upgrade_0040_queues_existing_verified_payment(
             assert await scalar(h, "SELECT count(*) FROM app.appointments") == 0
         finally:
             await _migrate("upgrade", "0042")
-        await h.runtime.check()
+        async with h.migrator.connect() as connection:
+            await assert_schema(connection, "0042", "manual_payments_refunds_schema_profile")
         permits = await pair_drain(h, await worker_for(h, adapter))
         assert len(permits) == 1
         booked = await assert_booked(auth, work, hold, day)

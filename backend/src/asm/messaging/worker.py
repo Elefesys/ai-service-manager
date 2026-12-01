@@ -54,6 +54,7 @@ class Worker:
         portfolio_delivery: PortfolioDelivery | None = None,
         checkout: "Checkout | None" = None,
         reconciliation: "PaymentReconciliation | None" = None,
+        fiscal_receipts: bool = False,
     ) -> None:
         if not 0 < deadline < 30:
             raise MessagingError(Code.INVALID_INPUT)
@@ -78,6 +79,7 @@ class Worker:
         if reconciliation is not None and reconciliation.database is not database:
             raise MessagingError(Code.NOT_ALLOWED)
         self.reconciliation = reconciliation
+        self.fiscal_receipts = fiscal_receipts
         self.worker_id = "controlled-" + str(uuid4())
 
     async def _finish(self, permit: SendPermit, outcome: SendOutcome) -> None:
@@ -459,10 +461,14 @@ class Worker:
             return False
         if claim is not None:
             await self.execute(claim)
-        if not ai_only and self.reconciliation is not None and (stop is None or not stop.is_set()):
-            reconciled = await self.reconciliation.run_once()
-            return claim is not None or reconciled
-        return claim is not None
+        worked = claim is not None
+        if ai_only or (stop is not None and stop.is_set()):
+            return worked
+        if self.reconciliation is not None:
+            worked = await self.reconciliation.run_once() or worked
+        if self.fiscal_receipts and (stop is None or not stop.is_set()):
+            worked = await self.database.project_fiscal_receipts() or worked
+        return worked
 
 
 async def run(
@@ -478,6 +484,7 @@ async def run(
     ai: "SyntheticRuntime | PortfolioSyntheticRuntime | PortfolioDeliverySyntheticRuntime | IntakeSyntheticRuntime | ProviderRuntime | None" = None,
     checkout: "Checkout | None" = None,
     reconciliation: "PaymentReconciliation | None" = None,
+    fiscal_receipts: bool = False,
 ) -> None:
     if role == "worker" and ai is not None:
         async with asyncio.TaskGroup() as group:
@@ -495,6 +502,7 @@ async def run(
                     ai=ai,
                     checkout=checkout,
                     reconciliation=reconciliation,
+                    fiscal_receipts=fiscal_receipts,
                 )
             )
         return
@@ -509,6 +517,7 @@ async def run(
         telegram=telegram,
         checkout=checkout,
         reconciliation=reconciliation,
+        fiscal_receipts=fiscal_receipts,
     )
 
 
@@ -547,6 +556,7 @@ async def _run(
     ai: "SyntheticRuntime | PortfolioSyntheticRuntime | PortfolioDeliverySyntheticRuntime | IntakeSyntheticRuntime | ProviderRuntime | None" = None,
     checkout: "Checkout | None" = None,
     reconciliation: "PaymentReconciliation | None" = None,
+    fiscal_receipts: bool = False,
 ) -> None:
     worker = Worker(
         database,
@@ -556,6 +566,7 @@ async def _run(
         ai=ai,
         checkout=checkout,
         reconciliation=reconciliation,
+        fiscal_receipts=fiscal_receipts,
     )
     while not stop.is_set():
         try:

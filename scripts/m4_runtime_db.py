@@ -1261,6 +1261,83 @@ M8_MANUAL_PAYMENTS_REFUNDS_MODULE_PATH = re.compile(
 )
 
 
+M8_FISCAL_RECEIPTS_BASE = "dda0f88e125a4cfd4b803161b3ff04bb0e6338dc"
+M8_FISCAL_RECEIPTS_TREE = "39e9b88e709f556129052e45c21d98961e3a79ec"
+M8_FISCAL_RECEIPTS_ASSIGNMENT = "a22f0ba5e846ffa02412e5af7040b667e9b838ef"
+M8_FISCAL_RECEIPTS_ASSIGNMENT_TREE = "ceec5d7d9dada53a005370d63648eb0a6a12f6dc"
+M8_FISCAL_RECEIPTS_BRANCH = "c7/m8-3-manual-fiscal-receipts"
+M8_FISCAL_RECEIPTS_DOCS = {"AGENTS.md", "docs/TASK_REGISTER.md", "docs/tasks/M8_HANDOFF.md"}
+M8_FISCAL_RECEIPTS_MIGRATION = "migrations/versions/0043_fiscal_receipt_obligations.py"
+M8_FISCAL_RECEIPTS_PATHS = {
+    M8_FISCAL_RECEIPTS_MIGRATION,
+    "backend/src/asm/auth/http.py",
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "backend/src/asm/tenancy/database.py",
+    "contracts/openapi.json",
+    "frontend/e2e/fiscal-receipts.spec.ts",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_browser.sh",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_auth_contract.py",
+    "tests/test_foundation.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_paid_hold_postgres.py",
+    "tests/test_m8_payment_checkout_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+M8_FISCAL_RECEIPTS_MODULE_PATH = re.compile(
+    r"backend/src/asm/(?:(?:fiscalization|client_payments)/[a-z_][a-z_0-9]*|"
+    r"messaging/(?:worker|database|models|commands|results))\.py"
+    r"|frontend/src/(?:App|PaymentObligation|PaymentReconciliationReview|ManualPayment|SessionBooking|FiscalReceipt[A-Za-z0-9]*)(?:\.test)?\.tsx"
+    r"|frontend/src/(?:fiscal-receipts-api|client-payments-api)(?:\.test)?\.ts"
+    r"|tests/test_m8_(?:fiscal|payment|manual_payment|refund|paid_hold)[a-z_0-9]*\.py"
+    r"|tests/m8_(?:fiscal[a-z_0-9]*|payment[a-z_0-9]*|paid_hold|manual_payment|refund)_fixtures\.py"
+)
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -1298,6 +1375,8 @@ class SchedulingSource(NamedTuple):
             and M8_PAID_HOLD_MODULE_PATH.fullmatch(path)
             or self.revision == "0042"
             and M8_MANUAL_PAYMENTS_REFUNDS_MODULE_PATH.fullmatch(path)
+            or self.revision == "0043"
+            and M8_FISCAL_RECEIPTS_MODULE_PATH.fullmatch(path)
             for path in paths
         )
 
@@ -3676,6 +3755,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M8_MANUAL_PAYMENTS_REFUNDS_PATHS,
             "0042",
         ),
+        SchedulingSource(
+            "m8_fiscal_receipts",
+            M8_FISCAL_RECEIPTS_BASE,
+            M8_FISCAL_RECEIPTS_TREE,
+            M8_FISCAL_RECEIPTS_ASSIGNMENT,
+            M8_FISCAL_RECEIPTS_ASSIGNMENT_TREE,
+            M8_FISCAL_RECEIPTS_BRANCH,
+            M8_FISCAL_RECEIPTS_DOCS,
+            M8_FISCAL_RECEIPTS_MIGRATION,
+            M8_FISCAL_RECEIPTS_PATHS,
+            "0043",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -4614,7 +4705,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.manual_payments_refunds_schema_profile()"
+        "platform.fiscal_receipt_schema_profile()"
+        if revision == "0043"
+        else "platform.manual_payments_refunds_schema_profile()"
         if revision == "0042"
         else "platform.paid_hold_schema_profile()"
         if revision == "0041"
@@ -4674,6 +4767,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0042":
+        profile_pin = "7ec29f7ffe3b427f732806551dcdcc24e43ad207ab20cab5843cfe9c9bbfa858"
+        body_pin = "1fc304adf3f2e63981017e575a2de14b9486c818710f20d93fbe6fa4b44a1108"
     if revision == "0041":
         profile_pin = "7d3a75509217597e9fb2a4e9d374432aeb8498f45da5c2b43a0fc12420a89f4d"
         body_pin = "638ae12b1fc9ecb5176bf0aeb5ef072b8d347b3ca6733deb3db04c29089f99d7"
@@ -4813,6 +4909,7 @@ def stock_catalog():
                 "0040",
                 "0041",
                 "0042",
+                "0043",
             },
             "CATALOG_REVISION",
         )
@@ -4847,6 +4944,7 @@ def stock_catalog():
             "0040",
             "0041",
             "0042",
+            "0043",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -4894,7 +4992,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.manual_payments_refunds_schema_profile()"
+            "platform.fiscal_receipt_schema_profile()"
+            if revision == "0043"
+            else "platform.manual_payments_refunds_schema_profile()"
             if revision == "0042"
             else "platform.paid_hold_schema_profile()"
             if revision == "0041"

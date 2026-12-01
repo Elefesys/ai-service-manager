@@ -31,6 +31,8 @@ const conflictMessages: Record<string, string> = {
   ONLINE_PAYMENT_UNCERTAIN: 'Подтвердите риск двойного получения оплаты.',
   REFUND_BALANCE_INSUFFICIENT: 'Доступного остатка недостаточно. Проверьте поступления и сумму.',
   REFUND_CONFIRMATION_REQUIRED: 'Подтвердите фактический возврат денег клиенту.',
+  FISCAL_REQUISITE_REQUIRED: 'Для возврата через магазин не хватает реквизитов чека.',
+  FISCAL_PROFILE_ERROR: 'Тестовый профиль чека требует проверки.',
   IDEMPOTENCY_KEY_CONFLICT: 'Команда уже сохранена с другими данными. Проверьте поступления.',
   STALE_STATE: 'Состояние предоплаты изменилось. Проверьте поступления.',
 };
@@ -53,10 +55,11 @@ function hasPendingRefund(entries: PaymentEntry[]) {
   return entries.some(entry => entry.kind === 'PAYMENT' && entry.reserved_minor > (unknownByPayment.get(entry.id) ?? 0));
 }
 
-function PaymentEntryLine({entry, parent, locked, open}: {
+function PaymentEntryLine({entry, parent, locked, onlineRefundBlocked, open}: {
   entry: PaymentEntry;
   parent: PaymentReceipt | undefined;
   locked: boolean;
+  onlineRefundBlocked: boolean;
   open: (action: Action) => void;
 }) {
   const amount = `${paymentAmountText(entry.amount_minor)} ₽`;
@@ -77,7 +80,7 @@ function PaymentEntryLine({entry, parent, locked, open}: {
     {entry.kind === 'PAYMENT' && entry.available_minor > 0 && <div className="actions">
       {entry.source === 'MANUAL' && <button type="button" className="secondary" disabled={locked}
         onClick={() => open({kind: 'correction', paymentId: entry.id})}>Исправить оплату</button>}
-      <button type="button" className="secondary" disabled={locked}
+      <button type="button" className="secondary" disabled={locked || entry.source === 'YOOKASSA' && onlineRefundBlocked}
         onClick={() => open({kind: 'refund', paymentId: entry.id})}>Вернуть деньги</button>
     </div>}
   </li>;
@@ -150,7 +153,7 @@ function PaymentActionForm({action, disabled, locked, send, close}: {
 }
 
 export function ManualPayment({scope: {workspace, business, conversation, client, request, quote, order, session},
-  holdId, allocationId, suggestedMinor, csrf, expired, changed}: {
+  holdId, allocationId, suggestedMinor, csrf, expired, changed, onlineRefundBlocked = false}: {
   scope: SchedulingScope;
   holdId: string;
   allocationId: string;
@@ -158,6 +161,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
   csrf: string;
   expired: () => void;
   changed: () => void;
+  onlineRefundBlocked?: boolean;
 }) {
   const [activity, setActivity] = useState<PaymentActivity | null>(null);
   const [readError, setReadError] = useState('');
@@ -261,6 +265,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
     : target ? {kind: form.kind, payment: target} : null;
   const locked = busy || retry !== null;
   const unavailable = activity === null || Boolean(readError);
+  const refundUnavailable = onlineRefundBlocked && action?.kind === 'refund' && action.payment.source === 'YOOKASSA';
   return <section className="conversation-control" aria-label="Поступления и возвраты" aria-busy={activity === null && !readError}>
     <h6>Поступления и возвраты</h6>
     <div className="actions">
@@ -273,7 +278,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
     {activity === null && !readError && <p role="status">Загружаем поступления…</p>}
     {readError && <p role="alert" className="error">{readError}</p>}
     {action && <PaymentActionForm key={form?.kind === 'receipt' ? 'receipt' : `${form?.kind}/${target?.id}`}
-      action={action} disabled={locked || unavailable} locked={locked}
+      action={action} disabled={locked || unavailable || refundUnavailable} locked={locked}
       send={command => void send({key: crypto.randomUUID(), command})} close={() => {setForm(null); setError('');}}/>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="error">{error}</p>}
@@ -281,7 +286,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
     {activity && (activity.entries.length > 0 ? <ul aria-label="Движения по предоплате">
       {activity.entries.map(entry => <PaymentEntryLine key={entry.id} entry={entry}
         parent={entry.payment_id === null ? undefined : paymentById.get(entry.payment_id)}
-        locked={locked || unavailable} open={open}/>)}
+        locked={locked || unavailable} onlineRefundBlocked={onlineRefundBlocked} open={open}/>)}
     </ul> : <p className="empty">Поступлений пока нет.</p>)}
   </section>;
 }

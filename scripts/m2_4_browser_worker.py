@@ -9,10 +9,11 @@ import os
 import stat
 import sys
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -65,6 +66,15 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 RECONCILIATION_ACTIONS = ("checkout-reconcile", "checkout-reconcile-repeat", "checkout-confirm")
 MANUAL_PAYMENT_ACTION = "manual-payment-apply"
+FISCAL_ACTIONS = ("fiscal-intake", "fiscal-project")
+FISCAL_PHASES = (
+    "seed",
+    "price-first",
+    "deliver-quote",
+    "agree-quote",
+    "booking-offer",
+    "booking-select",
+)
 CHECKOUT_ACTIONS = (
     "checkout-register",
     "checkout-deliver",
@@ -86,6 +96,7 @@ ACTIONS = (
     "escalate-alternate",
     "knowledge-answer",
     *CHECKOUT_ACTIONS,
+    *FISCAL_ACTIONS,
 )
 COUNTER_DIRECTORY = Path("/run/m2-browser-counters")
 
@@ -191,8 +202,9 @@ def validate_operation(preset, operation):
         and preset not in ("esc_happy", "esc_narrow")
     ):
         raise ProvisioningError("Invalid finite Escalation runner action")
-    if (operation in {"knowledge-answer", *CHECKOUT_ACTIONS} and preset != "knowledge") or (
-        preset == "knowledge" and operation not in {"knowledge-answer", "stats", *CHECKOUT_ACTIONS}
+    knowledge = {"knowledge-answer", *CHECKOUT_ACTIONS, *FISCAL_ACTIONS}
+    if (operation in knowledge and preset != "knowledge") or (
+        preset == "knowledge" and operation not in knowledge | {"stats"}
     ):
         raise ProvisioningError("Finite knowledge browser action required")
 
@@ -1203,8 +1215,44 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
         await provider.aclose()
 
 
+async def fiscal_intake(args):
+    from m5_intake_fixture import Diagnostic, run
+
+    phase = args.fiscal_phase
+    workspace, business, actor = map(str, args.fiscal_scope)
+    if (phase != "seed") != bool(args.fiscal_conversation) or (
+        (phase not in {"seed", "price-first"}) != bool(args.fiscal_request)
+        or (phase == "booking-offer") != bool(args.fiscal_day)
+        or (phase == "booking-select") != bool(args.fiscal_option)
+    ):
+        raise ProvisioningError("Invalid fiscal intake phase")
+    return await run(
+        SimpleNamespace(
+            operation=phase,
+            journey="quote-manual-payment",
+            variant=args.fiscal_variant,
+            workspace=workspace,
+            business=business,
+            actor=actor,
+            conversation=args.fiscal_conversation,
+            request=args.fiscal_request,
+            booking_date=args.fiscal_day,
+            option=args.fiscal_option,
+            observe_dispatch=False,
+            receipt_key=None,
+        ),
+        Diagnostic(),
+    )
+
+
 async def action(
-    preset, operation, *, checkout_scope=None, checkout_since=None, checkout_payment=None
+    preset,
+    operation,
+    *,
+    checkout_scope=None,
+    checkout_since=None,
+    checkout_payment=None,
+    fiscal_args=None,
 ):
     global _diagnostic
     _diagnostic = BrowserDiagnostic(stage="TARGET")
@@ -1222,6 +1270,11 @@ async def action(
             _diagnostic.ready = True
             if operation == "stats":
                 return counters(preset)
+            if operation == "fiscal-intake":
+                return await fiscal_intake(fiscal_args)
+            if operation == "fiscal-project":
+                kernel = MessagingDatabase(engine, environment="TEST")
+                return {"projected": await kernel.project_fiscal_receipts()}
             if operation in CHECKOUT_ACTIONS:
                 return await payment_fixture(
                     engine, operation, checkout_scope, checkout_since, checkout_payment
@@ -1304,6 +1357,13 @@ def main():
         parser.add_argument("--checkout-scope", type=UUID, nargs=3)
         parser.add_argument("--checkout-since", type=datetime.fromisoformat)
         parser.add_argument("--checkout-payment", type=UUID)
+        parser.add_argument("--fiscal-variant", choices=("fiscal-desktop", "fiscal-narrow"))
+        parser.add_argument("--fiscal-phase", choices=FISCAL_PHASES)
+        parser.add_argument("--fiscal-scope", type=UUID, nargs=3)
+        parser.add_argument("--fiscal-conversation")
+        parser.add_argument("--fiscal-request")
+        parser.add_argument("--fiscal-day", type=date.fromisoformat)
+        parser.add_argument("--fiscal-option", type=UUID)
         args = parser.parse_args()
         preset = args.preset
         if (args.action in CHECKOUT_ACTIONS) != (args.checkout_scope is not None) or (
@@ -1315,6 +1375,20 @@ def main():
             and args.checkout_since.tzinfo is None
         ):
             raise ProvisioningError("Invalid checkout fixture arguments")
+        fiscal = (args.fiscal_variant, args.fiscal_phase, args.fiscal_scope)
+        if args.action == "fiscal-intake":
+            if not all(fiscal):
+                raise ProvisioningError("Fiscal intake fixture arguments required")
+        elif any(
+            (
+                *fiscal,
+                args.fiscal_conversation,
+                args.fiscal_request,
+                args.fiscal_day,
+                args.fiscal_option,
+            )
+        ):
+            raise ProvisioningError("Fiscal arguments belong only to fiscal intake")
         result = asyncio.run(
             action(
                 args.preset,
@@ -1322,6 +1396,7 @@ def main():
                 checkout_scope=args.checkout_scope,
                 checkout_since=args.checkout_since,
                 checkout_payment=args.checkout_payment,
+                fiscal_args=args if args.action == "fiscal-intake" else None,
             )
         )
         print(json.dumps(result, sort_keys=True))

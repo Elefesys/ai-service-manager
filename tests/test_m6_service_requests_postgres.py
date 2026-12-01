@@ -88,6 +88,16 @@ async def clear_quote_rows(connection):
             )
         ).scalar_one():
             tables += ",platform.manual_payment_movements,platform.payment_refund_intents"
+        if (
+            await connection.execute(
+                text("SELECT to_regclass('platform.fiscal_receipt_obligations') IS NOT NULL")
+            )
+        ).scalar_one():
+            tables += (
+                ",platform.fiscal_receipt_commands,platform.fiscal_receipt_evidence"
+                ",platform.fiscal_receipt_obligations,platform.fiscal_receipt_requisites"
+                ",platform.fiscal_receipt_profiles"
+            )
         await connection.execute(text(f"TRUNCATE {tables}"))
     await connection.execute(
         text("DELETE FROM platform.quote_delivery_intents WHERE workspace_id IN (:a,:b)"), scope
@@ -796,4 +806,4 @@ async def test_0025_upgrade_preserves_0024_intake_and_rejects_downgrade_with_req
         updated = await read(h, cid, draft["request_id"])
         assert "idea" not in updated["missing"] and updated["question"] != old_question
     finally:
-        await _migrate("upgrade", "0042")
+        await _migrate("upgrade", "0043")

@@ -639,8 +639,8 @@ async def test_upgrade_from_0029_preserves_sent_quote_without_promoting_waiting_
         assert (await scalar(h, "SELECT platform.quote_schema_profile()"))["valid"] is True
         pending = await telegram_inbox(h, pending_event)
     finally:
-        await _migrate("upgrade", "0042")
-    profile = await scalar(h, "SELECT platform.manual_payments_refunds_schema_profile()")
+        await _migrate("upgrade", "0043")
+    profile = await scalar(h, "SELECT platform.fiscal_receipt_schema_profile()")
     assert profile["valid"] is True
     assert (await read(h, auth, url))["quote"] == quote
     assert (await telegram_inbox(h, pending_event)).code == "DUPLICATE"

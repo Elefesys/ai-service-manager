@@ -125,6 +125,9 @@ SCHEDULING_INTENT_NONFUNCTION_SHA256 = (
 MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256 = (
     "c2639b42baa3972c241788a81ff2d50202c806d718dcc5b28203061bb33c5005"
 )
+FISCAL_RECEIPTS_NONFUNCTION_SHA256 = (
+    "719c8192364310804577f624b4b0203306db8ad84e4d90ec957452e53ca7a39a"
+)
 PAID_HOLD_NONFUNCTION_SHA256 = "ae192e49e767021de646770a259b14aee78081f75aa7dcb4e1e418dee9f14571"
 PAYMENT_RECONCILIATION_NONFUNCTION_SHA256 = (
     "17ec97b47c06838faeb7dbf678ca06169b61a3ce580eeea290f580a3016daa40"
@@ -351,6 +354,7 @@ def capture_source(root, revision="0013"):
             "0040",
             "0041",
             "0042",
+            "0043",
         },
         "Unsupported catalog revision",
     )
@@ -620,6 +624,7 @@ def source_catalog(root, revision="0013"):
             "0040": 478,
             "0041": 488,
             "0042": 499,
+            "0043": 508,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -659,6 +664,7 @@ def source_catalog(root, revision="0013"):
             "0040": 106,
             "0041": 107,
             "0042": 109,
+            "0043": 114,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -794,6 +800,17 @@ def source_catalog(root, revision="0013"):
                 if revision >= "0042"
                 else set()
             )
+            | (
+                {
+                    "platform.fiscal_receipt_profiles",
+                    "platform.fiscal_receipt_requisites",
+                    "platform.fiscal_receipt_obligations",
+                    "platform.fiscal_receipt_evidence",
+                    "platform.fiscal_receipt_commands",
+                }
+                if revision >= "0043"
+                else set()
+            )
         ),
         "Independent source column replay differs",
     )
@@ -915,11 +932,14 @@ def compare_embedded_profile(expected):
             "0040",
             "0041",
             "0042",
+            "0043",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.manual_payments_refunds_schema_profile()"
+        "platform.fiscal_receipt_schema_profile()"
+        if revision == "0043"
+        else "platform.manual_payments_refunds_schema_profile()"
         if revision == "0042"
         else "platform.paid_hold_schema_profile()"
         if revision == "0041"
@@ -1024,6 +1044,7 @@ def compare_embedded_profile(expected):
             "0040": 477,
             "0041": 487,
             "0042": 498,
+            "0043": 507,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1084,6 +1105,7 @@ def compare_embedded_profile(expected):
             "0040": 106,
             "0041": 107,
             "0042": 109,
+            "0043": 114,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1213,6 +1235,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0040",
             "0041",
             "0042",
+            "0043",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1246,6 +1269,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0040": PAYMENT_RECONCILIATION_NONFUNCTION_SHA256,
                 "0041": PAID_HOLD_NONFUNCTION_SHA256,
                 "0042": MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256,
+                "0043": FISCAL_RECEIPTS_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3362,7 +3386,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0042"),
+            source_catalog(ROOT, "0043"),
         )
 
     def persist_partition(self, work):
@@ -3546,7 +3570,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0042"
+            and source["expected_revision"] == "0043"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

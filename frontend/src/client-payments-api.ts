@@ -99,7 +99,8 @@ export type PaymentCommand = AmountAndReason & (
 
 const paymentCommands = {receipt: 'payment-receipts', correction: 'payment-corrections', refund: 'payment-refunds'} as const;
 const paymentCommandConflicts = ['ONLINE_PAYMENT_UNCERTAIN', 'REFUND_BALANCE_INSUFFICIENT',
-  'REFUND_CONFIRMATION_REQUIRED', 'IDEMPOTENCY_KEY_CONFLICT', 'STALE_STATE'] as const;
+  'REFUND_CONFIRMATION_REQUIRED', 'IDEMPOTENCY_KEY_CONFLICT', 'STALE_STATE',
+  'FISCAL_REQUISITE_REQUIRED', 'FISCAL_PROFILE_ERROR'] as const;
 const paymentEntryStatuses = ['RECORDED', 'PENDING', 'UNKNOWN', 'SUCCEEDED', 'REJECTED'] as const;
 
 export function parsePaymentActivity(value: unknown): PaymentActivity {
@@ -205,7 +206,8 @@ export function parseHoldPayment(value: unknown, hold: Hold): HoldPayment {
 
 const checkoutStatuses = ['QUEUED', 'UNKNOWN', 'WAITING', 'READY', 'NO_LINK', 'CANCELED', 'BLOCKED'] as const;
 const checkoutReasons = ['CARD_MINIMUM', 'STORE_UNAVAILABLE', 'HOLD_INACTIVE', 'CONTEXT_CHANGED',
-  'CHANNEL_RIGHTS_UNAVAILABLE', 'PROVIDER_UNKNOWN', 'IDEMPOTENCE_EXPIRED'] as const;
+  'CHANNEL_RIGHTS_UNAVAILABLE', 'PROVIDER_UNKNOWN', 'IDEMPOTENCE_EXPIRED',
+  'FISCAL_REQUISITE_REQUIRED', 'FISCAL_PROFILE_ERROR'] as const;
 const deliveryStatuses = ['PENDING', 'DISPATCHING', 'SENT', 'FAILED', 'UNKNOWN'] as const;
 
 export type Checkout = {
@@ -260,7 +262,7 @@ export const clientPaymentsApi = {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Idempotency-Key': key},
       body: JSON.stringify({...sessionReferences(scope), hold_id: hold.hold_id, replace_attempt_id: attemptId}),
-    }, ['STALE_STATE']);
+    }, ['STALE_STATE', 'FISCAL_REQUISITE_REQUIRED', 'FISCAL_PROFILE_ERROR']);
     return parseCheckout(response, hold, true);
   },
   async read(scope: SchedulingScope, hold: Hold, signal: AbortSignal) {

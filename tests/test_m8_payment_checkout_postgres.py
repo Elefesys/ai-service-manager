@@ -592,7 +592,8 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
             await assert_schema(connection, "0038", "payment_obligation_schema_profile")
     finally:
         await _migrate("upgrade", "0042")
-    await h.runtime.check()
+    async with h.migrator.connect() as connection:
+        await assert_schema(connection, "0042", "manual_payments_refunds_schema_profile")
     current = (await post_open(auth, token, work, hold.hold_id, "0038")).json()
     before["obligation"].update(
         received_minor=0, credited_minor=0, overpaid_minor=0, refunded_minor=0, payment_review=None

@@ -107,12 +107,13 @@ PY
 # Run the intake journeys after the finite messaging workers. Intake exercises
 # the shared TEST queue and can leave scheduled work for later processing.
 # The initial intake run verifies an empty calendar. Run the manual payment
-# journey after that check and before the calendar fixtures register a merchant.
+# and fiscal journeys before the calendar fixtures register a merchant.
 ASM_BROWSER_REPORT_DIR="$tmp/evidence" ASM_BROWSER_FIXTURE_FILE="$tmp/fixture.json" ASM_BROWSER_MESSAGING_FILE="$tmp/messaging.json" ASM_BROWSER_COUNTER_DIR="$counter_dir" ASM_BROWSER_ENV_FILE="$tmp/private/test.env" ASM_BROWSER_LOGIN=browser.owner ASM_BROWSER_PASSWORD_FILE="$password_file" step browser-tests 2880 sh -c '
   status=0
-  npm --prefix frontend run test:e2e -- --grep-invert "intake-duration[.]spec[.]ts" || status=$?
+  npm --prefix frontend run test:e2e -- --grep-invert "intake-duration[.]spec[.]ts|fiscal-receipts[.]spec[.]ts" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep-invert "M7[.]3A|M8[.]2B|M8[.]2C" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep "M8[.]2C" || status=$?
+  npm --prefix frontend run test:e2e -- fiscal-receipts.spec.ts || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep "M7[.]3A" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep "M8[.]2B" || status=$?
   exit "$status"

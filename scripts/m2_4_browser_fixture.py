@@ -5,9 +5,11 @@ asm_runtime runner and the browser's owner HTTP commands, never this provisioner
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 from uuid import UUID, uuid4
 
@@ -64,6 +66,7 @@ PRESETS = (
 # This identity has its own finite runtime bootstrap. It does not expand the
 # closed legacy Worker's <128 event list or alter any existing preset.
 PORTFOLIO_PRESETS = ("portfolio_photo",)
+FISCAL_ACTIONS = ("fiscal-profile", "fiscal-evidence", "fiscal-overdue")
 ACTIONS = (
     "inventory",
     "stats",
@@ -76,6 +79,7 @@ ACTIONS = (
     "downgrade",
     "disable",
     "restrict",
+    *FISCAL_ACTIONS,
 )
 
 
@@ -96,6 +100,8 @@ def validate_operation(preset, operation):
     }
     if operation in allowed and preset not in allowed[operation]:
         raise ProvisioningError("Invalid finite messaging state change")
+    if operation in FISCAL_ACTIONS and preset != "knowledge":
+        raise ProvisioningError("Finite fiscal TEST preset required")
 
 
 def target():
@@ -382,12 +388,12 @@ async def native_policy(connection, params, preset, operation, source_tree):
         .one()
     )
     installed = (
-        await connection.execute(text("SELECT platform.manual_payments_refunds_schema_profile()"))
+        await connection.execute(text("SELECT platform.fiscal_receipt_schema_profile()"))
     ).scalar_one()
     if (
         not isinstance(installed, dict)
         or set(installed) != {"schema_revision", "valid", "profile_sha256"}
-        or installed["schema_revision"] != "0042"
+        or installed["schema_revision"] != "0043"
         or installed["valid"] is not True
         or not isinstance(installed["profile_sha256"], str)
         or re.fullmatch("[0-9a-f]{64}", installed["profile_sha256"]) is None
@@ -401,7 +407,7 @@ async def native_policy(connection, params, preset, operation, source_tree):
     # no old writers are started by it. This is not an operator drain probe.
     profile = dict(
         source_tree=source_tree,
-        schema_revision="0042",
+        schema_revision=installed["schema_revision"],
         profile_sha256=installed["profile_sha256"],
         drain_confirmed=True,
     )
@@ -426,9 +432,90 @@ async def native_policy(connection, params, preset, operation, source_tree):
     return {"command_completed": True}
 
 
-async def action(preset, operation, source_tree=None):
+async def fiscal_fixture(connection, params, operation, receipt, evidence):
+    params = params | {
+        "business": (
+            await connection.execute(
+                text("""
+                    SELECT c.business_id
+                    FROM app.channel_connections c
+                    JOIN platform.workspace_memberships m ON m.workspace_id=c.workspace_id
+                    WHERE c.workspace_id=:ws AND m.user_account_id=:actor
+                      AND m.role='OWNER' AND m.status='ACTIVE' AND c.provider='CONTROLLED'
+                      AND c.bot_identity=:bot AND c.external_connection_id=:route
+                """),
+                params | {"bot": bot("knowledge"), "route": route("knowledge")},
+            )
+        ).scalar_one(),
+        "receipt": receipt,
+    }
+    if operation == "fiscal-profile":
+        await connection.execute(
+            text("""
+                INSERT INTO platform.fiscal_receipt_profiles(
+                    workspace_id,business_id,effective_from,responsible_id,
+                    prepayment_minutes,refund_minutes,offset_minutes,correction_minutes,requires_delivery
+                )
+                SELECT :ws,:business,clock_timestamp(),:actor,60,30,120,45,true
+                WHERE NOT EXISTS(
+                    SELECT 1 FROM platform.fiscal_receipt_profiles
+                    WHERE (workspace_id,business_id)=(:ws,:business)
+                )
+            """),
+            params,
+        )
+        profile = (
+            await connection.execute(
+                text("""
+                    SELECT id FROM platform.fiscal_receipt_profiles
+                    WHERE (workspace_id,business_id,responsible_id,route,status,requires_delivery)
+                      =(:ws,:business,:actor,'MANUAL_OWNER','ACTIVE',true)
+                """),
+                params,
+            )
+        ).scalar_one()
+        return {"profile_id": str(profile)}
+    if operation == "fiscal-overdue":
+        result = await connection.execute(
+            text("""
+                UPDATE platform.fiscal_receipt_obligations SET due_at=source_at+interval '1 millisecond'
+                WHERE (workspace_id,business_id,id)=(:ws,:business,:receipt)
+                  AND status IN ('REQUIRED','WAITING','FAILED')
+                  AND due_at IS NOT NULL AND source_at+interval '1 millisecond'<clock_timestamp()
+            """),
+            params,
+        )
+        if result.rowcount != 1:
+            raise ProvisioningError("Open scoped fiscal TEST obligation required")
+        return {"changed": True}
+    token = "test_" + secrets.token_urlsafe(27)
+    result = await connection.execute(
+        text("""
+            INSERT INTO platform.fiscal_receipt_evidence(
+                workspace_id,business_id,receipt_id,kind,evidence_digest,verified_at
+            )
+            SELECT workspace_id,business_id,id,:kind,:digest,clock_timestamp()
+            FROM platform.fiscal_receipt_obligations
+            WHERE (workspace_id,business_id,id)=(:ws,:business,:receipt)
+              AND profile_version_id IS NOT NULL
+              AND ((:kind='DELIVERY' AND status='REGISTERED')
+                OR (:kind='REGISTRATION' AND status IN ('REQUIRED','WAITING','FAILED')))
+        """),
+        params
+        | {"kind": evidence.upper(), "digest": hashlib.sha256(token.encode("ascii")).hexdigest()},
+    )
+    if result.rowcount != 1:
+        raise ProvisioningError("Scoped fiscal TEST evidence stage required")
+    return {"evidence_token": token}
+
+
+async def action(preset, operation, source_tree=None, *, fiscal_receipt=None, fiscal_evidence=None):
     validate_operation(preset, operation)
     validate_native_source(operation, source_tree)
+    if (operation in {"fiscal-evidence", "fiscal-overdue"}) != (fiscal_receipt is not None) or (
+        (operation == "fiscal-evidence") != (fiscal_evidence in {"registration", "delivery"})
+    ):
+        raise ProvisioningError("Bounded fiscal TEST case required")
     url = target()
     engine = create_async_engine(url, hide_parameters=True, connect_args={"connect_timeout": 3})
     try:
@@ -438,6 +525,10 @@ async def action(preset, operation, source_tree=None):
                 return await inventory(connection)
             owner = await identity(connection, preset)
             params = {"ws": owner.workspace_id, "actor": owner.user_account_id}
+            if operation in FISCAL_ACTIONS:
+                return await fiscal_fixture(
+                    connection, params, operation, fiscal_receipt, fiscal_evidence
+                )
             if operation in {"native-enable", "native-pause"}:
                 return await native_policy(connection, params, preset, operation, source_tree)
             if operation == "material-stats":
@@ -492,10 +583,21 @@ def main():
         parser.add_argument("--preset", choices=PRESETS)
         parser.add_argument("--action", required=True, choices=ACTIONS)
         parser.add_argument("--source-tree")
+        parser.add_argument("--fiscal-receipt", type=UUID)
+        parser.add_argument("--fiscal-evidence", choices=("registration", "delivery"))
         args = parser.parse_args()
         print(
             json.dumps(
-                asyncio.run(action(args.preset, args.action, args.source_tree)), sort_keys=True
+                asyncio.run(
+                    action(
+                        args.preset,
+                        args.action,
+                        args.source_tree,
+                        fiscal_receipt=args.fiscal_receipt,
+                        fiscal_evidence=args.fiscal_evidence,
+                    )
+                ),
+                sort_keys=True,
             )
         )
         return 0

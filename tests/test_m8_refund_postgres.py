@@ -8,6 +8,7 @@ import pytest
 from asm.client_payments.reconciliation import PaymentReconciliation
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.worker import Worker
+from generic_pg_schema import assert_schema
 from m8_payment_checkout_fixtures import (
     SHOP,
     PaymentWire,
@@ -474,7 +475,8 @@ async def test_upgrade_0041_preserves_receipts_refund_appointment_and_late_revie
         if adapter is not None:
             await adapter.aclose()
 
-    await h.runtime.check()
+    async with h.migrator.connect() as connection:
+        await assert_schema(connection, "0042", "manual_payments_refunds_schema_profile")
     assert await query(h, movements_sql) == before
     assert [
         await card(auth, timely, hold.hold_id),

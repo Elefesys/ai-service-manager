@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {clientPaymentsApi, paymentAmountText as money} from './client-payments-api';
 import type {Checkout, HoldPayment, PaymentReview} from './client-payments-api';
+import {FiscalReceiptPanel} from './FiscalReceiptPanel';
+import type {FiscalHoldView} from './fiscal-receipts-api';
 import {IntakeError} from './intake-api';
 import {ManualPayment} from './ManualPayment';
 import type {Booking, SchedulingScope} from './scheduling-api';
@@ -8,9 +10,11 @@ import {deadlineText} from './scheduling-api';
 
 type Props = {
   scope: SchedulingScope;
-  booking: Booking & {hold_id: string};
+  booking: {hold_id: string; allocation_id: string; outcome?: Booking['outcome']; expires_at?: string};
   expired: () => void;
   csrf: string;
+  focusReceipt?: string;
+  fiscalChanged?: () => void;
 };
 type State = HoldPayment | {error: string; retry?: boolean};
 
@@ -23,6 +27,8 @@ function checkoutMessage(attempt: Checkout) {
     case 'HOLD_INACTIVE': return 'Удержание больше не действует. Ссылка не отправлена.';
     case 'CONTEXT_CHANGED': return 'Диалог изменился. Ссылка не отправлена.';
     case 'CHANNEL_RIGHTS_UNAVAILABLE': return 'У канала нет права отправить ссылку.';
+    case 'FISCAL_REQUISITE_REQUIRED': return 'Для оплаты через магазин не хватает реквизитов чека.';
+    case 'FISCAL_PROFILE_ERROR': return 'Тестовый профиль чека требует проверки.';
     case 'IDEMPOTENCE_EXPIRED':
     case 'PROVIDER_UNKNOWN': return 'Результат создания оплаты не подтверждён.';
   }
@@ -51,13 +57,14 @@ const reviewText: Record<Exclude<PaymentReview, 'OVERPAYMENT'>, string> = {
 
 export function PaymentObligation({
   scope: {workspace, business, conversation, client, request, quote, order, session},
-  booking, expired, csrf,
+  booking, expired, csrf, focusReceipt, fiscalChanged,
 }: Props) {
   const {hold_id, allocation_id, outcome} = booking;
   const expiresAt = 'expires_at' in booking ? booking.expires_at : null;
   const [state, setState] = useState<State | null>(null);
   const [retry, setRetry] = useState(0);
   const [summaryRevision, setSummaryRevision] = useState(0);
+  const [fiscal, setFiscal] = useState<FiscalHoldView | null>(null);
   const key = useRef<string>(null);
   const [attempt, setAttempt] = useState<Checkout | null>(null);
   const [checkoutError, setCheckoutError] = useState('');
@@ -192,7 +199,7 @@ export function PaymentObligation({
       {checkout && <div data-testid="payment-checkout" data-attempt-id={checkout.id}>
         <p role="status">{checkoutMessage(checkout)}</p>
         {active && payment.received_minor === 0 && payment.status === 'UNPAID' && checkout.status === 'CANCELED' &&
-          <button type="button" className="secondary" disabled={replacing} onClick={() => void replace(checkout)}>
+          <button type="button" className="secondary" disabled={replacing || Boolean(fiscal?.checkout_block_reason)} onClick={() => void replace(checkout)}>
             Создать новую ссылку
           </button>}
         {checkoutError && <p role="alert">{checkoutError}</p>}
@@ -200,10 +207,20 @@ export function PaymentObligation({
     </>;
   }
 
+  const refresh = () => setSummaryRevision(value => value + 1);
+  const reason = (block: NonNullable<FiscalHoldView['checkout_block_reason']>) => block === 'FISCAL_REQUISITE_REQUIRED'
+    ? 'в тестовом профиле отсутствуют реквизиты чека.' : 'тестовый профиль чека требует проверки.';
+
   return <>{payment && summary(payment)}
-    {state.requires_prepayment && <ManualPayment key={[...Object.values(scope), hold_id, allocation_id].join('/')}
-      scope={scope} holdId={hold_id} allocationId={allocation_id} csrf={csrf} expired={expired}
-      suggestedMinor={due !== null && due > 0 ? due : null}
-      changed={() => setSummaryRevision(value => value + 1)}/>}
+    {state.requires_prepayment && <>
+      {fiscal?.checkout_block_reason && <p role="status">Оплата через магазин недоступна — {reason(fiscal.checkout_block_reason)}</p>}
+      {fiscal?.refund_block_reason && <p role="status">Возврат через магазин недоступен — {reason(fiscal.refund_block_reason)}</p>}
+      <ManualPayment key={[...Object.values(scope), hold_id, allocation_id].join('/')}
+        scope={scope} holdId={hold_id} allocationId={allocation_id} csrf={csrf} expired={expired}
+        suggestedMinor={due !== null && due > 0 ? due : null} onlineRefundBlocked={Boolean(fiscal?.refund_block_reason)}
+        changed={refresh}/>
+      <FiscalReceiptPanel scope={scope} holdId={hold_id} csrf={csrf} expired={expired}
+        refresh={summaryRevision} focusReceipt={focusReceipt} onView={setFiscal} changed={fiscalChanged}/>
+    </>}
   </>;
 }

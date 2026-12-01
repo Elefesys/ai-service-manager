@@ -55,9 +55,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0042"
-NATIVE_CONTEXT_PROFILE_SHA256 = "7ec29f7ffe3b427f732806551dcdcc24e43ad207ab20cab5843cfe9c9bbfa858"
-NATIVE_PROFILE_BODY_SHA256 = "1fc304adf3f2e63981017e575a2de14b9486c818710f20d93fbe6fa4b44a1108"
+DATABASE_SCHEMA_REVISION = "0043"
+NATIVE_CONTEXT_PROFILE_SHA256 = "8f4c1283bdef7f4035e522984c290dba1aad0025ad12b8f8a2cd0756128ac836"
+NATIVE_PROFILE_BODY_SHA256 = "14cf18d27a061b30a4517820355fba7d3e0ecfe0b3c1cde6365fc70959d047f3"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -94,7 +94,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.manual_payments_refunds_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.fiscal_receipt_schema_profile()')
             """)
             )
         )
@@ -291,6 +291,7 @@ def create_app(
     from asm.conversations.native_context_http import install_native_context
     from asm.files.config import StorageSettings
     from asm.files.storage import S3ObjectStorage
+    from asm.fiscalization.http import install_fiscalization
     from asm.intake.http import install_intake
     from asm.knowledge.http import install_knowledge
     from asm.messaging.database import MessagingDatabase
@@ -379,6 +380,7 @@ def create_app(
     install_service_requests(app, auth, config)
     install_scheduling(app, auth, config)
     install_client_payments(app, auth, config)
+    install_fiscalization(app, auth, config)
     install_payment_webhook(
         app,
         MessagingDatabase(db.engine, environment=config.environment)
@@ -650,6 +652,7 @@ async def serve(
             ai=ai,
             checkout=checkout if settings.yookassa_issue_links else None,
             reconciliation=reconciliation,
+            fiscal_receipts=settings.environment in {"LOCAL", "TEST"},
         )
     finally:
         if yookassa is not None:

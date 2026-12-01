@@ -139,6 +139,11 @@ async def test_real_postgres_capabilities_and_roles(database):
             "escalations",
             "file_object_uploads",
             "file_objects",
+            "fiscal_receipt_commands",
+            "fiscal_receipt_evidence",
+            "fiscal_receipt_obligations",
+            "fiscal_receipt_profiles",
+            "fiscal_receipt_requisites",
             "human_context_observations",
             "human_context_policy_receipts",
             "human_context_reconciliations",
@@ -215,7 +220,7 @@ async def test_real_postgres_capabilities_and_roles(database):
             "workspace_service_modes",
             "workspace_subscriptions",
             "workspaces",
-        ], "The material tables must match schema 0042"
+        ], "The material tables must match schema 0043"
 
 
 async def test_rls_no_context_and_cross_workspace_reads(probe):

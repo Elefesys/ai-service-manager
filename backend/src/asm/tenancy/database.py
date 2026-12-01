@@ -523,6 +523,43 @@ class TenantUnitOfWork:
             error_mapper=database_error,
         )
 
+    async def fiscal_receipts_owner(self, selection: dict[str, object], hold: UUID) -> Any:
+        return await self._service_request_execute(
+            "SELECT platform.fiscal_receipts_owner(CAST(:selection AS jsonb),:hold)",
+            {"selection": json.dumps(selection, allow_nan=False), "hold": hold},
+        )
+
+    async def fiscal_receipt_tasks_owner(self, business: UUID, cursor: UUID | None) -> Any:
+        return await self._service_request_execute(
+            "SELECT platform.fiscal_receipt_tasks_owner(:business,:cursor)",
+            {"business": business, "cursor": cursor},
+        )
+
+    async def fiscal_receipt_owner_command(
+        self,
+        selection: dict[str, object],
+        hold: UUID,
+        receipt: UUID,
+        key: str,
+        action: str,
+        payload: dict[str, object],
+    ) -> Any:
+        from asm.fiscalization.database import database_error
+
+        return await self._service_request_execute(
+            "SELECT platform.fiscal_receipt_owner_command(CAST(:selection AS jsonb),:hold,:receipt,"
+            ":key,:action,CAST(:payload AS jsonb))",
+            {
+                "selection": json.dumps(selection, allow_nan=False),
+                "hold": hold,
+                "receipt": receipt,
+                "key": key,
+                "action": action,
+                "payload": json.dumps(payload, allow_nan=False),
+            },
+            error_mapper=database_error,
+        )
+
     async def scheduling_owner_booking(self, selection: dict[str, object]) -> Any:
         return await self._service_request_execute(
             "SELECT platform.scheduling_owner_booking(CAST(:selection AS jsonb))",
