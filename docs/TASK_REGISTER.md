@@ -2,9 +2,9 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2C IN_PROGRESS · C7 · 2026-11-30
+## CURRENT — M8.2C REVIEW · C8 · 2026-12-01
 
-Единственная активная задача — ручной учёт наличных и переводов, исправление ошибки с сохранением истории и полный или частичный возврат по решению владельца. C7 ведёт, C1 отвечает за права и owner API, C2 — за резерв и движения в PostgreSQL, C5 — за минимальные действия в карточке. База `main` `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`, ветка `c7/m8-2c-manual-payments-refunds`, миграция `migrations/versions/0042_manual_payments_refunds.py` поверх `0041`. Первый показ — одни и те же 500 ₽ наличными после повтора и перезагрузки. Проверка остатка — два одновременных возврата по 300 ₽ из одного поступления на 500 ₽. [Поручение и критерии P6](tasks/M8_HANDOFF.md#m8-2c) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2c-paths).
+Единственная активная задача — независимое ревью ручной оплаты и возврата по P6 в Draft PR #77. Ветка `c7/m8-2c-manual-payments-refunds`, head `2545a1124db84fc0be506cedf1abbf05299d8785`, база `main` `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`. Миграция `migrations/versions/0042_manual_payments_refunds.py` поверх `0041`. На PostgreSQL 18.6 C0 закрыл остаток `C0-M8.2C-02`. При запоздалом `pending` мастер смог отдельно вернуть доступные 200 ₽ после успеха внешнего возврата и 500 ₽ после его отмены. CI — 12/12 с первой попытки, `m4-runtime-db` — 160/160. Проверка настоящего тестового магазина ЮKassa — `NOT RUN`. [Результат C0 и задание C8](tasks/M8_HANDOFF.md#m8-2c-c8) · [Критерии и границы P6](tasks/M8_HANDOFF.md#m8-2c) · [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/46453724104).
 
 ## История — M8.2B INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-30
 
