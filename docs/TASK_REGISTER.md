@@ -2,9 +2,13 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.2C IN_PROGRESS · C7 · 2026-11-30
+## CURRENT — M8.3 IN_PROGRESS · C7 · 2026-12-01
 
-Единственная активная задача — ручной учёт наличных и переводов, исправление ошибки с сохранением истории и полный или частичный возврат по решению владельца. C7 ведёт, C1 отвечает за права и owner API, C2 — за резерв и движения в PostgreSQL, C5 — за минимальные действия в карточке. База `main` `8626e6ac8f0b37faff04f1fb8ef8a34ae0b65389`, ветка `c7/m8-2c-manual-payments-refunds`, миграция `migrations/versions/0042_manual_payments_refunds.py` поверх `0041`. Первый показ — одни и те же 500 ₽ наличными после повтора и перезагрузки. Проверка остатка — два одновременных возврата по 300 ₽ из одного поступления на 500 ₽. [Поручение и критерии P6](tasks/M8_HANDOFF.md#m8-2c) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-2c-paths).
+Единственная выдача — чек по предоплате и возврату для одного тестового профиля `MANUAL_OWNER`. Ведущий C7, C1 — owner API и права, C2 — PostgreSQL, C5 — карточка и очередь задач мастера. База `dda0f88e125a4cfd4b803161b3ff04bb0e6338dc`, ветка `c7/m8-3-manual-fiscal-receipts`, миграция `0043_fiscal_receipt_obligations.py` поверх `0042`. Первый показ — получены 500 ₽, видны срок и ответственный за чек, после подтверждения сохраняется ссылка на тестовое доказательство. [Поручение и критерии P7](tasks/M8_HANDOFF.md#m8-3) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-3-paths).
+
+## История — M8.2C INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-12-01
+
+В #77 C8 принял ручной учёт и возврат на `2545a1124db84fc0be506cedf1abbf05299d8785`. После слияния на `99dd12f7b636f2b83eac0dbc673776c4d61f8187` в двух сценариях R2 отложенная тестовая реплика меняла счётчик сообщений. #78 исправил подготовку диалога. На фактическом merge-коммите `dda0f88e125a4cfd4b803161b3ff04bb0e6338dc` дерево совпало с проверенным `c47049ef7c7a3b0777eb48746189a4e2034e1382`. Отдельный `push/main` прошёл 12/12 с первой попытки, включая 1 394 интеграционных теста в `foundation` и `m4-runtime-db` на `0042`. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Ревью C8 по P6](https://github.com/Elefesys/ai-service-manager/pull/77#pullrequestreview-6123617060) · [Исправление #78](https://github.com/Elefesys/ai-service-manager/pull/78) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46589216178) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/46589216178/artifacts/15459546306).
 
 ## История — M8.2B INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-11-30
 
