@@ -1270,6 +1270,8 @@ M8_FISCAL_RECEIPTS_DOCS = {"AGENTS.md", "docs/TASK_REGISTER.md", "docs/tasks/M8_
 M8_FISCAL_RECEIPTS_MIGRATION = "migrations/versions/0043_fiscal_receipt_obligations.py"
 M8_FISCAL_RECEIPTS_PATHS = {
     M8_FISCAL_RECEIPTS_MIGRATION,
+    # Approved for the billing fixture's transactional reset of receipt references.
+    "tests/test_m1_3_c0_acceptance.py",
     "backend/src/asm/auth/http.py",
     "backend/src/asm/foundation.py",
     "backend/src/asm/telegram/provisioning.py",
