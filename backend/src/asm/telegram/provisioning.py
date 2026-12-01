@@ -499,7 +499,7 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
         if (
             len(expected["functions"]) != 508
             or len(expected["columns"]) != 114
-            or sum(map(len, expected["columns"].values())) != 1581
+            or sum(map(len, expected["columns"].values())) != 1582
         ):
             raise ValueError
         return runner, expected

@@ -79,6 +79,19 @@ def observed_attempt(value: object) -> str | None:
         return None
 
 
+def observed_capture(value: object) -> str | None:
+    if type(value) is not str or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+        r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-5][0-9])",
+        value,
+    ):
+        return None
+    try:
+        return datetime.fromisoformat(value).astimezone(UTC).isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
 def refund_observation(value: object, payment_id: str) -> dict[str, object] | None:
     if type(value) is not dict:
         return None
@@ -388,6 +401,9 @@ class YooKassa:
             else None,
             "test": raw["test"] if type(raw.get("test")) is bool else None,
             "paid": raw["paid"] if type(raw.get("paid")) is bool else None,
+            "captured_at": observed_capture(raw.get("captured_at"))
+            if kind == "PAYMENT" and status == "succeeded" and raw.get("paid") is True
+            else None,
             "attempt_id": observed_attempt(metadata.get("asm_attempt_id"))
             if isinstance(metadata, dict)
             else None,

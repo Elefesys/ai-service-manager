@@ -3,6 +3,7 @@
 import asyncio
 import json
 from base64 import b64decode
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -70,6 +71,7 @@ class ReconciliationWire(ProviderWire):
     def paid(self):
         (row,) = self.objects.values()
         row.update(status="succeeded", paid=True)
+        row.setdefault("captured_at", datetime.now(UTC).isoformat())
         return row
 
 
@@ -99,6 +101,7 @@ async def notify(client, object_id, event="payment.succeeded", *, url=NOTIFY):
                 "test": False,
                 "recipient": {"account_id": "999"},
                 "amount": {"value": "10.00", "currency": "USD"},
+                "captured_at": "2000-01-01T00:00:00Z",
             },
         },
     )

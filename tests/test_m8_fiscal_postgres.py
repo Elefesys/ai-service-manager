@@ -8,11 +8,13 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import pytest
+from asm.client_payments.reconciliation import PaymentReconciliation
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.worker import Worker
 from m7_scheduling_fixtures import ZONE
 from m8_fiscal_fixtures import issue_fiscal_evidence, seed_fiscal_profile
 from m8_payment_checkout_fixtures import (
+    SHOP,
     PaymentWire,
     accept_work,
     checkout_worker,
@@ -112,17 +114,23 @@ async def offline_refund(auth, token, work, hold, payment, key):
     )
 
 
-async def restart_workers(h):
+async def restart_workers(h, adapter=None):
     engines = [
         create_async_engine(h.runtime.engine.url, poolclass=NullPool, hide_parameters=True)
         for _ in range(2)
     ]
     try:
+        kernels = [MessagingDatabase(engine, environment="TEST") for engine in engines]
         workers = [
             Worker(
-                MessagingDatabase(engine, environment="TEST"), PaymentWire(), fiscal_receipts=True
+                kernel,
+                PaymentWire(),
+                fiscal_receipts=True,
+                reconciliation=PaymentReconciliation(kernel, adapter, {SHOP.scope: SHOP})
+                if adapter is not None
+                else None,
             )
-            for engine in engines
+            for kernel in kernels
         ]
         return await asyncio.gather(*(worker.run_once() for worker in workers))
     finally:
@@ -225,7 +233,8 @@ async def test_manual_receipts_recover_and_preserve_money_and_visit(
     balances = {row["id"]: row for row in (await activity(auth, work, hold))["entries"]}
     assert balances[payment]["amount_minor"] == 50_000
     assert balance(balances[payment]) == (30_000, 0, 20_000)
-    assert await restart_workers(h) == [False, False]
+    await restart_workers(h)
+    assert {item["kind"]: item for item in (await receipt_view(auth, work, hold))["items"]} == final
 
     offset = await fiscal_command(*submit, "p7-service", "SERVICE_PERFORMED")
     assert await fiscal_command(*submit, "p7-service-again", "SERVICE_PERFORMED") == offset
@@ -324,6 +333,127 @@ async def test_shop_receipts_survive_webhook_replay_and_new_worker(paid_checkout
         refund_posts=1,
         extra_posts=0,
     )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["delayed", "timely", "missing", "invalid", "future", "before_checkout", "historical"],
+)
+async def test_receipt_uses_verified_capture_time(scheduling_pg, auth, payment_webhook, scenario):
+    h = scheduling_pg
+    webhook, _ = payment_webhook
+    effective_a = datetime.now(UTC) - timedelta(minutes=4)
+    profile_a = None
+    if scenario != "historical":
+        profile_a = await seed_fiscal_profile(h, effective_from=effective_a, prepayment_minutes=1)
+    provider = RefundWire()
+    _, work, hold, day, _, adapter = await start_checkout(h, auth, provider)
+    try:
+        payment = provider.paid()
+        captured_at = datetime.now(UTC)
+        profile_b = None
+        if scenario == "delayed":
+            # Age the checkout and capture together, keeping the real Hold and worker flow.
+            captured_at -= timedelta(seconds=62)
+            await modify(
+                h,
+                """UPDATE app.payment_checkout_attempts SET
+                created_at=created_at-interval '2 minutes',
+                first_request_at=first_request_at-interval '2 minutes'
+                WHERE provider_id=:payment""",
+                payment=payment["id"],
+            )
+            profile_b = await seed_fiscal_profile(
+                h,
+                effective_from=captured_at + timedelta(seconds=1),
+                prepayment_minutes=120,
+                requires_delivery=False,
+            )
+        if scenario == "missing":
+            del payment["captured_at"]
+        else:
+            payment["captured_at"] = {
+                "invalid": "2026-02-31T12:15:00Z",
+                "future": (captured_at + timedelta(hours=1)).isoformat(),
+                "before_checkout": (captured_at - timedelta(hours=1)).isoformat(),
+            }.get(scenario, captured_at.isoformat().replace("+00:00", "Z"))
+
+        worker = refund_worker(h, adapter)
+        if scenario == "historical":
+            await _migrate("downgrade", "0042")
+            try:
+                assert await notify(webhook, payment["id"]) == 200
+                assert await worker.run_once()
+            finally:
+                await _migrate("upgrade", "0043")
+            profile_a = await seed_fiscal_profile(
+                h, effective_from=effective_a, prepayment_minutes=1
+            )
+        else:
+            assert await notify(webhook, payment["id"]) == 200
+        worker.fiscal_receipts = True
+        await pair_drain(h, worker)
+        visit = await assert_booked(auth, work, hold, day)
+        (movement,) = (await activity(auth, work, hold))["entries"]
+        (receipt,) = (await receipt_view(auth, work, hold))["items"]
+        (task,) = await tasks(auth, work)
+        (timing,) = await query(
+            h,
+            """SELECT verified_at,provider_captured_at
+            FROM app.payment_movements WHERE id=:id""",
+            id=movement["id"],
+        )
+        assert timing["verified_at"] == datetime.fromisoformat(movement["recorded_at"])
+        assert movement["amount_minor"] == receipt["amount_minor"] == 50_000
+        assert movement["id"] == receipt["source_movement_id"]
+        assert {k: v for k, v in task.items() if k != "scope"} == receipt
+        counters = await effects(h)
+        posts_before = checkout_posts(provider) + len(provider.refund_posts)
+        assert await notify(webhook, payment["id"]) == 200
+        await restart_workers(h, adapter)
+        posts_after = checkout_posts(provider) + len(provider.refund_posts)
+        assert posts_before == posts_after == 1
+        assert provider.verified_gets == [("payments", payment["id"])]
+        assert (await activity(auth, work, hold))["entries"] == [movement]
+        assert (await receipt_view(auth, work, hold))["items"] == [receipt]
+        assert await tasks(auth, work) == [task]
+        assert await assert_booked(auth, work, hold, day) == visit
+        assert await effects(h) == counters
+        report(
+            scenario,
+            captured_at=payment.get("captured_at"),
+            verified_at=movement["recorded_at"],
+            stored_captured_at=timing["provider_captured_at"],
+            profile_a=profile_a,
+            profile_b=profile_b,
+            profile=receipt["profile_version_id"],
+            due_at=receipt["due_at"],
+            overdue=receipt["overdue"],
+            requires_delivery=receipt["requires_delivery"],
+            error_code=receipt["error_code"],
+            amount_minor=movement["amount_minor"],
+            movement=movement["id"],
+            receipt=receipt["id"],
+            tasks=1,
+            appointment=visit["appointment_id"],
+            appointments=counters["appointments"],
+            get=1,
+            posts=posts_before,
+            extra_posts=0,
+        )
+        if scenario in ("delayed", "timely"):
+            assert timing["provider_captured_at"] == captured_at < timing["verified_at"]
+            assert receipt["profile_version_id"] == str(profile_a)
+            assert datetime.fromisoformat(receipt["due_at"]) == captured_at + timedelta(minutes=1)
+            assert receipt["overdue"] is (scenario == "delayed")
+            assert receipt["requires_delivery"] is True
+        else:
+            assert timing["provider_captured_at"] is None
+            assert receipt["status"] == "REVIEW"
+            assert receipt["error_code"] == "HISTORICAL_OPERATION_TIME_UNKNOWN"
+            assert receipt["profile_version_id"] is None and receipt["due_at"] is None
+    finally:
+        await adapter.aclose()
 
 
 async def test_fiscal_gate_blocks_new_posts_and_preserves_known_shop_facts(paid_checkout):

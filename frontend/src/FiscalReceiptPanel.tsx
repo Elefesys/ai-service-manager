@@ -25,6 +25,7 @@ const errorText: Record<string, string> = {
   FISCAL_REQUISITE_REQUIRED: 'В тестовом профиле отсутствуют реквизиты для чека.',
   FISCAL_PROFILE_ERROR: 'Тестовый профиль чека требует проверки.',
   HISTORICAL_PROFILE_UNKNOWN: 'Не удалось определить профиль чека на дату операции.',
+  HISTORICAL_OPERATION_TIME_UNKNOWN: 'Не удалось подтвердить время оплаты для выбора профиля и срока чека.',
   EVIDENCE_MISMATCH: 'Доказательство не подходит для выбранного действия с этим чеком.',
   IDEMPOTENCY_KEY_CONFLICT: 'Команда с этим ключом уже сохранена с другими данными. Обновите чеки.',
   STALE_STATE: 'Состояние чека изменилось. Обновите чеки и проверьте действие.',
@@ -35,6 +36,9 @@ export function fiscalReceiptTitle(receipt: FiscalReceipt) {
 }
 
 export function fiscalReceiptStatus(receipt: FiscalReceipt) {
+  if (receipt.status === 'REVIEW' && receipt.error_code === 'HISTORICAL_OPERATION_TIME_UNKNOWN') {
+    return 'нужно проверить время оплаты';
+  }
   const status = receipt.status === 'REGISTERED' && receipt.requires_delivery && !receipt.delivered_at
     ? 'зарегистрирован, ждём передачи' : statuses[receipt.status];
   return receipt.overdue ? `${status} · срок истёк` : status;
@@ -65,6 +69,9 @@ export function FiscalReceiptFacts({receipt}: {receipt: FiscalReceipt}) {
   return <dl className="billing-facts">
     <dt>Ответственный</dt><dd><ReceiptActor value={receipt.responsible_id}/></dd>
     <dt>Срок</dt><dd><ReceiptDate value={receipt.due_at}/></dd>
+    {receipt.requires_delivery && !receipt.registered_at && <>
+      <dt>Передача клиенту</dt><dd>Требуется подтверждение</dd>
+    </>}
   </dl>;
 }
 
