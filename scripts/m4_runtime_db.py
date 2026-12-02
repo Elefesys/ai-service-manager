@@ -1394,6 +1394,7 @@ M8_PAYMENT_FISCAL_UI_PATHS = {
     "tests/test_m4_runtime_db_runner.py",
     "tests/test_m4_runtime_migrations.py",
     "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_capability_probe.py",
     "tests/test_m5_configuration_postgres.py",
     "tests/test_m5_intake_v7_repair_migrations.py",
     "tests/test_m5_knowledge_runtime_postgres.py",

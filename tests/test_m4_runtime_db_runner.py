@@ -3852,6 +3852,7 @@ SCHEDULING_PROOF_PATHS = {
         "frontend/src/PaymentReconciliationReview.tsx",
         "frontend/src/OwnerWork.tsx",
         "frontend/e2e/fiscal-receipts.spec.ts",
+        "tests/test_m5_capability_probe.py",
         "tests/test_m8_paid_hold_postgres.py",
     },
     "holds": HOLD_PROOF_PATHS,
