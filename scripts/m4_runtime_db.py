@@ -1355,6 +1355,7 @@ M8_PAYMENT_FISCAL_UI_PATHS = {
     "backend/src/asm/telegram/provisioning.py",
     "contracts/openapi.json",
     "frontend/e2e/fiscal-receipts.spec.ts",
+    "frontend/e2e/intake-duration.spec.ts",
     "frontend/src/App.tsx",
     "frontend/src/ManualPayment.tsx",
     "frontend/src/OwnerCalendar.tsx",

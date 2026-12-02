@@ -2391,18 +2391,16 @@ test('@narrow M7.2B reopens a visit after conflict, reschedule and cancellation'
       order_id: refs.order_id, session_id: agreement.session_id});
     return view;
   }
-  async function reopen() {
+  async function reopen(expected: Booking) {
     await page.reload();
     await openWorkspace(page);
-    const readBooking = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return response.request().method() === 'GET' && `${url.pathname}${url.search}` === bookingPath;
-    });
     await openConversation(page, conversation);
     await expect(intake.getByTestId('service-request-id')).toHaveText(firstId);
-    const response = await readBooking;
-    expect(response.status()).toBe(200);
-    return await response.json() as SessionBookingView;
+    await expect(section).toHaveAttribute('data-session-id', agreement.session_id);
+    const bookingId = 'appointment_id' in expected ? expected.appointment_id : expected.hold_id;
+    await expect(section).toHaveAttribute('data-booking-id', bookingId);
+    await expect(section).toHaveAttribute('data-booking-status', expected.outcome);
+    return current();
   }
   function optionAt(offer: Offer, time: string) {
     const option = offer.options.find(value => Date.parse(value.visit_start) === Date.parse(`${day}T${time}:00+07:00`));
@@ -2438,7 +2436,7 @@ test('@narrow M7.2B reopens a visit after conflict, reschedule and cancellation'
   const move = {...refs, option_id: optionId, reason: 'Изменили время по просьбе клиента.'};
   const conflict = await command(`${appointment}/reschedule`, 's6-browser-conflict', move, 409);
   expect(conflict).toEqual({error: {code: 'CALENDAR_CONFLICT', affected: [{kind: 'BLOCK', id: block.block_id}]}});
-  expect(await reopen()).toMatchObject({booking: source, history: []});
+  expect(await reopen(source)).toMatchObject({booking: source, history: []});
   await expect(section.getByText('10:00–11:05 · UTC+07:00', {exact: true}).first()).toBeVisible();
 
   await command(`${blocks}/${block.block_id}/release`, 's6-browser-unblock', {});
@@ -2450,7 +2448,7 @@ test('@narrow M7.2B reopens a visit after conflict, reschedule and cancellation'
     outcome: 'CONFIRMED', previous_appointment_id: initial.appointment_id,
     visit_start: `${day}T10:30:00+07:00`, visit_end: `${day}T11:35:00+07:00`, timezone,
   }});
-  const moved = await reopen();
+  const moved = await reopen(changed.booking);
   expect(moved.booking).toEqual(changed.booking);
   expect(moved.history).toMatchObject([{appointment_id: initial.appointment_id, outcome: 'CANCELLED', cancel_reason: move.reason}]);
   await expect(section.getByText('10:30–11:35 · UTC+07:00', {exact: true}).first()).toBeVisible();
@@ -2460,7 +2458,7 @@ test('@narrow M7.2B reopens a visit after conflict, reschedule and cancellation'
   if (changed.booking.outcome !== 'CONFIRMED') throw new Error('Expected the rescheduled visit');
   const cancelled = await command(`${session}/booking/${changed.booking.appointment_id}/cancel`, 's6-browser-cancel',
     {...refs, reason: 'Клиент отменил визит.'}) as Change;
-  const closed = await reopen();
+  const closed = await reopen(cancelled.booking);
   expect(cancelled).toMatchObject({outcome: 'CANCELLED', session_id: agreement.session_id});
   expect(closed.booking).toEqual(cancelled.booking);
   expect(closed.history).toHaveLength(2);

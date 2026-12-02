@@ -3848,6 +3848,7 @@ SCHEDULING_PROOF_PATHS = {
         "tests/test_m8_fiscal_owner_postgres.py",
     },
     "payment_fiscal_ui": {
+        "frontend/e2e/intake-duration.spec.ts",
         "frontend/src/PaymentReconciliationReview.tsx",
         "frontend/src/OwnerWork.tsx",
         "frontend/e2e/fiscal-receipts.spec.ts",
