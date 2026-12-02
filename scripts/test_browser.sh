@@ -113,8 +113,9 @@ ASM_BROWSER_REPORT_DIR="$tmp/evidence" ASM_BROWSER_FIXTURE_FILE="$tmp/fixture.js
   npm --prefix frontend run test:e2e -- --grep-invert "intake-duration[.]spec[.]ts|fiscal-receipts[.]spec[.]ts" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep-invert "M7[.]3A|M8[.]2B|M8[.]2C" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep "M8[.]2C" || status=$?
-  npm --prefix frontend run test:e2e -- fiscal-receipts.spec.ts || status=$?
+  npm --prefix frontend run test:e2e -- fiscal-receipts.spec.ts --grep-invert "M8[.]4A" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep "M7[.]3A" || status=$?
   npm --prefix frontend run test:e2e -- intake-duration.spec.ts --grep "M8[.]2B" || status=$?
+  npm --prefix frontend run test:e2e -- fiscal-receipts.spec.ts --grep "M8[.]4A" || status=$?
   exit "$status"
 '

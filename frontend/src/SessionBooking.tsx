@@ -1,11 +1,14 @@
 import {useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
+import {bookingIssueLabel, type BookingIssue} from './client-payments-api';
 import {PaymentObligation} from './PaymentObligation';
 import {IntakeError} from './intake-api';
 import {deadlineText, schedulingApi, timeInterval} from './scheduling-api';
 import type {Booking, SessionBookingView, SchedulingScope} from './scheduling-api';
 
+export type PaymentBookingReview = {booking: Extract<Booking, {expires_at: string}>; issue: BookingIssue};
 type Props = {scope: SchedulingScope; expired: () => void; refresh?: number; csrf?: string; actions?: (booking: Booking | null) => ReactNode;
+  paymentReview?: PaymentBookingReview;
   fiscalTask?: {receiptId: string; holdId: string; allocationId: string}; fiscalChanged?: () => void};
 type Reading = {key: string} & ({view: SessionBookingView} | {error: string});
 
@@ -42,8 +45,15 @@ function BookingHistory({history}: Pick<SessionBookingView, 'history'>) {
   </details>;
 }
 
+function PaymentReviewDetails({booking, issue}: PaymentBookingReview) {
+  return <section aria-label="Исходное удержание" data-hold-id={booking.hold_id}>
+    <p><strong>Визит по этому удержанию не подтверждён.</strong> {bookingIssueLabel[issue]}</p>
+    <p>Время исходного удержания {booking.date} · {timeInterval(booking.visit_start, booking.visit_end, booking.date)} · {booking.timezone}</p>
+  </section>;
+}
+
 export function SessionBooking({scope: {workspace, business, conversation, client, request, quote, order, session}, expired, refresh = 0,
-  csrf, actions, fiscalTask, fiscalChanged}: Props) {
+  csrf, actions, fiscalTask, fiscalChanged, paymentReview}: Props) {
   const key = [workspace, business, conversation, client, request, quote, order, session].join('/');
   const [reading, setReading] = useState<Reading | null>(null);
 
@@ -78,8 +88,11 @@ export function SessionBooking({scope: {workspace, business, conversation, clien
   const booking = current && 'view' in current ? current.view.booking : null;
   const normalPaymentBooking = booking?.hold_id ? booking
     : current && 'view' in current ? current.view.history.find(entry => entry.hold_id) : null;
-  const paymentBooking = fiscalTask && normalPaymentBooking?.hold_id !== fiscalTask.holdId
-    ? {hold_id: fiscalTask.holdId, allocation_id: fiscalTask.allocationId} : normalPaymentBooking;
+  const reviewedHold = paymentReview?.booking;
+  const paymentBooking = reviewedHold ? {hold_id: reviewedHold.hold_id, allocation_id: reviewedHold.allocation_id}
+    : fiscalTask && normalPaymentBooking?.hold_id !== fiscalTask.holdId
+      ? {hold_id: fiscalTask.holdId, allocation_id: fiscalTask.allocationId} : normalPaymentBooking;
+  const currentIsReviewedHold = booking && 'expires_at' in booking && booking.hold_id === reviewedHold?.hold_id;
   return <section className="session-booking" aria-label="Запись сейчас" aria-busy={current === null}
     data-session-id={session} data-booking-id={booking ? ('appointment_id' in booking ? booking.appointment_id : booking.hold_id) : undefined}
     data-booking-status={booking?.outcome}>
@@ -87,8 +100,9 @@ export function SessionBooking({scope: {workspace, business, conversation, clien
     <div aria-live="polite">
       {current === null ? <p>Проверяем состояние записи…</p> :
         'error' in current ? <p role="alert">{current.error}</p> : <>
-          <BookingDetails booking={current.view.booking}/>
-          {csrf && (current.view.requires_prepayment || fiscalTask) && paymentBooking?.hold_id &&
+          {!currentIsReviewedHold && <BookingDetails booking={current.view.booking}/>}
+          {paymentReview && <PaymentReviewDetails {...paymentReview}/>}
+          {csrf && (current.view.requires_prepayment || fiscalTask || reviewedHold) && paymentBooking?.hold_id &&
             <PaymentObligation key={`${key}/${paymentBooking.hold_id}`}
               scope={{workspace, business, conversation, client, request, quote, order, session}}
               booking={{...paymentBooking, hold_id: paymentBooking.hold_id}} csrf={csrf} expired={expired}

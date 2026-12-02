@@ -1,30 +1,69 @@
 import {useEffect, useId, useState} from 'react';
-import {clientPaymentsApi, type PaymentReconciliationPage} from './client-payments-api';
+import {bookingIssueLabel, clientPaymentsApi, type PaidHoldReview, type PaymentReconciliationPage} from './client-payments-api';
 import {priceAmount} from './configuration-api';
 import {IntakeError} from './intake-api';
+import {ownerCalendarApi, workScope} from './owner-calendar-api';
 import type {BusinessScope} from './owner-calendar-api';
+import {OwnerWork} from './OwnerWork';
+import type {SchedulingScope} from './scheduling-api';
+import type {PaymentBookingReview} from './SessionBooking';
 
 type Reading = PaymentReconciliationPage | {error: string};
-
-const bookingIssueLabel = {
-  HOLD_EXPIRED: 'Срок удержания истёк.',
-  HOLD_RELEASED: 'Удержание больше не действует.',
-  AGREEMENT_CHANGED: 'Согласованные условия изменились.',
-  CALENDAR_CONFLICT: 'Время занято.',
-};
 
 function reviewAmount(amount: number, currency: string) {
   return currency === 'RUB' ? priceAmount(amount)
     : `${(amount / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2})} ${currency}`;
 }
 
-export function PaymentReconciliationReview({scope: {workspace, business}, expired}: {
+function PaidHoldWork({scope: {workspace, business}, review, csrf, expired, close}: {
+  scope: BusinessScope; review: PaidHoldReview; csrf: string; expired: () => void; close: () => void;
+}) {
+  const [work, setWork] = useState<{scope: SchedulingScope; label: string; review: PaymentBookingReview} | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const {signal} = controller;
+    const scope = {workspace, business};
+    async function open() {
+      try {
+        const [entry] = await ownerCalendarApi.conflictEntries(scope, [{kind: 'HOLD', id: review.hold_id}], signal);
+        if (signal.aborted) return;
+        if (entry?.kind !== 'HOLD' || Date.parse(entry.booking.visit_start) !== Date.parse(review.visit_start) ||
+            entry.booking.timezone !== review.timezone) {
+          setError('Исходное удержание недоступно.');
+          return;
+        }
+        setWork({scope: workScope(scope, entry), label: entry.work_label,
+          review: {booking: entry.booking, issue: review.booking_issue}});
+      } catch (cause) {
+        if (signal.aborted) return;
+        const status = cause instanceof IntakeError ? cause.status : null;
+        if (status === 401) expired();
+        setError(status === 403 || status === 404 ? 'Исходное удержание недоступно.' : 'Не удалось открыть эту работу.');
+      }
+    }
+    void open();
+    return () => controller.abort();
+  }, [workspace, business, review, expired]);
+
+  return work ? <OwnerWork scope={work.scope} label={work.label} paymentReview={work.review} csrf={csrf} expired={expired} close={close}/> :
+    <section className="calendar-work" aria-label="Работа из поступления">
+      {error ? <p role="alert">{error}</p> : <p role="status">Открываем работу…</p>}
+      <button type="button" className="secondary" onClick={close}>Закрыть работу</button>
+    </section>;
+}
+
+export function PaymentReconciliationReview({scope, expired, csrf}: {
   scope: BusinessScope;
   expired: () => void;
+  csrf: string;
 }) {
+  const {workspace, business} = scope;
   const title = useId();
   const [reading, setReading] = useState<Reading | null>(null);
   const [cursors, setCursors] = useState<string[]>([]);
+  const [opened, setOpened] = useState<PaidHoldReview | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,6 +75,7 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
       } catch (cause) {
         if (signal.aborted) return;
         const status = cause instanceof IntakeError ? cause.status : null;
+        if (status === 401 || status === 403 || status === 404) setOpened(null);
         if (status === 401) {
           expired();
           return;
@@ -77,6 +117,7 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
             <time dateTime={item.visit_start}>{new Date(item.visit_start).toLocaleString('ru-RU', {
               timeZone: item.timezone, dateStyle: 'short', timeStyle: 'short',
             })} · {item.timezone}</time>
+            <button type="button" className="secondary" onClick={() => setOpened(item)}>Открыть работу</button>
           </>}
         </li>)}
       </ul> : <p className="empty">Поступлений на разбор нет.</p>}
@@ -87,5 +128,6 @@ export function PaymentReconciliationReview({scope: {workspace, business}, expir
           onClick={() => readPage([...cursors, nextCursor])}>Следующая страница</button>}
       </div>}
     </>}
+    {opened && <PaidHoldWork key={opened.id} scope={scope} review={opened} csrf={csrf} expired={expired} close={() => setOpened(null)}/>}
   </section>;
 }

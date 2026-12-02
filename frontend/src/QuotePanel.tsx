@@ -7,6 +7,7 @@ import {SchedulingAvailability} from './SchedulingAvailability';
 import type {CalendarAvailability} from './SchedulingAvailability';
 import type {Booking, SchedulingScope} from './scheduling-api';
 import {SessionBooking} from './SessionBooking';
+import type {PaymentBookingReview} from './SessionBooking';
 import type {IntakeScope,QuoteAgreement,QuoteDelivery,QuoteReplyNotice,QuoteStatus,RequestQuote,ServiceRequestDraft} from './intake-api';
 
 const statusText:Record<QuoteStatus,string>={
@@ -51,6 +52,7 @@ type CalendarAgreement = CalendarAvailability & {
 type Props={
  scope:IntakeScope;draft:ServiceRequestDraft;refresh:string;csrf:string;
  approvalChange:ApprovalSelection|null;expired:()=>void;openMessage?:OpenMessage;calendar?:CalendarAgreement;
+ paymentReview?:PaymentBookingReview & {expected:SchedulingScope};
 };
 
 function DeliveryStatus({status,reason}:Pick<QuoteDelivery,'status'|'reason'>){
@@ -89,7 +91,7 @@ const replyText:Record<QuoteReplyNotice['outcome'],string>={
  DECLINED:'Клиент отклонил предложение.',
 };
 
-function Agreement({agreement,draft,csrf,expired,calendar}:{agreement:QuoteAgreement;draft:ServiceRequestDraft;csrf:string;expired:()=>void;calendar?:CalendarAgreement}){
+function Agreement({agreement,draft,csrf,expired,calendar,paymentReview}: Pick<Props, 'draft'|'csrf'|'expired'|'calendar'|'paymentReview'> & {agreement:QuoteAgreement}){
  const {source,quote}=agreement;
  const evidence=useRef<HTMLDetailsElement>(null);
  const evidenceId=useId();
@@ -116,12 +118,13 @@ function Agreement({agreement,draft,csrf,expired,calendar}:{agreement:QuoteAgree
    <summary>Принятые условия · {quote.code}</summary>
    <QuoteTerms quote={quote} revision={draft.revision}/>
   </details>
-  <SessionBooking scope={schedulingScope} expired={expired} refresh={calendar?.refresh} csrf={calendar ? csrf : undefined} actions={calendar?.actions}/>
-  <SchedulingAvailability scope={schedulingScope} csrf={csrf} expired={expired} calendar={calendar} workName={draft.facts.find(fact=>fact.field==='idea')?.value}/>
+  <SessionBooking scope={schedulingScope} expired={expired} refresh={calendar?.refresh} csrf={csrf}
+   actions={calendar?.actions} paymentReview={paymentReview}/>
+  {!paymentReview&&<SchedulingAvailability scope={schedulingScope} csrf={csrf} expired={expired} calendar={calendar} workName={draft.facts.find(fact=>fact.field==='idea')?.value}/>}
  </section>;
 }
 
-export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,openMessage,calendar}:Props){
+export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,openMessage,calendar,paymentReview}:Props){
  const [delivery,setDelivery]=useState<QuoteDelivery|null>(null);
  const [error,setError]=useState('');
  const replyNavigation=useRef<AbortController|null>(null);
@@ -178,19 +181,21 @@ export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,open
  const reply=delivery?.reply_notice;
  const agreement=delivery?.agreement;
  const material=agreement?.quote.material;
+ const expected=calendar?.expected??paymentReview?.expected;
  const selected=material?.request_id===draft.request_id&&material.workspace_id===scope.workspace&&
   material.business_id===scope.business&&material.conversation_id===scope.conversation&&material.client_id===scope.client&&
-  (!calendar||(agreement?.quote.quote_id===calendar.expected.quote&&agreement.order_id===calendar.expected.order&&agreement.session_id===calendar.expected.session));
+  (!expected||(agreement?.quote.quote_id===expected.quote&&agreement.order_id===expected.order&&agreement.session_id===expected.session));
  return <section aria-label="Предложение клиенту" style={{overflowWrap:'anywhere'}}>
   <h4>Предложение клиенту</h4>
   {error&&<p role="alert">{error}</p>}
   {!error&&!delivery&&<p role="status">Проверяем статус предложения…</p>}
   {delivery&&<DeliveryStatus status={delivery.status} reason={delivery.reason}/>}
   {delivery?.quote&&<QuoteTerms quote={delivery.quote} revision={draft.revision}/>}
-  {calendar&&delivery&&!selected&&<p role="alert">Согласованные условия сеанса изменились. Откройте работу из календаря заново.</p>}
-  {agreement&&selected&&<Agreement key={agreement.acceptance_id} agreement={agreement} draft={draft} csrf={csrf} expired={expired} calendar={calendar}/>}
+  {expected&&delivery&&!selected&&<p role="alert">Согласованные условия сеанса изменились. Откройте работу {calendar?'из календаря':'из задачи о поступлении'} заново.</p>}
+  {agreement&&selected&&<Agreement key={agreement.acceptance_id} agreement={agreement} draft={draft} csrf={csrf} expired={expired}
+   calendar={calendar} paymentReview={paymentReview}/>}
   {reply&&<p role="status">{replyText[reply.outcome]}{' '}
-   {calendar?'Ответ клиента':<a href={`#message-${reply.message_id}`} onClick={event=>openReply(event,reply.message_id)}>Ответ клиента</a>}</p>}
+   {expected?'Ответ клиента':<a href={`#message-${reply.message_id}`} onClick={event=>openReply(event,reply.message_id)}>Ответ клиента</a>}</p>}
   {previous&&<section aria-label="Предыдущая версия">
    <h5>Предыдущая версия</h5>
    <DeliveryStatus status={previous.status} reason={previous.reason}/>

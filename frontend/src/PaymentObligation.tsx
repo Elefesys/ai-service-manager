@@ -194,6 +194,7 @@ export function PaymentObligation({
         {underpaid && ` · Недоплата ${money(payment.amount_minor - payment.received_minor)} ₽`}
         {payment.refunded_minor > 0 && ` · Возвращено ${money(payment.refunded_minor)} ₽`}
       </p>
+      {!active && <p>Срок исходного удержания <time dateTime={paymentDeadline}>{deadlineText(deadline)}</time></p>}
       {payment.payment_review && payment.payment_review !== 'OVERPAYMENT' &&
         <p data-testid="payment-review">{reviewText[payment.payment_review]}</p>}
       {checkout && <div data-testid="payment-checkout" data-attempt-id={checkout.id}>

@@ -64,7 +64,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-RECONCILIATION_ACTIONS = ("checkout-reconcile", "checkout-reconcile-repeat", "checkout-confirm")
+RECONCILIATION_ACTIONS = (
+    "checkout-reconcile",
+    "checkout-reconcile-repeat",
+    "checkout-confirm",
+    "checkout-late",
+)
 MANUAL_PAYMENT_ACTION = "manual-payment-apply"
 FISCAL_ACTIONS = ("fiscal-intake", "fiscal-project")
 FISCAL_PHASES = (
@@ -1122,11 +1127,14 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 raise ProvisioningError("Scoped checkout delivery required")
             return await super().send(permit)
 
-    async def run_scoped_job(worker, after, kind, job_id=None):
+    async def claim_since(worker, after):
         kernel._claim_scan[worker.worker_id] = ScanStep(
             step="BUSY", scan_until=datetime.now(UTC), at=after, id=UUID(int=0)
         )
-        claim = await kernel.claim_job(worker.worker_id)
+        return await kernel.claim_job(worker.worker_id)
+
+    async def run_scoped_job(worker, after, kind, job_id=None):
+        claim = await claim_since(worker, after)
         if (
             claim is None
             or (claim.kind, claim.workspace_id, claim.connection_id)
@@ -1188,8 +1196,11 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
             expected_gets = int(operation != "checkout-reconcile-repeat")
             if (payment_gets, post_calls, send_calls) != (expected_gets, 0, 0):
                 raise ProvisioningError("Unexpected reconciliation GET, checkout or delivery")
-            if operation == "checkout-confirm":
+            if operation in ("checkout-confirm", "checkout-late"):
                 await run_scoped_job(worker, now, "APPLY_PAID_HOLD")
+            if operation == "checkout-late" and await claim_since(worker, now) is not None:
+                raise ProvisioningError("Late payment queued unexpected work")
+            if operation == "checkout-confirm":
                 await run_scoped_job(worker, now, "SEND_PAID_HOLD_CONFIRMATION")
                 if wire.effects != 1 or send_calls != 1:
                     raise ProvisioningError("One committed paid visit confirmation required")
@@ -1357,7 +1368,17 @@ def main():
         parser.add_argument("--checkout-scope", type=UUID, nargs=3)
         parser.add_argument("--checkout-since", type=datetime.fromisoformat)
         parser.add_argument("--checkout-payment", type=UUID)
-        parser.add_argument("--fiscal-variant", choices=("fiscal-desktop", "fiscal-narrow"))
+        parser.add_argument(
+            "--fiscal-variant",
+            choices=(
+                "fiscal-desktop",
+                "fiscal-narrow",
+                "late-desktop-a",
+                "late-desktop-b",
+                "late-narrow-a",
+                "late-narrow-b",
+            ),
+        )
         parser.add_argument("--fiscal-phase", choices=FISCAL_PHASES)
         parser.add_argument("--fiscal-scope", type=UUID, nargs=3)
         parser.add_argument("--fiscal-conversation")

@@ -3,7 +3,7 @@ import {IntakeError} from './intake-api';
 import {CalendarCommandFeedback, OwnerBlockForm, useCalendarCommand} from './OwnerCalendarActions';
 import {clientLabel, entryId, ownerCalendarApi, workScope} from './owner-calendar-api';
 import type {BusinessScope, CalendarEntry, OwnerDay, WorkEntry} from './owner-calendar-api';
-import {OwnerCalendarWork} from './OwnerCalendarWork';
+import {OwnerWork} from './OwnerWork';
 import {deadlineText} from './SessionBooking';
 import {dateValue, timeInterval} from './scheduling-api';
 import type {SchedulingScope} from './scheduling-api';
@@ -173,9 +173,9 @@ function CalendarPanel({scope, csrf, expired, id}: {
     {reading?.error && <p role="alert" className="error">{reading.error}</p>}
     {day && <DayEntries key={day.date} scope={scope} day={day} csrf={csrf} changed={changed} expired={expired}
       open={open} follow={(row, nextDate, nextId) => { open(row); setDate(nextDate); setFollowed(nextId); }}/>}
-    {work && shownDate && !reading?.error && <OwnerCalendarWork key={work.id} scope={work.scope} label={work.label} date={shownDate}
-      version={day ? JSON.stringify([day.schedule_version, day.entries]) : ''} csrf={csrf} refresh={refresh}
-      changed={changed} expired={expired} close={() => setWork(null)}/>}
+    {work && shownDate && !reading?.error && <OwnerWork key={work.id} scope={work.scope} label={work.label}
+      calendar={{date: shownDate, version: day ? JSON.stringify([day.schedule_version, day.entries]) : '', refresh, changed}}
+      csrf={csrf} expired={expired} close={() => setWork(null)}/>}
   </div>;
 }
 

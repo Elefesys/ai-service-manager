@@ -1339,6 +1339,32 @@ M8_FISCAL_RECEIPTS_MODULE_PATH = re.compile(
     r"|tests/m8_(?:fiscal[a-z_0-9]*|payment[a-z_0-9]*|paid_hold|manual_payment|refund)_fixtures\.py"
 )
 
+M8_PAYMENT_FISCAL_UI_BASE = "b0bb919b46ad13a410b1184e93f90b9cdc4abe7e"
+M8_PAYMENT_FISCAL_UI_TREE = "b8a4915685e4d254f747e00b75e07243f5f5835b"
+M8_PAYMENT_FISCAL_UI_ASSIGNMENT = "eaa26a547fb20ee952a0efefaa53d77ce253a23d"
+M8_PAYMENT_FISCAL_UI_ASSIGNMENT_TREE = "7bf61560ef1e1d088ab172bff5278efa2d14c9c9"
+M8_PAYMENT_FISCAL_UI_BRANCH = "c5/m8-4a-payment-fiscal-ui"
+M8_PAYMENT_FISCAL_UI_DOCS = M8_FISCAL_RECEIPTS_DOCS
+M8_PAYMENT_FISCAL_UI_MIGRATION = None
+M8_PAYMENT_FISCAL_UI_PATHS = {
+    "frontend/e2e/fiscal-receipts.spec.ts",
+    "frontend/src/App.tsx",
+    "frontend/src/OwnerCalendar.tsx",
+    "frontend/src/OwnerCalendarWork.tsx",
+    "frontend/src/OwnerWork.tsx",
+    "frontend/src/PaymentObligation.tsx",
+    "frontend/src/PaymentReconciliationReview.test.tsx",
+    "frontend/src/PaymentReconciliationReview.tsx",
+    "frontend/src/QuotePanel.tsx",
+    "frontend/src/SessionBooking.tsx",
+    "frontend/src/client-payments-api.ts",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/test_browser.sh",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m8_paid_hold_postgres.py",
+}
+
 
 class SchedulingSource(NamedTuple):
     prefix: str
@@ -3767,6 +3793,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M8_FISCAL_RECEIPTS_DOCS,
             M8_FISCAL_RECEIPTS_MIGRATION,
             M8_FISCAL_RECEIPTS_PATHS,
+            "0043",
+        ),
+        SchedulingSource(
+            "m8_payment_fiscal_ui",
+            M8_PAYMENT_FISCAL_UI_BASE,
+            M8_PAYMENT_FISCAL_UI_TREE,
+            M8_PAYMENT_FISCAL_UI_ASSIGNMENT,
+            M8_PAYMENT_FISCAL_UI_ASSIGNMENT_TREE,
+            M8_PAYMENT_FISCAL_UI_BRANCH,
+            M8_PAYMENT_FISCAL_UI_DOCS,
+            M8_PAYMENT_FISCAL_UI_MIGRATION,
+            M8_PAYMENT_FISCAL_UI_PATHS,
             "0043",
         ),
     )

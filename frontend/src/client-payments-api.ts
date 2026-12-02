@@ -131,13 +131,19 @@ export function parsePaymentActivity(value: unknown): PaymentActivity {
   return {online_payment_uncertain: response.online_payment_uncertain, entries};
 }
 
-const bookingIssues = ['HOLD_EXPIRED', 'HOLD_RELEASED', 'AGREEMENT_CHANGED', 'CALENDAR_CONFLICT'] as const;
+export const bookingIssueLabel = {
+  HOLD_EXPIRED: 'Срок удержания истёк.',
+  HOLD_RELEASED: 'Удержание больше не действует.',
+  AGREEMENT_CHANGED: 'Согласованные условия изменились.',
+  CALENDAR_CONFLICT: 'Время занято.',
+};
+export type BookingIssue = keyof typeof bookingIssueLabel;
 type ReviewAmount = {id: string; amount_minor: number; currency: string};
-type ReconciliationReview = ReviewAmount & (
-  {reason: 'UNBOUND_PAYMENT'} |
-  {reason: 'PAID_HOLD_NOT_CONFIRMED'; booking_issue: typeof bookingIssues[number];
-    hold_id: string; visit_start: string; timezone: string; overpaid_minor: number}
-);
+export type PaidHoldReview = ReviewAmount & {
+  reason: 'PAID_HOLD_NOT_CONFIRMED'; booking_issue: BookingIssue;
+  hold_id: string; visit_start: string; timezone: string; overpaid_minor: number;
+};
+type ReconciliationReview = (ReviewAmount & {reason: 'UNBOUND_PAYMENT'}) | PaidHoldReview;
 export type PaymentReconciliationPage = {
   items: ReconciliationReview[];
   next_cursor: string | null;
@@ -153,8 +159,9 @@ function parseReconciliationReviews(value: unknown, cursor: string | null): Paym
       if (!uuid(paid.id) || !integer(paid.amount_minor, 1, Number.MAX_SAFE_INTEGER) || paid.currency !== 'RUB' ||
           !integer(paid.overpaid_minor, 0, paid.amount_minor) ||
           !uuid(paid.hold_id) || !instant(paid.visit_start) || typeof paid.timezone !== 'string' || !paid.timezone ||
-          !bookingIssues.some(issue => issue === paid.booking_issue)) return invalid();
-      return paid as ReconciliationReview;
+          typeof paid.booking_issue !== 'string' || !Object.hasOwn(bookingIssueLabel, paid.booking_issue)) return invalid();
+      try { new Intl.DateTimeFormat('ru-RU', {timeZone: paid.timezone}); } catch { return invalid(); }
+      return paid as PaidHoldReview;
     }
     const item = object(raw, ['id', 'amount_minor', 'currency', 'reason']);
     if (!uuid(item.id) || !integer(item.amount_minor, 1, 9_999_999_999_999) ||

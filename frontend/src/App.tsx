@@ -208,7 +208,7 @@ function Console() {
     {businessScope && ownerSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER') &&
       <Fragment key={`${workspace}/${selectedId}`}>
         <FiscalReceiptTasks scope={businessScope} expired={expireCalendarSession} csrf={ownerSession.csrf_token}/>
-        <PaymentReconciliationReview scope={businessScope} expired={expireCalendarSession}/>
+        <PaymentReconciliationReview scope={businessScope} expired={expireCalendarSession} csrf={ownerSession.csrf_token}/>
         <OwnerCalendar scope={businessScope} csrf={ownerSession.csrf_token} expired={expireCalendarSession}/>
       </Fragment>}
     <ConfigurationPanel session={ownerSession} workspace={workspace} business={selected} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />

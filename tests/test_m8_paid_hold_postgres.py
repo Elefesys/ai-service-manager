@@ -34,7 +34,7 @@ from test_m3_1_native_context_postgres import claim_job, scalar
 from test_m4_reply_rights_postgres import connection, telegram
 from test_m6_owner_decisions_postgres import owner_post
 from test_m7_scheduling_holds_postgres import command_http, offer, owner_get
-from test_m7_scheduling_owner_day_postgres import day_route, shorten_hold_fixture
+from test_m7_scheduling_owner_day_postgres import conflicts_route, day_route, shorten_hold_fixture
 from test_m7_scheduling_reschedule_postgres import initial_appointment, owner_booking, wall
 from test_m8_payment_checkout_postgres import attempts, modify, run_checkout
 from test_m8_payment_reconciliation_postgres import (
@@ -57,7 +57,7 @@ from test_m8_payment_reconciliation_postgres import search_pg as search_pg
 from test_m8_payment_reconciliation_postgres import seeded as seeded
 from test_m8_payment_reconciliation_postgres import service_request_pg as service_request_pg
 from test_m8_payment_reconciliation_r1_postgres import fresh_worker
-from test_tenancy_postgres import BA2
+from test_tenancy_postgres import BA2, BB, UA, A, B
 
 pytestmark = pytest.mark.integration
 
@@ -254,6 +254,28 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
             hold.hold_id,
             50_000,
         )
+        lookup = conflicts_route(hold_id=task["hold_id"])
+        (work,) = (await owner_get(auth, lookup))["entries"]
+        assert work["kind"] == "HOLD"
+        assert work["selection"] == a.selection.model_dump(exclude={"workspace_id", "business_id"})
+        assert work["booking"] == (await owner_booking(auth, a))["booking"]
+        assert (work["booking"]["hold_id"], work["booking"]["allocation_id"]) == (
+            hold.hold_id,
+            hold.allocation_id,
+        )
+        assert await owner_get(auth, conflicts_route(business=BA2, hold_id=task["hold_id"])) == {
+            "entries": []
+        }
+        for path, status, code in (
+            (
+                conflicts_route(workspace=B, business=BB, hold_id=task["hold_id"]),
+                403,
+                "ACCESS_DENIED",
+            ),
+            (a.booking_url(client_id=b.selection.client_id), 404, "NOT_FOUND"),
+        ):
+            denied = await auth.client.get(path)
+            assert (denied.status_code, denied.json()) == (status, {"error": {"code": code}})
         first_movements = [dict(row) for row in await movements(h)]
         assert len(first_movements) == 1
 
@@ -288,6 +310,7 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
         assert await pair_drain(h, fresh_worker(h, adapter)) == []
         assert (await reviews(auth, a))["items"] == [refreshed_task]
         assert await card(auth, a, hold.hold_id) == refreshed_card
+        assert await owner_get(auth, lookup) == {"entries": [work]}
         assert await owner_booking(auth, b) == b_before
         assert await job_and_outbox(h) == []
         assert await scalar(h, "SELECT count(*) FROM app.appointments") == 1
@@ -305,6 +328,21 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
         ]
         assert provider.verified_gets == [("payments", payment["id"]), ("payments", second_id)]
         assert (await reviews(auth, a, BA2))["items"] == []
+        membership = text(
+            "UPDATE platform.workspace_memberships SET role=:role WHERE (workspace_id,user_account_id)=(:ws,:owner)"
+        )
+        async with h.migrator.begin() as conn:
+            await conn.execute(membership, {"role": "ADMIN", "ws": A, "owner": UA})
+        try:
+            for path in (lookup, a.booking_url()):
+                denied = await auth.client.get(path)
+                assert (denied.status_code, denied.json()) == (
+                    403,
+                    {"error": {"code": "ACCESS_DENIED"}},
+                )
+        finally:
+            async with h.migrator.begin() as conn:
+                await conn.execute(membership, {"role": "OWNER", "ws": A, "owner": UA})
         assert provider.counters(checkout.adapter)["post"] == 1
         proof(
             "late-b-owns-time",
@@ -316,6 +354,8 @@ async def test_p4_late_payment_keeps_b_and_one_owner_review(scheduling_pg, auth,
             a_overpaid_minor=refreshed_task["overpaid_minor"],
             a_confirmations=0,
             a_review=task["id"],
+            a_order=work["selection"]["order_id"],
+            a_session=work["selection"]["session_id"],
             a_obligation=refreshed_card["obligation"]["id"],
             movements=len(saved_movements),
             b_appointment=appointment.appointment_id,
@@ -527,9 +567,11 @@ async def test_p4_admits_only_current_confirmation_to_telegram(
     webhook, _ = payment_webhook
     provider = ReconciliationWire()
     confirmation_phase = False
+    confirmation_text = None
     calls = []
 
     async def transport(request):
+        nonlocal confirmation_text
         assert not worker_active()
         data = json.loads(request.content)
         assert data["business_connection_id"] == EXTERNAL
@@ -540,7 +582,8 @@ async def test_p4_admits_only_current_confirmation_to_telegram(
             return connection(reply=not (confirmation_phase and scenario == "rights_revoked"))
         assert method == "sendMessage" and data["chat_id"] == h.intake_scope["chat"]
         if confirmation_phase:
-            assert "16:00" in data["text"]
+            confirmation_text = data["text"]
+            assert confirmation_text == f"Запись подтверждена на {day:%d.%m.%Y} 16:00 ({ZONE})."
             assert (
                 await scalar(h, "SELECT count(*) FROM app.appointments WHERE status='CONFIRMED'")
                 == 1
@@ -637,11 +680,13 @@ async def test_p4_admits_only_current_confirmation_to_telegram(
             proof(
                 scenario,
                 outbox=final["outbox_id"],
+                message=final["message_id"],
                 delivery=final["status"],
                 original_appointment=original,
                 current_appointment=after["booking"]["appointment_id"],
                 telegram_observations=calls.count("getBusinessConnection"),
                 telegram_send_calls=calls.count("sendMessage"),
+                delivered_text=confirmation_text if expected == "SENT" else None,
                 new_provider_posts=0,
             )
         finally:

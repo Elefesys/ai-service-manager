@@ -3845,6 +3845,12 @@ SCHEDULING_PROOF_PATHS = {
         "frontend/e2e/fiscal-receipts.spec.ts",
         "tests/test_m8_fiscal_owner_postgres.py",
     },
+    "payment_fiscal_ui": {
+        "frontend/src/PaymentReconciliationReview.tsx",
+        "frontend/src/OwnerWork.tsx",
+        "frontend/e2e/fiscal-receipts.spec.ts",
+        "tests/test_m8_paid_hold_postgres.py",
+    },
     "holds": HOLD_PROOF_PATHS,
     "appointments": APPOINTMENT_PROOF_PATHS,
     "reschedule": {
@@ -3863,6 +3869,7 @@ def slice_prefix(feature):
         "paid_hold",
         "manual_payments_refunds",
         "fiscal_receipts",
+        "payment_fiscal_ui",
     }:
         return "M8_" + feature.upper()
     return ("M7_" if feature in SCHEDULING_FEATURES else "M6_") + feature.upper()
@@ -3874,7 +3881,13 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is None:
-        existing = f.root / carrier.M7_SCHEDULING_INTENTS_MIGRATION
+        existing = (
+            f.root
+            / {
+                "scheduling_acceptance": carrier.M7_SCHEDULING_INTENTS_MIGRATION,
+                "payment_fiscal_ui": carrier.M8_FISCAL_RECEIPTS_MIGRATION,
+            }[feature]
+        )
         existing.parent.mkdir(parents=True, exist_ok=True)
         existing.write_text(f"revision = '{revision}'\n")
         f.git("add", str(existing))
@@ -3897,9 +3910,9 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         prefix + "_ASSIGNMENT_TREE",
         "f" * 40 if damage == "assignment_tree" else assignment_tree,
     )
-    if migration_path is None:
+    if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
-    else:
+    elif migration_path is not None:
         migration = f.root / migration_path
         migration.parent.mkdir(parents=True, exist_ok=True)
         migration.write_text(f"revision = '{revision}'\n")
@@ -3920,7 +3933,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path = f.root / outside
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not part of the assignment\n")
-    if damage is None:
+    if damage is None or feature == "payment_fiscal_ui":
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -3972,6 +3985,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("paid_hold", "0041"),
         ("manual_payments_refunds", "0042"),
         ("fiscal_receipts", "0043"),
+        ("payment_fiscal_ui", "0043"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4129,6 +4143,7 @@ def test_m7_booking_refuses_ineligible_source(
         ("paid_hold", "0041"),
         ("manual_payments_refunds", "0042"),
         ("fiscal_receipts", "0043"),
+        ("payment_fiscal_ui", "0043"),
     ],
 )
 @pytest.mark.parametrize(

@@ -5,13 +5,18 @@ import {resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {expect, test} from '@playwright/test';
 import type {Locator, Page} from '@playwright/test';
+import type {PaidHoldReview, PaymentActivity, PaymentReconciliationPage} from '../src/client-payments-api';
 import type {FiscalHoldView} from '../src/fiscal-receipts-api';
 import type {QuoteDelivery} from '../src/intake-api';
+import type {OwnerDay} from '../src/owner-calendar-api';
 import type {Availability, ScheduleCommand, SessionBookingView} from '../src/scheduling-api';
 
 type Owner = {login: string; workspace_id: string; business_id: string; user_account_id: string};
 type FixturePhase = 'seed' | 'price-first' | 'deliver-quote' | 'agree-quote' | 'booking-offer' | 'booking-select';
-type Hold = {hold_id: string; allocation_id: string; expires_at: string};
+type Choice = {allocation_id: string} & (
+  {outcome: 'HELD'; hold_id: string; expires_at: string} |
+  {outcome: 'CONFIRMED'; hold_id: string; appointment_id: string}
+);
 
 function fixtureOwner() {
   const file = process.env.ASM_BROWSER_FIXTURE_FILE;
@@ -31,8 +36,10 @@ async function fixture<T>(role: 'browser-provision' | 'browser-runtime', action:
   try {
     const result = await promisify(execFile)('docker', command, {cwd: resolve(process.cwd(), '..'), timeout: 35000, maxBuffer: 16384});
     return JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`E2E_FISCAL_FIXTURE_FAILED:${action}`);
+  } catch (error) {
+    const {stderr} = error as {stderr?: string};
+    const diagnostic = stderr?.split(/\r?\n/).find(line => /^M2_4_BROWSER_DIAGNOSTIC:[a-z0-9;=_]+$/i.test(line));
+    throw new Error(`E2E_FISCAL_FIXTURE_FAILED:${action}${diagnostic ? ` ${diagnostic}` : ''}`);
   }
 }
 
@@ -43,7 +50,7 @@ async function chooseBusiness(page: Page, owner: Owner) {
   await page.getByRole('button', {name: /Synthetic business/}).click();
 }
 
-async function publishService(page: Page, name: string) {
+async function publishService(page: Page, name: string, deposit: 'NONE' | 'FIXED_DEPOSIT' = 'FIXED_DEPOSIT') {
   const settings = page.getByRole('region', {name: 'Настройки бизнеса', exact: true});
   await expect(settings.getByRole('button', {name: 'Добавить услугу', exact: true})).toBeEnabled();
   if (await settings.getByLabel('Название услуги 1', {exact: true}).count() === 0) {
@@ -58,8 +65,8 @@ async function publishService(page: Page, name: string) {
   await settings.getByLabel('Цена, копейки 1', {exact: true}).fill('400000');
   await settings.getByLabel('Режим длительности 1', {exact: true}).selectOption('FIXED');
   await settings.getByLabel('Длительность, минуты 1', {exact: true}).fill('65');
-  await settings.getByRole('combobox', {name: 'Режим предоплаты 1', exact: true}).selectOption('FIXED_DEPOSIT');
-  await settings.getByLabel('Предоплата, копейки 1', {exact: true}).fill('50000');
+  await settings.getByRole('combobox', {name: 'Режим предоплаты 1', exact: true}).selectOption(deposit);
+  await settings.getByLabel('Предоплата, копейки 1', {exact: true}).fill(deposit === 'FIXED_DEPOSIT' ? '50000' : '');
   await settings.getByRole('button', {name: 'Сохранить черновик', exact: true}).click();
   await expect(settings.getByText('Команда подтверждена. Текущее состояние получено.', {exact: true})).toBeVisible();
   await settings.getByRole('button', {name: 'Проверить и показать предпросмотр', exact: true}).click();
@@ -69,7 +76,7 @@ async function publishService(page: Page, name: string) {
   await expect(settings.getByRole('heading', {name: `${name} · Активна`, exact: true})).toBeVisible();
 }
 
-async function visitFixture(page: Page, owner: Owner, variant: string, ahead: number) {
+async function prepareVisit(page: Page, owner: Owner, variant: string, ahead: number, holdMinutes = 5) {
   const scope = [owner.workspace_id, owner.business_id, owner.user_account_id];
   async function intake<T>(phase: FixturePhase, args: string[] = []) {
     return fixture<T>('browser-runtime', 'fiscal-intake', ['--fiscal-variant', variant,
@@ -127,16 +134,20 @@ async function visitFixture(page: Page, owner: Owner, variant: string, ahead: nu
   const schedule = initial.timezone === null ? await configure({action: 'schedule', expected_version: initial.schedule_version,
     timezone: 'Asia/Novosibirsk', week: Array.from({length: 7}, (_, weekday) => ({weekday, start_minute: 570, end_minute: 1080}))}) : initial;
   const policy = await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
-    buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60, horizon_days: 31, offer_ttl_minutes: 10, hold_ttl_minutes: 5});
+    buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60, horizon_days: 31, offer_ttl_minutes: 10, hold_ttl_minutes: holdMinutes});
   const target = new Date(`${schedule.date}T00:00:00Z`);
   target.setUTCDate(target.getUTCDate() + ahead);
   const day = target.toISOString().slice(0, 10);
   await configure({action: 'exception', expected_version: policy.schedule_version, date: day, windows: [{start_minute: 945, end_minute: 1080}]});
-  const offered = await intake<{options: {option_id: string; visit_start: string}[]}>('booking-offer', [...reference, '--fiscal-day', day]);
-  const option = offered.options.find(candidate => Date.parse(candidate.visit_start) === Date.parse(`${day}T16:00:00+07:00`));
-  if (!option) throw new Error('E2E_FISCAL_VISIT_SLOT_REQUIRED');
-  const hold = await intake<Hold>('booking-select', [...reference, '--fiscal-option', option.option_id]);
-  return {session, refs, day, hold, scope, headers};
+  async function choose() {
+    const offered = await intake<{options: {option_id: string; visit_start: string}[]}>('booking-offer', [...reference, '--fiscal-day', day]);
+    const option = offered.options.find(candidate => Date.parse(candidate.visit_start) === Date.parse(`${day}T16:00:00+07:00`));
+    if (!option) throw new Error('E2E_FISCAL_VISIT_SLOT_REQUIRED');
+    const since = new Date().toISOString();
+    const choice = await intake<Choice>('booking-select', [...reference, '--fiscal-option', option.option_id]);
+    return {choice, since};
+  }
+  return {session, refs, day, scope, choose, requestId, sessionId: agreement.session_id};
 }
 
 test('@narrow M8.3 shows linked test receipt duties and keeps the original payment and visit', async ({page}, info) => {
@@ -151,7 +162,9 @@ test('@narrow M8.3 shows linked test receipt duties and keeps the original payme
   await page.getByRole('button', {name: 'Войти', exact: true}).click();
   await chooseBusiness(page, owner);
   await publishService(page, `Synthetic intake consultation ${variant} ${randomUUID()}`);
-  const {session, refs, day, hold, scope} = await visitFixture(page, owner, variant, narrow ? 27 : 26);
+  const {session, refs, day, scope, choose} = await prepareVisit(page, owner, variant, narrow ? 27 : 26);
+  const {choice: hold} = await choose();
+  if (hold.outcome !== 'HELD') throw new Error('E2E_FISCAL_HOLD_REQUIRED');
   await fixture('browser-provision', 'fiscal-profile', []);
   const project = () => fixture('browser-runtime', 'fiscal-project', []);
   const holdRefs = `${refs}&hold_id=${hold.hold_id}`;
@@ -294,4 +307,139 @@ test('@narrow M8.3 shows linked test receipt duties and keeps the original payme
     appointment: booking.appointment_id, allocation: booking.allocation_id, cash: cashId, refund: refundId,
     prepayment_receipt: prepayment.id, refund_receipt: returned.id, received_minor: 50000, refunded_minor: 30000,
     available_minor: 20000, profile_live_ready: false, ...applied as object}));
+});
+
+test('@narrow M8.4A opens the original late-payment work from Action Center', async ({page}, info) => {
+  test.setTimeout(210000);
+  page.setDefaultTimeout(12000);
+  const narrow = info.project.name === 'chromium-narrow';
+  const variant = narrow ? 'late-narrow' : 'late-desktop';
+  const ahead = narrow ? 29 : 28;
+  const {owner, password} = fixtureOwner();
+  const root = `/api/v1/workspaces/${owner.workspace_id}/businesses/${owner.business_id}`;
+
+  await page.goto('/');
+  await page.getByLabel('Логин', {exact: true}).fill(owner.login);
+  await page.getByLabel('Пароль', {exact: true}).fill(password);
+  await page.getByRole('button', {name: 'Войти', exact: true}).click();
+  await chooseBusiness(page, owner);
+  await publishService(page, `Synthetic intake consultation ${variant}-a ${randomUUID()}`);
+  const a = await prepareVisit(page, owner, `${variant}-a`, ahead, 1);
+  await fixture('browser-runtime', 'checkout-register', ['--checkout-scope', ...a.scope]);
+  const {choice: hold, since} = await a.choose();
+  if (hold.outcome !== 'HELD') throw new Error('Expected the original prepayment hold');
+  const deadline = hold.expires_at;
+  const checkout = await fixture<{payment_id: string}>('browser-runtime', 'checkout-deliver', [
+    '--checkout-scope', ...a.scope, '--checkout-since', since,
+  ]);
+  expect(checkout).toMatchObject({provider_post: 1, delivered: 1});
+
+  await publishService(page, `Synthetic intake consultation ${variant}-b ${randomUUID()}`, 'NONE');
+  const b = await prepareVisit(page, owner, `${variant}-b`, ahead);
+  expect(b.day).toBe(a.day);
+  expect(b.refs.get('client_id')).not.toBe(a.refs.get('client_id'));
+
+  async function get<T>(path: string): Promise<T> {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(200);
+    return await response.json() as T;
+  }
+  const currentA = () => get<SessionBookingView>(`${a.session}/booking?${a.refs}`);
+  await expect.poll(async () => (await currentA()).booking?.outcome, {timeout: 65000}).toBe('EXPIRED');
+  const {choice: booked} = await b.choose();
+  if (booked.outcome !== 'CONFIRMED') throw new Error('Expected client B to take 16:00');
+  const currentB = () => get<SessionBookingView>(`${b.session}/booking?${b.refs}`);
+  const visitB = await currentB();
+  expect(visitB.booking).toMatchObject({outcome: 'CONFIRMED', appointment_id: booked.appointment_id,
+    allocation_id: booked.allocation_id, visit_start: `${b.day}T16:00:00+07:00`});
+  expect(visitB.requires_prepayment).toBeUndefined();
+
+  const providerArgs = ['--checkout-scope', ...a.scope, '--checkout-payment', checkout.payment_id];
+  const applied = await fixture('browser-runtime', 'checkout-late', providerArgs);
+  expect(applied).toEqual({verification_get: 1, provider_post: 0, delivered: 0});
+  const readTask = async () => {
+    const queue = await get<PaymentReconciliationPage>(`${root}/payment-reconciliation-reviews`);
+    const matches = queue.items.filter((task): task is PaidHoldReview =>
+      task.reason === 'PAID_HOLD_NOT_CONFIRMED' && task.hold_id === hold.hold_id);
+    expect(matches).toEqual([expect.objectContaining({reason: 'PAID_HOLD_NOT_CONFIRMED',
+      booking_issue: 'HOLD_EXPIRED', amount_minor: 50000, overpaid_minor: 0})]);
+    return matches[0];
+  };
+  const activityPath = `${a.session}/payment-activity?${a.refs}&hold_id=${hold.hold_id}`;
+  const activity = await get<PaymentActivity>(activityPath);
+  expect(activity.entries).toEqual([expect.objectContaining({kind: 'PAYMENT', source: 'YOOKASSA', amount_minor: 50000})]);
+  const task = await readTask();
+  const calendarPath = `${root}/scheduling/day?date=${b.day}`;
+  const calendarBefore = await get<OwnerDay>(calendarPath);
+  expect(calendarBefore.entries).toEqual([expect.objectContaining({kind: 'APPOINTMENT',
+    selection: expect.objectContaining({client_id: b.refs.get('client_id'), order_id: b.refs.get('order_id'), session_id: b.sessionId}),
+    booking: expect.objectContaining({appointment_id: booked.appointment_id, allocation_id: booked.allocation_id}),
+  })]);
+
+  const writes: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(root) && request.method() !== 'GET') writes.push(path);
+  });
+  const reviews = page.getByRole('region', {name: 'Поступления на разбор', exact: true});
+  const card = reviews.getByRole('region', {name: 'Работа из поступления', exact: true});
+  const booking = card.getByRole('region', {name: 'Запись сейчас', exact: true});
+  async function openA() {
+    const row = reviews.locator(`[data-review-id="${task.id}"]`);
+    await expect(row).toContainText('Получено 500 ₽');
+    await row.getByRole('button', {name: 'Открыть работу', exact: true}).click();
+    await expect(card).toContainText(`Клиент №${a.refs.get('client_id')}`);
+    await expect(card.getByTestId('service-request-id')).toHaveText(a.requestId);
+    await expect(card.getByTestId('service-order-id')).toHaveText(a.refs.get('order_id')!);
+    await expect(booking).toHaveAttribute('data-session-id', a.sessionId);
+    const original = booking.getByRole('region', {name: 'Исходное удержание', exact: true});
+    await expect(original).toHaveAttribute('data-hold-id', hold.hold_id);
+    await expect(original).toContainText('Визит по этому удержанию не подтверждён. Срок удержания истёк.');
+    await expect(original).toContainText('16:00–17:05');
+    await expect(booking.getByText('Срок исходного удержания').locator('time')).toHaveAttribute('datetime', deadline);
+    await expect(booking.getByTestId('payment-obligation')).toContainText('Получено 500 ₽');
+    await expect(booking.getByTestId(`payment-entry-${activity.entries[0].id}`)).toContainText('ЮKassa');
+    await expect(booking.getByText('Запись подтверждена.', {exact: true})).toHaveCount(0);
+  }
+
+  await reviews.getByRole('button', {name: 'Обновить поступления', exact: true}).click();
+  await openA();
+  const replay = await fixture('browser-runtime', 'checkout-reconcile-repeat', providerArgs);
+  expect(replay).toEqual({verification_get: 0, provider_post: 0, delivered: 0});
+  await page.reload();
+  await chooseBusiness(page, owner);
+  await openA();
+
+  async function screenshot(locator: Locator, label: string) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const name = `m8-4a-${label}-${info.project.name}.png`;
+    const path = process.env.ASM_BROWSER_REPORT_DIR ? resolve(process.env.ASM_BROWSER_REPORT_DIR, name) : info.outputPath(name);
+    await locator.screenshot({path});
+    await info.attach(name, {path, contentType: 'image/png'});
+  }
+  await screenshot(booking, 'late-payment');
+  const calendar = page.getByRole('region', {name: 'Календарь мастера', exact: true});
+  await calendar.getByRole('button', {name: 'Открыть календарь', exact: true}).click();
+  await calendar.getByLabel('Дата календаря', {exact: true}).fill(b.day);
+  const entryB = calendar.getByTestId(`calendar-entry-${booked.appointment_id}`);
+  await expect(entryB).toContainText('Визит 16:00–17:05');
+  await entryB.getByRole('button', {name: 'Открыть работу', exact: true}).click();
+  const cardB = calendar.getByRole('region', {name: 'Работа из календаря', exact: true});
+  await expect(cardB).toContainText(`Клиент №${b.refs.get('client_id')}`);
+  await expect(cardB.getByTestId('service-order-id')).toHaveText(b.refs.get('order_id')!);
+  await expect(cardB.getByText('Запись подтверждена.', {exact: true})).toBeVisible();
+  await expect(cardB.getByTestId('payment-obligation')).toHaveCount(0);
+  await screenshot(entryB, 'appointment-b');
+
+  expect(await readTask()).toEqual(task);
+  expect(await currentA()).toMatchObject({booking: {outcome: 'EXPIRED', hold_id: hold.hold_id, allocation_id: hold.allocation_id}, history: []});
+  expect(await currentB()).toEqual(visitB);
+  expect(await get<PaymentActivity>(activityPath)).toEqual(activity);
+  expect((await get<OwnerDay>(calendarPath)).entries).toEqual(calendarBefore.entries);
+  expect(writes).toEqual([]);
+  console.log('M8.4A Chromium', JSON.stringify({viewport: info.project.name, ...await page.viewportSize(),
+    task: task.id, a: {client: a.refs.get('client_id'), order: a.refs.get('order_id'), session: a.sessionId, ...hold,
+      received_minor: task.amount_minor, issue: task.booking_issue, confirmations: 0},
+    b: {client: b.refs.get('client_id'), order: b.refs.get('order_id'), session: b.sessionId, ...booked},
+    source: activity.entries[0].source, read_writes: writes.length, applied, replay}));
 });
