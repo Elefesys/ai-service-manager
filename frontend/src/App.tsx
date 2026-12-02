@@ -9,6 +9,7 @@ import { MessagingPanel } from './MessagingPanel';
 import { OwnerCalendar } from './OwnerCalendar';
 import { EscalationsPanel } from './EscalationsPanel';
 import { PaymentReconciliationReview } from './PaymentReconciliationReview';
+import { FiscalReceiptTasks } from './FiscalReceiptTasks';
 import { PaymentReturn } from './PaymentReturn';
 import type { ApprovalSelection, EscalationContext } from './escalation-api';
 
@@ -206,6 +207,7 @@ function Console() {
     {phase === 'authenticated' && ownerBlocked && <section className="panel alert" role="alert"><h2>Нет доступа к данным владельца</h2><p>Подписка, Audit, переписка, изображения и запросы владельцу скрыты до проверки сессии.</p><button onClick={() => void checkSession(true)}>Проверить доступ заново</button></section>}
     {businessScope && ownerSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER') &&
       <Fragment key={`${workspace}/${selectedId}`}>
+        <FiscalReceiptTasks scope={businessScope} expired={expireCalendarSession} csrf={ownerSession.csrf_token}/>
         <PaymentReconciliationReview scope={businessScope} expired={expireCalendarSession}/>
         <OwnerCalendar scope={businessScope} csrf={ownerSession.csrf_token} expired={expireCalendarSession}/>
       </Fragment>}

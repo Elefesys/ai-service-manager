@@ -648,6 +648,10 @@ class MessagingDatabase:
         async with self.admit_job(claim.job_id, claim.claim_token) as unit:
             await unit._execute("SELECT platform.scheduling_apply_paid_hold(:job,:token)")
 
+    async def project_fiscal_receipts(self) -> bool:
+        async with self._transaction() as connection:
+            return bool(await call(connection, "SELECT platform.fiscal_receipt_project(32)", {}))
+
     async def paid_hold_send_probe(self, claim: JobClaim) -> "TelegramProbe | None":
         from asm.telegram.database import TelegramProbe
 
