@@ -1368,6 +1368,8 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                                 "platform.fiscal_post_gate(",
                             )
                         )
+                        or revision == "0044"
+                        and signature == "platform.payment_review_schema_profile()"
                         or revision in {"0038", "0039", "0040", "0041", "0042", "0043", "0044"}
                         and signature.startswith(
                             ("platform.payment_obligation_", "platform.percent_prepayment_")

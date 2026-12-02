@@ -2741,9 +2741,9 @@ def prepare_m5_foundation_budget_event(
     workflow = f.root / ".github/workflows/ci.yml"
     # Reconstruct the reviewed M5 workflow even when the current job budgets change.
     historical_workflow = re.sub(
-        r"(?m)(^  (browser|foundation):\n(?:    needs: \[foundation-durable\]\n)?"
+        r"(?m)(^  (browser|foundation-durable|foundation):\n(?:    needs: \[foundation-durable\]\n)?"
         r"    runs-on: ubuntu-24\.04\n    timeout-minutes: )\d+$",
-        lambda m: m[1] + {"browser": "30", "foundation": "60"}[m[2]],
+        lambda m: m[1] + {"browser": "30", "foundation-durable": "25", "foundation": "60"}[m[2]],
         workflow.read_text(),
     )
     historical_pin = "f5b67834ace38286e28b3ad8299f3a66078090e895fd22c5ad31c9b4e9e98f0b"

@@ -1348,6 +1348,7 @@ M8_PAYMENT_FISCAL_UI_DOCS = M8_FISCAL_RECEIPTS_DOCS
 M8_PAYMENT_FISCAL_UI_MIGRATION = "migrations/versions/0044_payment_review_navigation.py"
 M8_PAYMENT_FISCAL_UI_PATHS = {
     M8_PAYMENT_FISCAL_UI_MIGRATION,
+    ".github/workflows/ci.yml",
     "AGENTS.md",
     "backend/src/asm/client_payments/http.py",
     "backend/src/asm/foundation.py",

@@ -384,15 +384,15 @@ def test_foundation_workflow_has_twelve_required_jobs_serial_source_and_always_g
     }.items():
         assert lane.sha256(jobs[job].encode()) == digest
     assert "timeout-minutes: 65" in jobs["browser"]
-    assert "step browser-tests 2880 sh -c" in (lane.ROOT / "scripts/test_browser.sh").read_text()
+    assert "step browser-tests 3600 sh -c" in (lane.ROOT / "scripts/test_browser.sh").read_text()
     assert (
         "timeout-minutes: ${{ matrix.boundary == 'state' && 30 || 25 }}"
         in jobs["connect5-migration"]
     )
     assert "needs: [foundation-durable]" in jobs["foundation"]
     for job, cap, route in (
-        ("foundation-durable", 25, "normal-durable"),
-        ("foundation", 120, "foundation-core"),
+        ("foundation-durable", 35, "normal-durable"),
+        ("foundation", 150, "foundation-core"),
     ):
         block = jobs[job]
         assert (

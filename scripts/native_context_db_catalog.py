@@ -77,7 +77,7 @@ M4_PG_MODULES = (
 # Preserve default merge/main checkout, unconditional same-commit reusable call, pinned
 # owned lane and exact generic command. No fallback/embedded workflow is used.
 CI_INPUT_SHA256 = {
-    ".github/workflows/ci.yml": "93a9345aef3fcf0276ad95883d039341ff1c7e36b6500314309f4e2b73208447",
+    ".github/workflows/ci.yml": "be3dea2b6584e5e384a8f5c0a0be691fb9bf4838aa76a5a557ee15410c413a66",
     ".github/workflows/native-context-db.yml": "ff43d2470b56d26cf9c616cad5bc570e31634a19d97bdec4f28e73a205e049fd",
     "scripts/check_backend.sh": "1473e64b8ed0819b046b764f281072583271acd5f7b0929b3f8aa959c5d69330",
 }
