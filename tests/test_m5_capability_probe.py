@@ -7,6 +7,7 @@ import io
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -568,19 +569,26 @@ async def test_stop_cancels_actual_inflight_transport_without_followup(plan, tmp
 
 
 async def test_session_deadline_cancels_and_preserves_unknown(plan, tmp_path, monkeypatch):
-    monkeypatch.setattr(probe, "SESSION_SECONDS", 0.05)
+    receipt = probe.Receipt(tmp_path, plan)
+    elapsed = 0.0
+    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    methods = []
 
     async def block(request):
+        nonlocal elapsed
+        methods.append(request.method)
         if request.method == "GET":
+            # Leave 50 ms for the POST independently of time spent persisting the receipt.
+            elapsed = probe.SESSION_SECONDS - 0.05
             return httpx.Response(200, stream=httpx.ByteStream(encode(catalog())))
+        assert request.extensions["timeout"]["read"] == pytest.approx(0.05)
         await asyncio.Future()
 
     value = await probe.execute(
-        plan,
-        probe.Receipt(tmp_path, plan),
-        lambda: SecretStr(KEY),
-        transport=httpx.MockTransport(block),
+        plan, receipt, lambda: SecretStr(KEY), transport=httpx.MockTransport(block)
     )
+    assert methods == ["GET", "POST"]
+    assert Decimal(value["held_rub"]) == probe.VISION_RESERVE
     assert value["status"] == "UNKNOWN" and value["closed"] and value["http_requests"] == 2
     assert value["code"] == "HTTP_TIMEOUT"
     assert value["failure"] == {

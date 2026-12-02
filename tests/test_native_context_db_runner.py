@@ -118,7 +118,7 @@ def foundation_real_catalog_sink(foundation_git, monkeypatch, request):
     """Real migration expansion in an owned synthetic Git checkout; no database."""
     fixture = foundation_git
     paths = sorted((fixture.actual / "migrations/versions").glob("*.py"))
-    assert [p.name[:4] for p in paths] == [f"{n:04d}" for n in range(1, 44)]
+    assert [p.name[:4] for p in paths] == [f"{n:04d}" for n in range(1, 45)]
     for source in paths:
         target = fixture.root / source.relative_to(fixture.actual)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -172,7 +172,7 @@ def test_foundation_real_catalog_failed_phase_journal(foundation_real_catalog_si
     store = foundation_real_catalog_sink
     node = "tests/test_constructed.py::test_call"
     journal = lane.GenericJournal(store, [node])
-    assert len(journal.catalog["nonfunction_ddl"]) == 1710
+    assert len(journal.catalog["nonfunction_ddl"]) == 1711
     journal.start(node)
     append = store.append
 
@@ -384,15 +384,15 @@ def test_foundation_workflow_has_twelve_required_jobs_serial_source_and_always_g
     }.items():
         assert lane.sha256(jobs[job].encode()) == digest
     assert "timeout-minutes: 65" in jobs["browser"]
-    assert "step browser-tests 2880 sh -c" in (lane.ROOT / "scripts/test_browser.sh").read_text()
+    assert "step browser-tests 3600 sh -c" in (lane.ROOT / "scripts/test_browser.sh").read_text()
     assert (
         "timeout-minutes: ${{ matrix.boundary == 'state' && 30 || 25 }}"
         in jobs["connect5-migration"]
     )
     assert "needs: [foundation-durable]" in jobs["foundation"]
     for job, cap, route in (
-        ("foundation-durable", 25, "normal-durable"),
-        ("foundation", 120, "foundation-core"),
+        ("foundation-durable", 35, "normal-durable"),
+        ("foundation", 150, "foundation-core"),
     ):
         block = jobs[job]
         assert (
@@ -1438,7 +1438,7 @@ def test_foundation_durable_completeness_requires_current_six_lane_receipts(
     source = {
         "source_sha": head,
         "parents": [],
-        "expected_revision": "0043",
+        "expected_revision": "0044",
         "images": {k: {} for k in ("api", "worker", "scheduler", "fixture")},
     }
     if fault == "missing-lifecycle":

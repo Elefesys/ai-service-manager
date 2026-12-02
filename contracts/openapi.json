@@ -8973,6 +8973,52 @@
         "title": "OpenCheckout",
         "type": "object"
       },
+      "OverpaymentReview": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "RUB",
+            "title": "Currency",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "overpaid_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Overpaid Minor",
+            "type": "integer"
+          },
+          "reason": {
+            "const": "OVERPAYMENT",
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/PaymentReviewScope"
+          }
+        },
+        "required": [
+          "id",
+          "amount_minor",
+          "currency",
+          "scope",
+          "reason",
+          "overpaid_minor"
+        ],
+        "title": "OverpaymentReview",
+        "type": "object"
+      },
       "OwnerDay": {
         "additionalProperties": false,
         "properties": {
@@ -10197,7 +10243,9 @@
             "items": {
               "discriminator": {
                 "mapping": {
+                  "OVERPAYMENT": "#/components/schemas/OverpaymentReview",
                   "PAID_HOLD_NOT_CONFIRMED": "#/components/schemas/PaidHoldReview",
+                  "REFUND_UNKNOWN": "#/components/schemas/UnknownRefundReview",
                   "UNBOUND_PAYMENT": "#/components/schemas/UnboundPaymentReview"
                 },
                 "propertyName": "reason"
@@ -10208,6 +10256,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/PaidHoldReview"
+                },
+                {
+                  "$ref": "#/components/schemas/OverpaymentReview"
+                },
+                {
+                  "$ref": "#/components/schemas/UnknownRefundReview"
                 }
               ]
             },
@@ -10234,6 +10288,85 @@
           "next_cursor"
         ],
         "title": "PaymentReconciliationReviews",
+        "type": "object"
+      },
+      "PaymentReviewScope": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Allocation Id",
+            "type": "string"
+          },
+          "business_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Business Id",
+            "type": "string"
+          },
+          "client_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "hold_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Order Id",
+            "type": "string"
+          },
+          "quote_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Quote Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "business_id",
+          "conversation_id",
+          "client_id",
+          "request_id",
+          "quote_id",
+          "order_id",
+          "session_id",
+          "hold_id",
+          "allocation_id"
+        ],
+        "title": "PaymentReviewScope",
         "type": "object"
       },
       "PendingPurge": {
@@ -14380,6 +14513,45 @@
           "reason"
         ],
         "title": "UnboundPaymentReview",
+        "type": "object"
+      },
+      "UnknownRefundReview": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "RUB",
+            "title": "Currency",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "const": "REFUND_UNKNOWN",
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/PaymentReviewScope"
+          }
+        },
+        "required": [
+          "id",
+          "amount_minor",
+          "currency",
+          "scope",
+          "reason"
+        ],
+        "title": "UnknownRefundReview",
         "type": "object"
       },
       "UnsupportedPreview": {

@@ -42,7 +42,7 @@ async def scheduling_pg(approval_pg):
         if revision in {"0038", "0039", "0040", "0041", "0042"}:
             from test_m2_1_schema_postgres import _migrate
 
-            await _migrate("upgrade", "0043")
+            await _migrate("upgrade", "0044")
         async with approval_pg.migrator.begin() as connection:
             await connection.execute(
                 text(

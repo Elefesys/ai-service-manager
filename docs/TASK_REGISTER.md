@@ -2,9 +2,13 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.3 IN_PROGRESS · C7 · 2026-12-01
+## CURRENT — M8.4A IN_PROGRESS · C5 · 2026-12-02
 
-Единственная выдача — чек по предоплате и возврату для одного тестового профиля `MANUAL_OWNER`. Ведущий C7, C1 — owner API и права, C2 — PostgreSQL, C5 — карточка и очередь задач мастера. База `dda0f88e125a4cfd4b803161b3ff04bb0e6338dc`, ветка `c7/m8-3-manual-fiscal-receipts`, миграция `0043_fiscal_receipt_obligations.py` поверх `0042`. Первый показ — получены 500 ₽, видны срок и ответственный за чек, после подтверждения сохраняется ссылка на тестовое доказательство. [Поручение и критерии P7](tasks/M8_HANDOFF.md#m8-3) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-3-paths).
+Единственная выдача — оплата, запись и чек в карточке конкретной работы. Первый показ — мастер из задачи о поздних 500 ₽ открывает исходный заказ и видит, почему визит не подтверждён. Ведущий C5, на своих участках C7, C1 и C3. База `b0bb919b46ad13a410b1184e93f90b9cdc4abe7e`, ветка `c5/m8-4a-payment-fiscal-ui`, исходная схема `0043`. [Поручение и критерии P8](tasks/M8_HANDOFF.md#m8-4a) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-4a-paths).
+
+## История — M8.3 INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-12-02
+
+PR #79 слит в `main` на `b0bb919b46ad13a410b1184e93f90b9cdc4abe7e`. Дерево `b8a4915685e4d254f747e00b75e07243f5f5835b` совпало с принятым C8 кандидатом `976c6995bfe4d56c26461c6e9fba885b821a384d`. После поздней сверки возврата 300 ₽ из предоплаты 500 ₽ мастер видит одну задачу «нужно проверить время возврата» без назначенного срока, 200 ₽ доступно к возврату, исходный визит сохранён. Отдельный `push/main` прошёл 12/12 в попытке 3. Артефакт БД попытки 1 подтверждает 160/160 на том же merge SHA и схеме `0043`. Настоящий тестовый магазин ЮKassa — `NOT RUN`, допуск `FISCALIZATION_READY` закрыт. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/79#pullrequestreview-6143801084) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46795959859/attempts/3) · [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/46795959859/artifacts/15564676603).
 
 ## История — M8.2C INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-12-01
 

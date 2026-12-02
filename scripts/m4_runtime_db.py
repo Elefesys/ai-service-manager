@@ -1339,6 +1339,86 @@ M8_FISCAL_RECEIPTS_MODULE_PATH = re.compile(
     r"|tests/m8_(?:fiscal[a-z_0-9]*|payment[a-z_0-9]*|paid_hold|manual_payment|refund)_fixtures\.py"
 )
 
+M8_PAYMENT_FISCAL_UI_BASE = "b0bb919b46ad13a410b1184e93f90b9cdc4abe7e"
+M8_PAYMENT_FISCAL_UI_TREE = "b8a4915685e4d254f747e00b75e07243f5f5835b"
+M8_PAYMENT_FISCAL_UI_ASSIGNMENT = "eaa26a547fb20ee952a0efefaa53d77ce253a23d"
+M8_PAYMENT_FISCAL_UI_ASSIGNMENT_TREE = "7bf61560ef1e1d088ab172bff5278efa2d14c9c9"
+M8_PAYMENT_FISCAL_UI_BRANCH = "c5/m8-4a-payment-fiscal-ui"
+M8_PAYMENT_FISCAL_UI_DOCS = M8_FISCAL_RECEIPTS_DOCS
+M8_PAYMENT_FISCAL_UI_MIGRATION = "migrations/versions/0044_payment_review_navigation.py"
+M8_PAYMENT_FISCAL_UI_PATHS = {
+    M8_PAYMENT_FISCAL_UI_MIGRATION,
+    ".github/workflows/ci.yml",
+    "AGENTS.md",
+    "backend/src/asm/client_payments/http.py",
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "contracts/openapi.json",
+    "frontend/e2e/fiscal-receipts.spec.ts",
+    "frontend/e2e/intake-duration.spec.ts",
+    "frontend/src/App.tsx",
+    "frontend/src/ManualPayment.tsx",
+    "frontend/src/OwnerCalendar.tsx",
+    "frontend/src/OwnerCalendarWork.tsx",
+    "frontend/src/OwnerWork.tsx",
+    "frontend/src/PaymentObligation.tsx",
+    "frontend/src/PaymentReconciliationReview.test.tsx",
+    "frontend/src/PaymentReconciliationReview.tsx",
+    "frontend/src/QuotePanel.tsx",
+    "frontend/src/SessionBooking.tsx",
+    "frontend/src/client-payments-api.ts",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_browser.sh",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_capability_probe.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_paid_hold_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
 
 class SchedulingSource(NamedTuple):
     prefix: str
@@ -3769,6 +3849,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M8_FISCAL_RECEIPTS_PATHS,
             "0043",
         ),
+        SchedulingSource(
+            "m8_payment_fiscal_ui",
+            M8_PAYMENT_FISCAL_UI_BASE,
+            M8_PAYMENT_FISCAL_UI_TREE,
+            M8_PAYMENT_FISCAL_UI_ASSIGNMENT,
+            M8_PAYMENT_FISCAL_UI_ASSIGNMENT_TREE,
+            M8_PAYMENT_FISCAL_UI_BRANCH,
+            M8_PAYMENT_FISCAL_UI_DOCS,
+            M8_PAYMENT_FISCAL_UI_MIGRATION,
+            M8_PAYMENT_FISCAL_UI_PATHS,
+            "0044",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -4707,7 +4799,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.fiscal_receipt_schema_profile()"
+        "platform.payment_review_schema_profile()"
+        if revision == "0044"
+        else "platform.fiscal_receipt_schema_profile()"
         if revision == "0043"
         else "platform.manual_payments_refunds_schema_profile()"
         if revision == "0042"
@@ -4769,6 +4863,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0043":
+        profile_pin = "e401b8965cbee2c5d7c28e85fdaf86dbde89a42ccc565ca88a6f7d4b2f2241b8"
+        body_pin = "14bd33e8e0185727fb5a59cfea5aada3cc3c1f7c82cde1c96a1638ce88cf37c6"
     if revision == "0042":
         profile_pin = "7ec29f7ffe3b427f732806551dcdcc24e43ad207ab20cab5843cfe9c9bbfa858"
         body_pin = "1fc304adf3f2e63981017e575a2de14b9486c818710f20d93fbe6fa4b44a1108"
@@ -4912,6 +5009,7 @@ def stock_catalog():
                 "0041",
                 "0042",
                 "0043",
+                "0044",
             },
             "CATALOG_REVISION",
         )
@@ -4947,6 +5045,7 @@ def stock_catalog():
             "0041",
             "0042",
             "0043",
+            "0044",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -4994,7 +5093,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.fiscal_receipt_schema_profile()"
+            "platform.payment_review_schema_profile()"
+            if revision == "0044"
+            else "platform.fiscal_receipt_schema_profile()"
             if revision == "0043"
             else "platform.manual_payments_refunds_schema_profile()"
             if revision == "0042"

@@ -810,6 +810,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0041", "paid_hold_schema_profile"),
         ("0042", "manual_payments_refunds_schema_profile"),
         ("0043", "fiscal_receipt_schema_profile"),
+        ("0044", "payment_review_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -870,6 +871,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0041", "paid_hold_schema_profile", 488, 487),
         ("0042", "manual_payments_refunds_schema_profile", 499, 498),
         ("0043", "fiscal_receipt_schema_profile", 508, 507),
+        ("0044", "payment_review_schema_profile", 509, 508),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -904,7 +906,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.fiscal_receipt_schema_profile()"
+    profile_name = "platform.payment_review_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -2739,9 +2741,9 @@ def prepare_m5_foundation_budget_event(
     workflow = f.root / ".github/workflows/ci.yml"
     # Reconstruct the reviewed M5 workflow even when the current job budgets change.
     historical_workflow = re.sub(
-        r"(?m)(^  (browser|foundation):\n(?:    needs: \[foundation-durable\]\n)?"
+        r"(?m)(^  (browser|foundation-durable|foundation):\n(?:    needs: \[foundation-durable\]\n)?"
         r"    runs-on: ubuntu-24\.04\n    timeout-minutes: )\d+$",
-        lambda m: m[1] + {"browser": "30", "foundation": "60"}[m[2]],
+        lambda m: m[1] + {"browser": "30", "foundation-durable": "25", "foundation": "60"}[m[2]],
         workflow.read_text(),
     )
     historical_pin = "f5b67834ace38286e28b3ad8299f3a66078090e895fd22c5ad31c9b4e9e98f0b"
@@ -3845,6 +3847,14 @@ SCHEDULING_PROOF_PATHS = {
         "frontend/e2e/fiscal-receipts.spec.ts",
         "tests/test_m8_fiscal_owner_postgres.py",
     },
+    "payment_fiscal_ui": {
+        "frontend/e2e/intake-duration.spec.ts",
+        "frontend/src/PaymentReconciliationReview.tsx",
+        "frontend/src/OwnerWork.tsx",
+        "frontend/e2e/fiscal-receipts.spec.ts",
+        "tests/test_m5_capability_probe.py",
+        "tests/test_m8_paid_hold_postgres.py",
+    },
     "holds": HOLD_PROOF_PATHS,
     "appointments": APPOINTMENT_PROOF_PATHS,
     "reschedule": {
@@ -3863,6 +3873,7 @@ def slice_prefix(feature):
         "paid_hold",
         "manual_payments_refunds",
         "fiscal_receipts",
+        "payment_fiscal_ui",
     }:
         return "M8_" + feature.upper()
     return ("M7_" if feature in SCHEDULING_FEATURES else "M6_") + feature.upper()
@@ -3897,9 +3908,9 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         prefix + "_ASSIGNMENT_TREE",
         "f" * 40 if damage == "assignment_tree" else assignment_tree,
     )
-    if migration_path is None:
+    if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
-    else:
+    elif migration_path is not None:
         migration = f.root / migration_path
         migration.parent.mkdir(parents=True, exist_ok=True)
         migration.write_text(f"revision = '{revision}'\n")
@@ -3972,6 +3983,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("paid_hold", "0041"),
         ("manual_payments_refunds", "0042"),
         ("fiscal_receipts", "0043"),
+        ("payment_fiscal_ui", "0044"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4129,6 +4141,7 @@ def test_m7_booking_refuses_ineligible_source(
         ("paid_hold", "0041"),
         ("manual_payments_refunds", "0042"),
         ("fiscal_receipts", "0043"),
+        ("payment_fiscal_ui", "0044"),
     ],
 )
 @pytest.mark.parametrize(

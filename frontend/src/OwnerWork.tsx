@@ -6,11 +6,14 @@ import type {ServiceRequestDraft} from './intake-api';
 import {OwnerAppointmentActions} from './OwnerCalendarActions';
 import {QuotePanel} from './QuotePanel';
 import type {SchedulingScope} from './scheduling-api';
+import type {PaymentBookingReview} from './SessionBooking';
 
-export function OwnerCalendarWork({scope, label, date, version, csrf, refresh, changed, expired, close}: {
-  scope: SchedulingScope; label: string; date: string; version: string; csrf: string; refresh: number;
-  changed: () => void; expired: () => void; close: () => void;
-}) {
+type Props = {scope: SchedulingScope; label?: string; csrf: string; expired: () => void; close: () => void} & (
+  {calendar: {date: string; version: string; refresh: number; changed: () => void}; paymentReview?: never} |
+  {paymentReview: PaymentBookingReview; calendar?: never}
+);
+
+export function OwnerWork({scope, label, csrf, expired, close, calendar, paymentReview}: Props) {
   const [draft, setDraft] = useState<ServiceRequestDraft | null>(null);
   const [error, setError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
@@ -29,10 +32,10 @@ export function OwnerCalendarWork({scope, label, date, version, csrf, refresh, c
     return () => controller.abort();
   }, [scope, expired]);
 
-  return <section className="calendar-work" aria-label="Работа из календаря">
+  return <section className="calendar-work" aria-label={calendar ? 'Работа из календаря' : 'Работа из поступления'}>
     <div className="billing-heading">
       <div>
-        <h3 ref={heading} tabIndex={-1}>{label}</h3>
+        <h3 ref={heading} tabIndex={-1}>{label ?? draft?.service_name ?? 'Работа'}</h3>
         <p className="muted">{clientLabel(scope.client)}</p>
       </div>
       <button className="secondary" type="button" onClick={close}>Закрыть работу</button>
@@ -41,8 +44,10 @@ export function OwnerCalendarWork({scope, label, date, version, csrf, refresh, c
     {!error && !draft && <p role="status">Открываем работу…</p>}
     {draft && <DraftCard draft={draft} linkedSources={false}>
       <QuotePanel scope={scope} draft={draft} refresh="" approvalChange={null} csrf={csrf} expired={expired}
-        calendar={{expected: scope, date, version, refresh, changed, actions: booking =>
-          <OwnerAppointmentActions key={date} scope={scope} booking={booking} date={date} csrf={csrf} changed={changed} expired={expired}/>}}/>
+        calendar={calendar && {...calendar, expected: scope, actions: booking =>
+          <OwnerAppointmentActions key={calendar.date} scope={scope} booking={booking} date={calendar.date}
+            csrf={csrf} changed={calendar.changed} expired={expired}/>}}
+        paymentReview={paymentReview && {...paymentReview, expected: scope}}/>
     </DraftCard>}
   </section>;
 }

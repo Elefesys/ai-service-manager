@@ -484,7 +484,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     holds = catalog.source_catalog(catalog.ROOT, "0033")
     appointments = catalog.source_catalog(catalog.ROOT, "0034")
     obligation = catalog.source_catalog(catalog.ROOT, "0038")
-    current = catalog.source_catalog(catalog.ROOT, "0043")
+    current = catalog.source_catalog(catalog.ROOT, "0044")
     assert (len(request["functions"]), len(request["columns"])) == (331, 75)
     assert (len(intake["functions"]), len(intake["columns"])) == (318, 73)
     assert (len(v7_repair["functions"]), len(v7_repair["columns"])) == (321, 73)
@@ -507,7 +507,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         416,
         430,
         434,
-        508,
+        509,
     )
     assert (
         len(old["columns"]),
@@ -583,10 +583,10 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         "tables": 101,
         "result": "PASS",
     }
-    body = current["functions"]["platform.fiscal_receipt_schema_profile()"]["body"]
+    body = current["functions"]["platform.payment_review_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": 507,
+        "other_functions": 508,
         "tables": 114,
         "result": "PASS",
     }
