@@ -55,26 +55,24 @@ function hasPendingRefund(entries: PaymentEntry[]) {
   return entries.some(entry => entry.kind === 'PAYMENT' && entry.reserved_minor > (unknownByPayment.get(entry.id) ?? 0));
 }
 
-function PaymentEntryLine({entry, parent, locked, onlineRefundBlocked, open}: {
+function PaymentEntryLine({entry, parent, locked, onlineRefundBlocked, focused, open}: {
   entry: PaymentEntry;
   parent: PaymentReceipt | undefined;
   locked: boolean;
   onlineRefundBlocked: boolean;
+  focused: boolean;
   open: (action: Action) => void;
 }) {
   const amount = `${paymentAmountText(entry.amount_minor)} ₽`;
-  return <li data-testid={`payment-entry-${entry.id}`} data-payment-entry-kind={entry.kind} data-payment-entry-status={entry.status}>
+  return <li data-testid={`payment-entry-${entry.id}`} data-payment-entry-kind={entry.kind} data-payment-entry-status={entry.status}
+    tabIndex={focused ? -1 : undefined} ref={focused ? focusRefundEntry : undefined}>
     <p><strong>{entryLabels[entry.kind]} {amount}</strong> · {entryMethod(entry)}</p>
     <dl className="billing-facts">
       <dt>Время</dt><dd><time dateTime={entry.recorded_at}>{deadlineText(entry.recorded_at)}</time></dd>
       {entry.actor_id && <><dt>Автор</dt><dd className="mono">{entry.actor_id}</dd></>}
       {entry.reason && <><dt>Основание</dt><dd>{entry.reason}</dd></>}
       {parent && <><dt>Исходное поступление</dt><dd>{paymentAmountText(parent.amount_minor)} ₽ · {entryMethod(parent)} · {deadlineText(parent.recorded_at)}</dd></>}
-      {entry.kind === 'PAYMENT' && <>
-        <dt>Возвращено</dt><dd>{paymentAmountText(entry.refunded_minor)} ₽</dd>
-        <dt>В резерве</dt><dd>{paymentAmountText(entry.reserved_minor)} ₽</dd>
-        <dt>Доступно</dt><dd>{paymentAmountText(entry.available_minor)} ₽</dd>
-      </>}
+      {entry.kind === 'PAYMENT' ? <RefundBalance payment={entry}/> : focused && parent && <RefundBalance payment={parent}/>}
     </dl>
     {entry.kind === 'REFUND' && <p role="status">{refundStatuses[entry.status]}</p>}
     {entry.kind === 'PAYMENT' && entry.available_minor > 0 && <div className="actions">
@@ -84,6 +82,18 @@ function PaymentEntryLine({entry, parent, locked, onlineRefundBlocked, open}: {
         onClick={() => open({kind: 'refund', paymentId: entry.id})}>Вернуть деньги</button>
     </div>}
   </li>;
+}
+
+function focusRefundEntry(node: HTMLLIElement | null) {
+  node?.focus();
+}
+
+function RefundBalance({payment}: {payment: PaymentReceipt}) {
+  return <>
+    <dt>Возвращено</dt><dd>{paymentAmountText(payment.refunded_minor)} ₽</dd>
+    <dt>В резерве</dt><dd>{paymentAmountText(payment.reserved_minor)} ₽</dd>
+    <dt>Доступно</dt><dd>{paymentAmountText(payment.available_minor)} ₽</dd>
+  </>;
 }
 
 function PaymentActionForm({action, disabled, locked, send, close}: {
@@ -153,7 +163,7 @@ function PaymentActionForm({action, disabled, locked, send, close}: {
 }
 
 export function ManualPayment({scope: {workspace, business, conversation, client, request, quote, order, session},
-  holdId, allocationId, suggestedMinor, csrf, expired, changed, onlineRefundBlocked = false}: {
+  holdId, allocationId, suggestedMinor, csrf, expired, changed, focusRefund, onlineRefundBlocked = false}: {
   scope: SchedulingScope;
   holdId: string;
   allocationId: string;
@@ -161,6 +171,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
   csrf: string;
   expired: () => void;
   changed: () => void;
+  focusRefund?: string;
   onlineRefundBlocked?: boolean;
 }) {
   const [activity, setActivity] = useState<PaymentActivity | null>(null);
@@ -189,15 +200,18 @@ export function ManualPayment({scope: {workspace, business, conversation, client
         if (signal.aborted) return;
         setActivity(result);
         setReadError('');
-        if (previous && (previous.online_payment_uncertain !== result.online_payment_uncertain ||
+        const reviewingUnknown = focusRefund !== undefined &&
+          result.entries.some(entry => entry.id === focusRefund && entry.status === 'UNKNOWN');
+        if (previous ? previous.online_payment_uncertain !== result.online_payment_uncertain ||
             previous.entries.length !== result.entries.length || previous.entries.some((entry, index) =>
               entry.id !== result.entries[index].id || entry.status !== result.entries[index].status ||
               entry.refunded_minor !== result.entries[index].refunded_minor || entry.reserved_minor !== result.entries[index].reserved_minor ||
-              entry.available_minor !== result.entries[index].available_minor))) {
+              entry.available_minor !== result.entries[index].available_minor)
+            : focusRefund && !reviewingUnknown) {
           callbacks.current.changed();
         }
         previous = result;
-        if (result.online_payment_uncertain || hasPendingRefund(result.entries)) {
+        if (reviewingUnknown || result.online_payment_uncertain || hasPendingRefund(result.entries)) {
           timer = setTimeout(() => void load(), 2000);
         }
       } catch (cause) {
@@ -210,7 +224,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
     }
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [workspace, business, conversation, client, request, quote, order, session, holdId, allocationId, revision]);
+  }, [workspace, business, conversation, client, request, quote, order, session, holdId, allocationId, revision, focusRefund]);
 
   function refresh() {
     setRevision(value => value + 1);
@@ -286,6 +300,7 @@ export function ManualPayment({scope: {workspace, business, conversation, client
     {activity && (activity.entries.length > 0 ? <ul aria-label="Движения по предоплате">
       {activity.entries.map(entry => <PaymentEntryLine key={entry.id} entry={entry}
         parent={entry.payment_id === null ? undefined : paymentById.get(entry.payment_id)}
+        focused={entry.kind === 'REFUND' && entry.id === focusRefund}
         locked={locked || unavailable} onlineRefundBlocked={onlineRefundBlocked} open={open}/>)}
     </ul> : <p className="empty">Поступлений пока нет.</p>)}
   </section>;

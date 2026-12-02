@@ -198,13 +198,23 @@ async def test_p4_p5_apply_only_verified_net_coverage(
             assert "16:00" in permit.text
             assert permit.chat_id == checkout.adapter.delivered[0].chat_id
             assert await scalar(h, "SELECT count(*) FROM app.appointments") == 1
+            (review,) = (await reviews(auth, work))["items"]
+            assert review == {
+                "id": str(await scalar(h, "SELECT id FROM platform.paid_hold_results")),
+                "reason": "OVERPAYMENT",
+                "amount_minor": 100_000,
+                "overpaid_minor": 50_000,
+                "currency": "RUB",
+                "scope": work.selection.model_dump(mode="json")
+                | {"hold_id": hold.hold_id, "allocation_id": hold.allocation_id},
+            }
         else:
             assert result["outcome"] == "HELD"
             assert money["received_minor"] == (30_000 if scenario == "underpayment" else 50_000)
             assert money["credited_minor"] == (0 if scenario == "underpayment" else 30_000)
             assert permits == [] and await job_and_outbox(h) == []
             assert await scalar(h, "SELECT count(*) FROM app.appointments") == 0
-        assert (await reviews(auth, work))["items"] == []
+            assert (await reviews(auth, work))["items"] == []
         assert provider.counters(checkout.adapter)["post"] == 1
         proof(
             scenario,

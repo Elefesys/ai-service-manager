@@ -15,7 +15,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 from asm.ai.contracts import DTO, KnowledgeGatewayConfig, Limits, Route, strict_json
@@ -69,7 +69,9 @@ RECONCILIATION_ACTIONS = (
     "checkout-reconcile-repeat",
     "checkout-confirm",
     "checkout-late",
+    "checkout-overpayment",
 )
+REFUND_REVIEW_ACTIONS = ("refund-review-loss", "refund-review-recover", "refund-review-replay")
 MANUAL_PAYMENT_ACTION = "manual-payment-apply"
 FISCAL_ACTIONS = ("fiscal-intake", "fiscal-project")
 FISCAL_PHASES = (
@@ -84,6 +86,7 @@ CHECKOUT_ACTIONS = (
     "checkout-register",
     "checkout-deliver",
     *RECONCILIATION_ACTIONS,
+    *REFUND_REVIEW_ACTIONS,
     MANUAL_PAYMENT_ACTION,
 )
 MATERIAL_ACTIONS = ("material-edit", "material-delete") + tuple(
@@ -1041,7 +1044,7 @@ async def knowledge_answer(engine, barrier):
     raise ProvisioningError("Bounded knowledge browser result not observed")
 
 
-async def payment_fixture(engine, operation, scope, since, payment_id):
+async def payment_fixture(engine, operation, scope, since, payment_id, attempt_id, refund_intent):
     workspace, business, actor = scope
     async with TenantDatabase(engine).transaction(
         AuthenticatedAccount(actor), workspace, uuid4()
@@ -1069,14 +1072,66 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
     send_calls = 0
     provider_id = str(payment_id or uuid4())
     link = "https://yoomoney.ru/checkout/" + provider_id
+    captured_at = datetime.now(UTC).isoformat()
+    refund_gets = 0
+    unavailable = 0
+    refund = (
+        {
+            "id": str(uuid5(NAMESPACE_URL, f"refund-review/{refund_intent}")),
+            "payment_id": provider_id,
+            "amount": {"value": "300.00", "currency": "RUB"},
+            "status": "succeeded",
+            "metadata": {"asm_refund_id": str(refund_intent)},
+        }
+        if refund_intent is not None
+        else None
+    )
+    lost_response = False
 
     async def mock(request):
-        nonlocal post_calls, payment_gets
+        nonlocal post_calls, payment_gets, refund_gets, unavailable, lost_response
         if engine.pool.checkedout() != 0:
             raise ProvisioningError("Checkout I/O holds a database connection")
+        if refund is not None and request.url.path == "/v3/refunds":
+            if request.method == "POST":
+                data = json.loads(request.content)
+                post_calls += 1
+                if (
+                    operation != "refund-review-loss"
+                    or lost_response
+                    or data
+                    != {field: refund[field] for field in ("payment_id", "amount", "metadata")}
+                ):
+                    raise ProvisioningError("One specified refund dispatch required")
+                lost_response = True
+                raise httpx.ReadTimeout("Synthetic loss after refund was accepted", request=request)
+            if request.method != "GET" or request.url.params.get("payment_id") != provider_id:
+                raise ProvisioningError("Scoped refund list required")
+            if lost_response:
+                unavailable += 1
+                return httpx.Response(503)
+            return httpx.Response(
+                200, json={"type": "list", "items": [] if operation.endswith("-loss") else [refund]}
+            )
+        if (
+            refund is not None
+            and request.url.path == f"/v3/refunds/{refund['id']}"
+            and request.method == "GET"
+        ):
+            refund_gets += 1
+            return httpx.Response(200, json=refund)
         if request.method == "GET":
             if request.url.path == f"/v3/payments/{provider_id}":
                 payment_gets += 1
+                evidence = {}
+                if operation in ("checkout-confirm", "checkout-overpayment"):
+                    evidence["captured_at"] = captured_at
+                if attempt_id is not None:
+                    evidence["metadata"] = {"asm_attempt_id": str(attempt_id)}
+                if refund is not None:
+                    evidence["refundable"] = True
+                    if lost_response or operation != "refund-review-loss":
+                        evidence["refunded_amount"] = refund["amount"]
                 return httpx.Response(
                     200,
                     json={
@@ -1086,11 +1141,18 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                         "paid": True,
                         "recipient": {"account_id": shop.shop_id},
                         "amount": {"value": "500.00", "currency": "RUB"},
+                        **evidence,
                     },
                 )
             if request.url.path == "/v3/payments":
                 return httpx.Response(200, json={"type": "list", "items": []})
             raise ProvisioningError("Unexpected checkout GET")
+        if (
+            request.method != "POST"
+            or request.url.path != "/v3/payments"
+            or operation != "checkout-deliver"
+        ):
+            raise ProvisioningError("Unexpected provider operation")
         post_calls += 1
         data = json.loads(request.content)
         return httpx.Response(
@@ -1148,6 +1210,20 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
             raise ProvisioningError("Fresh scoped payment job required")
         await worker.execute(claim)
 
+    async def notify(event, object_id):
+        app = FastAPI()
+        install_payment_webhook(app, kernel)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("185.71.76.4", 443)),
+            base_url="https://console.example.test",
+        ) as notifications:
+            response = await notifications.post(
+                f"/webhooks/yookassa/test/{shop.shop_id}",
+                json={"type": "notification", "event": event, "object": {"id": object_id}},
+            )
+        if response.status_code != 200:
+            raise ProvisioningError("Durable checkout notification required")
+
     if operation == MANUAL_PAYMENT_ACTION:
         now = datetime.now(UTC)
         if not now - timedelta(minutes=2) <= since <= now:
@@ -1169,23 +1245,39 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
             return {"registered": True}
         now = datetime.now(UTC)
         wire = Wire(environment="TEST")
+        if operation in REFUND_REVIEW_ACTIONS:
+            reconciler = PaymentReconciliation(kernel, provider, checkout.shops)
+            if operation == "refund-review-loss":
+                if not await reconciler.run_once() or not lost_response:
+                    raise ProvisioningError("Expected accepted refund with lost response")
+                # The first backoff is two seconds. A new worker sees the same deposit.
+                await asyncio.sleep(2.1)
+                restarted = PaymentReconciliation(kernel, provider, checkout.shops)
+                if not await restarted.run_once() or unavailable != 1:
+                    raise ProvisioningError("Expected temporarily unavailable refund verification")
+            elif operation == "refund-review-recover":
+                # The second retry is due four seconds after the 503.
+                for _ in range(50):
+                    if await reconciler.run_once():
+                        break
+                    await asyncio.sleep(0.1)
+                if refund_gets != 1:
+                    raise ProvisioningError("Expected one verified refund after restart")
+            else:
+                await notify("refund.succeeded", refund["id"])
+                if await reconciler.run_once():
+                    raise ProvisioningError("Verified refund notification must replay without work")
+            if await claim_since(Worker(kernel, wire), now) is not None or send_calls:
+                raise ProvisioningError("Refund review queued unexpected work")
+            return {
+                "provider_post": post_calls,
+                "verification_get": refund_gets,
+                "unavailable": unavailable,
+                "delivered": wire.effects,
+                "provider_refund": refund["id"],
+            }
         if operation in RECONCILIATION_ACTIONS:
-            app = FastAPI()
-            install_payment_webhook(app, kernel)
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app, client=("185.71.76.4", 443)),
-                base_url="https://console.example.test",
-            ) as notifications:
-                response = await notifications.post(
-                    f"/webhooks/yookassa/test/{shop.shop_id}",
-                    json={
-                        "type": "notification",
-                        "event": "payment.succeeded",
-                        "object": {"id": provider_id},
-                    },
-                )
-            if response.status_code != 200:
-                raise ProvisioningError("Durable checkout notification required")
+            await notify("payment.succeeded", provider_id)
             worker = Worker(
                 kernel, wire, reconciliation=PaymentReconciliation(kernel, provider, checkout.shops)
             )
@@ -1198,8 +1290,11 @@ async def payment_fixture(engine, operation, scope, since, payment_id):
                 raise ProvisioningError("Unexpected reconciliation GET, checkout or delivery")
             if operation in ("checkout-confirm", "checkout-late"):
                 await run_scoped_job(worker, now, "APPLY_PAID_HOLD")
-            if operation == "checkout-late" and await claim_since(worker, now) is not None:
-                raise ProvisioningError("Late payment queued unexpected work")
+            if (
+                operation in ("checkout-late", "checkout-overpayment")
+                and await claim_since(worker, now) is not None
+            ):
+                raise ProvisioningError("Payment review queued unexpected work")
             if operation == "checkout-confirm":
                 await run_scoped_job(worker, now, "SEND_PAID_HOLD_CONFIRMATION")
                 if wire.effects != 1 or send_calls != 1:
@@ -1263,6 +1358,8 @@ async def action(
     checkout_scope=None,
     checkout_since=None,
     checkout_payment=None,
+    checkout_attempt=None,
+    refund_intent=None,
     fiscal_args=None,
 ):
     global _diagnostic
@@ -1288,7 +1385,13 @@ async def action(
                 return {"projected": await kernel.project_fiscal_receipts()}
             if operation in CHECKOUT_ACTIONS:
                 return await payment_fixture(
-                    engine, operation, checkout_scope, checkout_since, checkout_payment
+                    engine,
+                    operation,
+                    checkout_scope,
+                    checkout_since,
+                    checkout_payment,
+                    checkout_attempt,
+                    refund_intent,
                 )
 
             async def no_transaction(_):
@@ -1368,6 +1471,8 @@ def main():
         parser.add_argument("--checkout-scope", type=UUID, nargs=3)
         parser.add_argument("--checkout-since", type=datetime.fromisoformat)
         parser.add_argument("--checkout-payment", type=UUID)
+        parser.add_argument("--checkout-attempt", type=UUID)
+        parser.add_argument("--refund-intent", type=UUID)
         parser.add_argument(
             "--fiscal-variant",
             choices=(
@@ -1377,6 +1482,10 @@ def main():
                 "late-desktop-b",
                 "late-narrow-a",
                 "late-narrow-b",
+                "overpayment-desktop",
+                "overpayment-narrow",
+                "refund-review-desktop",
+                "refund-review-narrow",
             ),
         )
         parser.add_argument("--fiscal-phase", choices=FISCAL_PHASES)
@@ -1390,8 +1499,13 @@ def main():
         if (args.action in CHECKOUT_ACTIONS) != (args.checkout_scope is not None) or (
             (args.action in ("checkout-deliver", MANUAL_PAYMENT_ACTION))
             != (args.checkout_since is not None)
-            or (args.action in (*RECONCILIATION_ACTIONS, MANUAL_PAYMENT_ACTION))
+            or (
+                args.action
+                in (*RECONCILIATION_ACTIONS, *REFUND_REVIEW_ACTIONS, MANUAL_PAYMENT_ACTION)
+            )
             != (args.checkout_payment is not None)
+            or (args.action == "checkout-overpayment") != (args.checkout_attempt is not None)
+            or (args.action in REFUND_REVIEW_ACTIONS) != (args.refund_intent is not None)
             or args.checkout_since is not None
             and args.checkout_since.tzinfo is None
         ):
@@ -1417,6 +1531,8 @@ def main():
                 checkout_scope=args.checkout_scope,
                 checkout_since=args.checkout_since,
                 checkout_payment=args.checkout_payment,
+                checkout_attempt=args.checkout_attempt,
+                refund_intent=args.refund_intent,
                 fiscal_args=args if args.action == "fiscal-intake" else None,
             )
         )

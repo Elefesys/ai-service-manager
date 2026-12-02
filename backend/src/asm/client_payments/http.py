@@ -103,8 +103,30 @@ class PaidHoldReview(ConfigurationModel):
     timezone: str
 
 
+class PaymentReviewScope(SelectedSession):
+    hold_id: CanonicalUUID
+    allocation_id: CanonicalUUID
+
+
+class LinkedPaymentReview(ConfigurationModel):
+    id: CanonicalUUID
+    amount_minor: Annotated[int, Field(ge=1, le=9007199254740991)]
+    currency: Literal["RUB"]
+    scope: PaymentReviewScope
+
+
+class OverpaymentReview(LinkedPaymentReview):
+    reason: Literal["OVERPAYMENT"]
+    overpaid_minor: Annotated[int, Field(ge=1, le=9007199254740991)]
+
+
+class UnknownRefundReview(LinkedPaymentReview):
+    reason: Literal["REFUND_UNKNOWN"]
+
+
 ReconciliationReview = Annotated[
-    UnboundPaymentReview | PaidHoldReview, Field(discriminator="reason")
+    UnboundPaymentReview | PaidHoldReview | OverpaymentReview | UnknownRefundReview,
+    Field(discriminator="reason"),
 ]
 
 

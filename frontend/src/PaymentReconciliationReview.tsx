@@ -1,8 +1,8 @@
 import {useEffect, useId, useState} from 'react';
-import {bookingIssueLabel, clientPaymentsApi, type PaidHoldReview, type PaymentReconciliationPage} from './client-payments-api';
+import {bookingIssueLabel, clientPaymentsApi, type LinkedPaymentReview, type PaidHoldReview, type PaymentReconciliationPage} from './client-payments-api';
 import {priceAmount} from './configuration-api';
 import {IntakeError} from './intake-api';
-import {ownerCalendarApi, workScope} from './owner-calendar-api';
+import {clientLabel, ownerCalendarApi, workScope} from './owner-calendar-api';
 import type {BusinessScope} from './owner-calendar-api';
 import {OwnerWork} from './OwnerWork';
 import type {SchedulingScope} from './scheduling-api';
@@ -63,7 +63,8 @@ export function PaymentReconciliationReview({scope, expired, csrf}: {
   const title = useId();
   const [reading, setReading] = useState<Reading | null>(null);
   const [cursors, setCursors] = useState<string[]>([]);
-  const [opened, setOpened] = useState<PaidHoldReview | null>(null);
+  const [opened, setOpened] = useState<PaidHoldReview | LinkedPaymentReview | null>(null);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -86,7 +87,7 @@ export function PaymentReconciliationReview({scope, expired, csrf}: {
     }
     void load();
     return () => controller.abort();
-  }, [workspace, business, cursors, expired]);
+  }, [workspace, business, cursors, expired, revision]);
 
   function readPage(next: string[]) {
     setReading(null);
@@ -95,6 +96,9 @@ export function PaymentReconciliationReview({scope, expired, csrf}: {
 
   const page = reading && 'items' in reading ? reading : null;
   const nextCursor = page?.next_cursor;
+  const selected = opened && ('scope' in opened
+    ? opened.scope.workspace === workspace && opened.scope.business === business : true) ? opened : null;
+  const close = () => setOpened(null);
   return <section className="panel" aria-labelledby={title} aria-busy={reading === null}>
     <div className="billing-heading">
       <h2 id={title}>Поступления на разбор</h2>
@@ -109,7 +113,7 @@ export function PaymentReconciliationReview({scope, expired, csrf}: {
           {item.reason === 'UNBOUND_PAYMENT' ? <>
             <strong>{reviewAmount(item.amount_minor, item.currency)}</strong>
             <span>Платёж получен, заказ не определён</span>
-          </> : <>
+          </> : item.reason === 'PAID_HOLD_NOT_CONFIRMED' ? <>
             <strong>Получено {reviewAmount(item.amount_minor, item.currency)}</strong>
             {item.overpaid_minor > 0 && <span>Переплата {reviewAmount(item.overpaid_minor, item.currency)}</span>}
             <span>Оплата получена, визит не подтверждён</span>
@@ -118,6 +122,13 @@ export function PaymentReconciliationReview({scope, expired, csrf}: {
               timeZone: item.timezone, dateStyle: 'short', timeStyle: 'short',
             })} · {item.timezone}</time>
             <button type="button" className="secondary" onClick={() => setOpened(item)}>Открыть работу</button>
+          </> : <>
+            <strong>{item.reason === 'OVERPAYMENT' ? 'Получено' : 'Возврат'} {reviewAmount(item.amount_minor, item.currency)}</strong>
+            <span>{item.reason === 'OVERPAYMENT' ? `Переплата ${priceAmount(item.overpaid_minor)}` : 'Результат возврата неизвестен'}</span>
+            <span>{clientLabel(item.scope.client)}</span>
+            <button type="button" className="secondary" onClick={() => setOpened(item)}>
+              {item.reason === 'OVERPAYMENT' ? 'Открыть переплату' : 'Открыть возврат'}
+            </button>
           </>}
         </li>)}
       </ul> : <p className="empty">Поступлений на разбор нет.</p>}
@@ -128,6 +139,10 @@ export function PaymentReconciliationReview({scope, expired, csrf}: {
           onClick={() => readPage([...cursors, nextCursor])}>Следующая страница</button>}
       </div>}
     </>}
-    {opened && <PaidHoldWork key={opened.id} scope={scope} review={opened} csrf={csrf} expired={expired} close={() => setOpened(null)}/>}
+    {selected?.reason === 'PAID_HOLD_NOT_CONFIRMED' &&
+      <PaidHoldWork key={selected.id} scope={scope} review={selected} csrf={csrf} expired={expired} close={close}/>}
+    {selected && 'scope' in selected &&
+      <OwnerWork key={selected.id} scope={selected.scope} csrf={csrf} expired={expired} close={close}
+        paymentReview={{target: selected, changed: () => setRevision(value => value + 1)}}/>}
   </section>;
 }

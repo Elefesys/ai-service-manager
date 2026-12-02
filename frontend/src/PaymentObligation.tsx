@@ -15,6 +15,9 @@ type Props = {
   csrf: string;
   focusReceipt?: string;
   fiscalChanged?: () => void;
+  focusSummary?: boolean;
+  focusRefund?: string;
+  paymentChanged?: () => void;
 };
 type State = HoldPayment | {error: string; retry?: boolean};
 
@@ -57,7 +60,7 @@ const reviewText: Record<Exclude<PaymentReview, 'OVERPAYMENT'>, string> = {
 
 export function PaymentObligation({
   scope: {workspace, business, conversation, client, request, quote, order, session},
-  booking, expired, csrf, focusReceipt, fiscalChanged,
+  booking, expired, csrf, focusReceipt, fiscalChanged, focusSummary, focusRefund, paymentChanged,
 }: Props) {
   const {hold_id, allocation_id, outcome} = booking;
   const expiresAt = 'expires_at' in booking ? booking.expires_at : null;
@@ -186,7 +189,8 @@ export function PaymentObligation({
     const underpaid = payment.payment_review === 'AMOUNT_MISMATCH' &&
       payment.received_minor > 0 && payment.received_minor < payment.amount_minor;
     return <>
-      <p data-testid="payment-obligation" data-obligation-id={payment.id} data-payment-status={payment.status}>
+      <p data-testid="payment-obligation" data-obligation-id={payment.id} data-payment-status={payment.status}
+        tabIndex={focusSummary ? -1 : undefined} ref={focusSummary ? focusPaymentSummary : undefined}>
         {price} · {deposit} {money(payment.amount_minor)} ₽ · {active && <>
           удержано до <time dateTime={paymentDeadline}>{deadlineText(deadline)}</time> · </>
         }{result}
@@ -208,7 +212,10 @@ export function PaymentObligation({
     </>;
   }
 
-  const refresh = () => setSummaryRevision(value => value + 1);
+  function refresh() {
+    setSummaryRevision(value => value + 1);
+    paymentChanged?.();
+  }
   const reason = (block: NonNullable<FiscalHoldView['checkout_block_reason']>) => block === 'FISCAL_REQUISITE_REQUIRED'
     ? 'в тестовом профиле отсутствуют реквизиты чека.' : 'тестовый профиль чека требует проверки.';
 
@@ -219,9 +226,13 @@ export function PaymentObligation({
       <ManualPayment key={[...Object.values(scope), hold_id, allocation_id].join('/')}
         scope={scope} holdId={hold_id} allocationId={allocation_id} csrf={csrf} expired={expired}
         suggestedMinor={due !== null && due > 0 ? due : null} onlineRefundBlocked={Boolean(fiscal?.refund_block_reason)}
-        changed={refresh}/>
+        changed={refresh} focusRefund={focusRefund}/>
       <FiscalReceiptPanel scope={scope} holdId={hold_id} csrf={csrf} expired={expired}
         refresh={summaryRevision} focusReceipt={focusReceipt} onView={setFiscal} changed={fiscalChanged}/>
     </>}
   </>;
+}
+
+function focusPaymentSummary(node: HTMLParagraphElement | null) {
+  node?.focus();
 }

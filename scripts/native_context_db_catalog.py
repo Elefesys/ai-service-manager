@@ -355,6 +355,7 @@ def capture_source(root, revision="0013"):
             "0041",
             "0042",
             "0043",
+            "0044",
         },
         "Unsupported catalog revision",
     )
@@ -625,6 +626,7 @@ def source_catalog(root, revision="0013"):
             "0041": 488,
             "0042": 499,
             "0043": 508,
+            "0044": 509,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -665,6 +667,7 @@ def source_catalog(root, revision="0013"):
             "0041": 107,
             "0042": 109,
             "0043": 114,
+            "0044": 114,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -933,11 +936,14 @@ def compare_embedded_profile(expected):
             "0041",
             "0042",
             "0043",
+            "0044",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.fiscal_receipt_schema_profile()"
+        "platform.payment_review_schema_profile()"
+        if revision == "0044"
+        else "platform.fiscal_receipt_schema_profile()"
         if revision == "0043"
         else "platform.manual_payments_refunds_schema_profile()"
         if revision == "0042"
@@ -1045,6 +1051,7 @@ def compare_embedded_profile(expected):
             "0041": 487,
             "0042": 498,
             "0043": 507,
+            "0044": 508,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1106,6 +1113,7 @@ def compare_embedded_profile(expected):
             "0041": 107,
             "0042": 109,
             "0043": 114,
+            "0044": 114,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1236,6 +1244,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0041",
             "0042",
             "0043",
+            "0044",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1270,6 +1279,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0041": PAID_HOLD_NONFUNCTION_SHA256,
                 "0042": MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256,
                 "0043": FISCAL_RECEIPTS_NONFUNCTION_SHA256,
+                "0044": FISCAL_RECEIPTS_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3386,7 +3396,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0043"),
+            source_catalog(ROOT, "0044"),
         )
 
     def persist_partition(self, work):
@@ -3570,7 +3580,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0043"
+            and source["expected_revision"] == "0044"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

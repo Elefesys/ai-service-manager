@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {expect, test} from '@playwright/test';
 import type {Locator, Page} from '@playwright/test';
-import type {PaidHoldReview, PaymentActivity, PaymentReconciliationPage} from '../src/client-payments-api';
+import type {Checkout, PaidHoldReview, PaymentActivity, PaymentReconciliationPage} from '../src/client-payments-api';
 import type {FiscalHoldView} from '../src/fiscal-receipts-api';
 import type {QuoteDelivery} from '../src/intake-api';
 import type {OwnerDay} from '../src/owner-calendar-api';
@@ -147,7 +147,7 @@ async function prepareVisit(page: Page, owner: Owner, variant: string, ahead: nu
     const choice = await intake<Choice>('booking-select', [...reference, '--fiscal-option', option.option_id]);
     return {choice, since};
   }
-  return {session, refs, day, scope, choose, requestId, sessionId: agreement.session_id};
+  return {conversation, session, refs, day, scope, choose, requestId, sessionId: agreement.session_id};
 }
 
 test('@narrow M8.3 shows linked test receipt duties and keeps the original payment and visit', async ({page}, info) => {
@@ -442,4 +442,222 @@ test('@narrow M8.4A opens the original late-payment work from Action Center', as
       received_minor: task.amount_minor, issue: task.booking_issue, confirmations: 0},
     b: {client: b.refs.get('client_id'), order: b.refs.get('order_id'), session: b.sessionId, ...booked},
     source: activity.entries[0].source, read_writes: writes.length, applied, replay}));
+});
+
+test('@narrow M8.4A-R1 opens the overpayment and the uncertain refund in one click', async ({page}, info) => {
+  test.setTimeout(240000);
+  page.setDefaultTimeout(12000);
+  const narrow = info.project.name === 'chromium-narrow';
+  const variant = narrow ? 'narrow' : 'desktop';
+  const {owner, password} = fixtureOwner();
+  const root = `/api/v1/workspaces/${owner.workspace_id}/businesses/${owner.business_id}`;
+
+  await page.goto('/');
+  await page.getByLabel('Логин', {exact: true}).fill(owner.login);
+  await page.getByLabel('Пароль', {exact: true}).fill(password);
+  await page.getByRole('button', {name: 'Войти', exact: true}).click();
+  await chooseBusiness(page, owner);
+  await fixture('browser-provision', 'fiscal-profile');
+
+  async function get<T>(path: string): Promise<T> {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(200);
+    return await response.json() as T;
+  }
+  const {csrf_token: csrf} = await get<{csrf_token: string}>('/api/v1/auth/session');
+  const origin = new URL(page.url()).origin;
+  const command = (key = randomUUID()) => ({'X-CSRF-Token': csrf, 'Idempotency-Key': key, Origin: origin});
+  const review = page.getByRole('region', {name: 'Поступления на разбор', exact: true});
+  const card = review.getByRole('region', {name: 'Работа из поступления', exact: true});
+  const refresh = () => review.getByRole('button', {name: 'Обновить поступления', exact: true}).click();
+  const row = (id: string) => review.locator(`[data-review-id="${id}"]`);
+  const project = () => fixture('browser-runtime', 'fiscal-project');
+  const readQueue = () => get<{items: {id: string; reason: string; amount_minor: number; overpaid_minor?: number;
+    scope?: Record<string, string>}[]}>(`${root}/payment-reconciliation-reviews`);
+
+  async function paidWork(kind: string, ahead: number) {
+    await publishService(page, `Synthetic intake consultation ${kind}-${variant} ${randomUUID()}`);
+    const work = await prepareVisit(page, owner, `${kind}-${variant}`, ahead);
+    const shop = ['--checkout-scope', ...work.scope];
+    await fixture('browser-runtime', 'checkout-register', shop);
+    const {choice: hold, since} = await work.choose();
+    if (hold.outcome !== 'HELD') throw new Error('Expected the original prepayment hold');
+    const {payment_id: payment} = await fixture<{payment_id: string}>('browser-runtime', 'checkout-deliver',
+      [...shop, '--checkout-since', since]);
+    const holdRefs = `${work.refs}&hold_id=${hold.hold_id}`;
+    const {checkout} = await get<{checkout: Checkout | null}>(`${work.session}/payment-checkout?${holdRefs}`);
+    if (!checkout) throw new Error('Expected a stored checkout attempt');
+    const paymentArgs = [...shop, '--checkout-payment', payment];
+    const applied = await fixture('browser-runtime', 'checkout-confirm', paymentArgs);
+    expect(applied).toEqual({verification_get: 1, provider_post: 0, delivered: 1});
+    const booking = () => get<SessionBookingView>(`${work.session}/booking?${work.refs}`);
+    const {booking: visit} = await booking();
+    if (visit?.outcome !== 'CONFIRMED') throw new Error('Expected one confirmed visit');
+    expect(visit).toMatchObject({hold_id: hold.hold_id, allocation_id: hold.allocation_id,
+      visit_start: `${work.day}T16:00:00+07:00`});
+    const activity = () => get<PaymentActivity>(`${work.session}/payment-activity?${holdRefs}`);
+    const selection = {...Object.fromEntries(work.refs), hold_id: hold.hold_id};
+    const expectedScope = {...selection, workspace_id: owner.workspace_id, business_id: owner.business_id,
+      conversation_id: work.conversation, request_id: work.requestId, session_id: work.sessionId,
+      allocation_id: hold.allocation_id};
+    const calendar = async () => (await get<OwnerDay>(`${root}/scheduling/day?date=${work.day}`)).entries;
+    expect(await calendar()).toEqual([expect.objectContaining({kind: 'APPOINTMENT',
+      booking: expect.objectContaining({appointment_id: visit.appointment_id, allocation_id: visit.allocation_id})})]);
+    expect((await readQueue()).items.filter(item => item.scope?.hold_id === hold.hold_id)).toEqual([]);
+    return {work, hold, shop, payment, checkout, paymentArgs, applied, holdRefs, selection, expectedScope,
+      visit, booking, activity, calendar};
+  }
+
+  async function deliverAdvances(paid: Awaited<ReturnType<typeof paidWork>>, expected: number) {
+    await project();
+    const path = `${paid.work.session}/fiscal-receipts?${paid.holdRefs}`;
+    const receipts = await get<FiscalHoldView>(path);
+    expect(receipts.items).toHaveLength(expected);
+    for (const receipt of receipts.items) {
+      expect(receipt).toMatchObject({kind: 'PREPAYMENT', status: 'REQUIRED', amount_minor: 50000, requires_delivery: true});
+      for (const [action, stage] of [['REGISTER', 'registration'], ['DELIVER', 'delivery']]) {
+        const {evidence_token} = await fixture<{evidence_token: string}>('browser-provision', 'fiscal-evidence',
+          ['--fiscal-receipt', receipt.id, '--fiscal-evidence', stage]);
+        const response = await page.request.post(`${paid.work.session}/fiscal-receipts/${receipt.id}`, {
+          headers: command(), data: {...paid.selection, action, evidence_token},
+        });
+        expect(response.status()).toBe(200);
+      }
+    }
+    const delivered = (await get<FiscalHoldView>(path)).items;
+    expect(delivered.map(item => item.status)).toEqual(Array(expected).fill('DELIVERED'));
+    const open = await get<{items: {id: string}[]}>(`${root}/fiscal-receipt-tasks`);
+    expect(open.items.filter(item => delivered.some(receipt => item.id === receipt.id))).toEqual([]);
+    return delivered.map(item => item.id);
+  }
+
+  const overpaid = await paidWork('overpayment', narrow ? 21 : 20);
+  const secondId = randomUUID();
+  const secondArgs = [...overpaid.shop, '--checkout-payment', secondId];
+  const second = await fixture('browser-runtime', 'checkout-overpayment',
+    [...secondArgs, '--checkout-attempt', overpaid.checkout.id]);
+  expect(second).toEqual({verification_get: 1, provider_post: 0, delivered: 0});
+  const overpaymentReceipts = await deliverAdvances(overpaid, 2);
+  const overpaymentEntries = (await overpaid.activity()).entries;
+  expect(overpaymentEntries).toEqual(Array(2).fill(expect.objectContaining({kind: 'PAYMENT', source: 'YOOKASSA', amount_minor: 50000})));
+  const [excess] = (await readQueue()).items.filter(item => item.scope?.hold_id === overpaid.hold.hold_id);
+  expect(excess).toMatchObject({reason: 'OVERPAYMENT', amount_minor: 100000, overpaid_minor: 50000,
+    scope: overpaid.expectedScope});
+
+  const returned = await paidWork('refund-review', narrow ? 23 : 22);
+  const [receipt] = (await returned.activity()).entries;
+  const refundReceipts = await deliverAdvances(returned, 1);
+  const refundCommand = `${returned.work.session}/payment-refunds`;
+  const refundData = {...returned.selection, payment_id: receipt.id, amount_minor: 30000,
+    reason: 'Решение владельца', confirm_offline: false};
+  const refundKey = randomUUID();
+  const requested = await page.request.post(refundCommand, {headers: command(refundKey), data: refundData});
+  expect(requested.status()).toBe(200);
+  const {id: intent} = await requested.json() as {id: string};
+  const refundArgs = [...returned.paymentArgs, '--refund-intent', intent];
+  const lost = await fixture<{provider_refund: string}>('browser-runtime', 'refund-review-loss', refundArgs);
+  expect(lost).toMatchObject({provider_post: 1, verification_get: 0, unavailable: 1, delivered: 0});
+  const unknown = (await readQueue()).items.filter(item => item.scope?.hold_id === returned.hold.hold_id);
+  expect(unknown).toEqual([expect.objectContaining({id: intent, reason: 'REFUND_UNKNOWN', amount_minor: 30000,
+    scope: returned.expectedScope})]);
+
+  const writes: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(root) && request.method() !== 'GET') writes.push(path);
+  });
+  const summary = card.getByTestId('payment-obligation');
+  const refundRow = card.getByTestId(`payment-entry-${intent}`);
+  async function verifyCard(paid: typeof overpaid) {
+    await expect(card).toContainText(`Клиент №${paid.work.refs.get('client_id')}`);
+    await expect(card.getByTestId('service-request-id')).toHaveText(paid.work.requestId);
+    await expect(card.getByTestId('service-order-id')).toHaveText(paid.work.refs.get('order_id')!);
+    await expect(card.getByRole('region', {name: 'Запись сейчас', exact: true})).toHaveAttribute('data-session-id', paid.work.sessionId);
+    await expect(card.getByText('Запись подтверждена.', {exact: true})).toBeVisible();
+    await expect(card.getByText('Срок исходного удержания').locator('time')).toHaveAttribute('datetime', paid.hold.expires_at);
+  }
+  async function openExcess() {
+    await expect(row(excess.id)).toContainText('Переплата 500 ₽');
+    await row(excess.id).getByRole('button', {name: 'Открыть переплату', exact: true}).click();
+    await verifyCard(overpaid);
+    await expect(summary).toContainText('Получено 1 000 ₽ · Переплата 500 ₽');
+    await expect(summary).toBeFocused();
+    for (const entry of overpaymentEntries) await expect(card.getByTestId(`payment-entry-${entry.id}`)).toContainText('ЮKassa');
+  }
+  async function openUnknown() {
+    await expect(row(intent)).toContainText('Результат возврата неизвестен');
+    await row(intent).getByRole('button', {name: 'Открыть возврат', exact: true}).click();
+    await verifyCard(returned);
+    await expect(refundRow).toBeFocused();
+    await expect(refundRow).toHaveAttribute('data-payment-entry-status', 'UNKNOWN');
+    await expect(refundRow).toContainText('Возврат 300 ₽ · ЮKassa');
+    await expect(refundRow).toContainText('Нужна сверка');
+    await expect(refundRow.locator('dd').filter({hasText: /^300 ₽$/})).toHaveCount(1);
+    await expect(refundRow.locator('dd').filter({hasText: /^200 ₽$/})).toHaveCount(1);
+    expect((await returned.activity()).entries[0]).toMatchObject({id: receipt.id, refunded_minor: 0,
+      reserved_minor: 30000, available_minor: 20000});
+  }
+  async function screenshot(locator: Locator, label: string) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const name = `m8-4a-r1-${label}-${info.project.name}.png`;
+    const path = process.env.ASM_BROWSER_REPORT_DIR ? resolve(process.env.ASM_BROWSER_REPORT_DIR, name) : info.outputPath(name);
+    await locator.screenshot({path});
+    await info.attach(name, {path, contentType: 'image/png'});
+  }
+
+  await refresh();
+  await openExcess();
+  await openUnknown();
+  await page.reload();
+  await chooseBusiness(page, owner);
+  await openExcess();
+  await screenshot(summary, 'overpayment');
+  await openUnknown();
+  await screenshot(refundRow, 'refund-unknown');
+
+  const recovered = await fixture('browser-runtime', 'refund-review-recover', refundArgs);
+  expect(recovered).toMatchObject({provider_post: 0, verification_get: 1, unavailable: 0, delivered: 0,
+    provider_refund: lost.provider_refund});
+  await expect(refundRow).toHaveAttribute('data-payment-entry-status', 'SUCCEEDED');
+  await expect(refundRow).toContainText('Возврат подтверждён');
+  await expect(summary).toContainText('Возвращено 300 ₽');
+  await expect(row(intent)).toHaveCount(0);
+  await screenshot(refundRow, 'refund-succeeded');
+  const finalEntries = (await returned.activity()).entries;
+  expect(finalEntries).toEqual([
+    expect.objectContaining({id: receipt.id, refunded_minor: 30000, reserved_minor: 0, available_minor: 20000}),
+    expect.objectContaining({id: intent, payment_id: receipt.id, status: 'SUCCEEDED', amount_minor: 30000}),
+  ]);
+  const refundReplay = await fixture('browser-runtime', 'refund-review-replay', refundArgs);
+  expect(refundReplay).toMatchObject({provider_post: 0, verification_get: 0, delivered: 0, provider_refund: lost.provider_refund});
+  const excessReplay = await fixture('browser-runtime', 'checkout-reconcile-repeat', secondArgs);
+  expect(excessReplay).toEqual({provider_post: 0, verification_get: 0, delivered: 0});
+  const repeatedCommand = await page.request.post(refundCommand, {headers: command(refundKey), data: refundData});
+  expect(repeatedCommand.status()).toBe(200);
+  expect(await repeatedCommand.json()).toEqual({id: intent});
+
+  await page.reload();
+  await chooseBusiness(page, owner);
+  await openExcess();
+  await expect(row(intent)).toHaveCount(0);
+  const calendar = page.getByRole('region', {name: 'Календарь мастера', exact: true});
+  await calendar.getByRole('button', {name: 'Открыть календарь', exact: true}).click();
+  await calendar.getByLabel('Дата календаря', {exact: true}).fill(returned.work.day);
+  await calendar.getByTestId(`calendar-entry-${returned.visit.appointment_id}`).getByRole('button', {name: 'Открыть работу', exact: true}).click();
+  await expect(calendar.getByTestId(`payment-entry-${intent}`)).toHaveAttribute('data-payment-entry-status', 'SUCCEEDED');
+  expect((await readQueue()).items.filter(item => item.scope?.hold_id === overpaid.hold.hold_id)).toEqual([excess]);
+  expect((await readQueue()).items.filter(item => item.scope?.hold_id === returned.hold.hold_id)).toEqual([]);
+  expect((await overpaid.activity()).entries).toEqual(overpaymentEntries);
+  expect((await returned.activity()).entries).toEqual(finalEntries);
+  for (const paid of [overpaid, returned]) {
+    expect((await paid.booking()).booking).toEqual(paid.visit);
+    expect(await paid.calendar()).toEqual([expect.objectContaining({kind: 'APPOINTMENT',
+      booking: expect.objectContaining({appointment_id: paid.visit.appointment_id, allocation_id: paid.visit.allocation_id})})]);
+  }
+  expect(writes).toEqual([]);
+  console.log('M8.4A-R1 Chromium', JSON.stringify({viewport: info.project.name, ...await page.viewportSize(),
+    overpayment: {task: excess.id, ...overpaid.expectedScope, appointment: overpaid.visit.appointment_id,
+      received_minor: excess.amount_minor, overpaid_minor: excess.overpaid_minor, receipts: overpaymentReceipts, second, excessReplay},
+    refund: {task: intent, ...returned.expectedScope, appointment: returned.visit.appointment_id, receipts: refundReceipts,
+      lost, recovered, refundReplay}, confirmations: [overpaid.applied, returned.applied], read_writes: writes.length}));
 });

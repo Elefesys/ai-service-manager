@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from asm.client_payments.reconciliation import PaymentReconciliation
@@ -49,7 +50,8 @@ from test_m8_payment_reconciliation_postgres import search_pg as search_pg
 from test_m8_payment_reconciliation_postgres import seeded as seeded
 from test_m8_payment_reconciliation_postgres import service_request_pg as service_request_pg
 from test_m8_payment_reconciliation_r1_postgres import drain_dialogue, effects
-from test_tenancy_postgres import UA, A
+from test_m8_payment_reconciliation_r1_postgres import reviews as review_url
+from test_tenancy_postgres import BA2, BB, UA, A, B
 
 pytestmark = pytest.mark.integration
 
@@ -159,6 +161,111 @@ async def verify_visit(paid):
     assert (await owner_booking(paid.auth, paid.work))["booking"] == paid.appointment
     assert await effects(paid.h) == paid.db_effects
     assert len(await job_and_outbox(paid.h)) == 1
+
+
+@pytest.mark.parametrize("scenario", ["overpayment", "unknown_refund"])
+async def test_payment_review_upgrade_preserves_existing_operations(paid_checkout, scenario):
+    p = paid_checkout
+    before_outbox = await job_and_outbox(p.h)
+    await _migrate("downgrade", "0043")
+    try:
+        async with p.h.migrator.connect() as conn:
+            await assert_schema(conn, "0043", "fiscal_receipt_schema_profile")
+        if scenario == "overpayment":
+            provider_id = str(uuid4())
+            p.provider.objects["second"] = p.provider.paid() | {"id": provider_id}
+            assert await notify(p.webhook, provider_id) == 200
+            assert await refund_worker(p.h, p.adapter).reconciliation.run_once()
+            review_id = str(await scalar(p.h, "SELECT id FROM platform.paid_hold_results"))
+            expected = {"reason": "OVERPAYMENT", "amount_minor": 100_000, "overpaid_minor": 50_000}
+        else:
+            response = await request_refund(p, "navigation-upgrade", 30_000)
+            assert response.status_code == 200, response.text
+            review_id = response.json()["id"]
+            p.provider.loss = "timeout"
+            assert await refund_worker(p.h, p.adapter).reconciliation.run_once()
+            (provider_id,) = p.provider.refunds
+            expected = {"reason": "REFUND_UNKNOWN", "amount_minor": 30_000}
+        before_activity = await activity(p.auth, p.work, p.hold)
+        before_movements = await movements(p.h)
+        assert await reviews(p.auth, p.work) == {"items": [], "next_cursor": None}
+    finally:
+        await _migrate("upgrade", "0044")
+
+    await p.h.runtime.check()
+    async with p.h.migrator.connect() as conn:
+        await assert_schema(conn, "0044", "payment_review_schema_profile")
+    assert await activity(p.auth, p.work, p.hold) == before_activity
+    assert await movements(p.h) == before_movements
+    item = {
+        "id": review_id,
+        "currency": "RUB",
+        "scope": p.work.selection.model_dump(mode="json")
+        | {"hold_id": p.hold.hold_id, "allocation_id": p.hold.allocation_id},
+    } | expected
+    queue = await reviews(p.auth, p.work)
+    assert queue == {"items": [item], "next_cursor": None}
+    assert await owner_get(p.auth, review_url() + "?cursor=" + review_id) == {
+        "items": [],
+        "next_cursor": None,
+    }
+    assert await reviews(p.auth, p.work, BA2) == {"items": [], "next_cursor": None}
+    foreign = await p.auth.client.get(review_url(B, BB))
+    assert foreign.status_code in (403, 404) and "items" not in foreign.json()
+    activity_path = activity_url(p.work, p.hold.hold_id)
+    wrong_client = activity_path.replace(p.work.selection.client_id, str(uuid4()))
+    assert wrong_client != activity_path
+    denied = await p.auth.client.get(wrong_client)
+    assert denied.status_code == 404 and "entries" not in denied.json()
+
+    membership = """UPDATE platform.workspace_memberships SET role=:role
+        WHERE (workspace_id,user_account_id)=(:ws,:owner)"""
+    await modify(p.h, membership, role="ADMIN", ws=A, owner=UA)
+    try:
+        for path in (review_url(), activity_path):
+            denied = await p.auth.client.get(path)
+            assert (denied.status_code, denied.json()) == (
+                403,
+                {"error": {"code": "ACCESS_DENIED"}},
+            )
+    finally:
+        await modify(p.h, membership, role="OWNER", ws=A, owner=UA)
+    assert await reviews(p.auth, p.work) == queue
+
+    if scenario == "unknown_refund":
+        initial, unknown = await refund_status(p.auth, p.work, p.hold, p.receipt, review_id)
+        assert balance(initial) == (0, 30_000, 20_000) and unknown["status"] == "UNKNOWN"
+        p.provider.loss = None
+        await due(p.h, review_id)
+        await p.h.runtime.engine.dispose()
+        assert await refund_worker(p.h, p.adapter).reconciliation.run_once()
+        after, confirmed = await refund_status(p.auth, p.work, p.hold, p.receipt, review_id)
+        assert balance(after) == (30_000, 0, 20_000) and confirmed["status"] == "SUCCEEDED"
+        assert await reviews(p.auth, p.work) == {"items": [], "next_cursor": None}
+        assert await notify(p.webhook, provider_id, "refund.succeeded") == 200
+        assert not await refund_worker(p.h, p.adapter).reconciliation.run_once()
+        assert await refund_status(p.auth, p.work, p.hold, p.receipt, review_id) == (
+            after,
+            confirmed,
+        )
+        assert len(p.provider.refund_posts) == 1
+    else:
+        assert await notify(p.webhook, provider_id) == 200
+        assert not await refund_worker(p.h, p.adapter).reconciliation.run_once()
+        assert await reviews(p.auth, p.work) == queue
+        assert not p.provider.refund_posts
+    assert len(await movements(p.h)) == 2
+    assert await job_and_outbox(p.h) == before_outbox
+    await verify_visit(p)
+    proof(
+        "review-navigation-upgrade",
+        scenario=scenario,
+        scope=item["scope"],
+        task=review_id,
+        appointment=p.appointment["appointment_id"],
+        refund_posts=len(p.provider.refund_posts),
+        outbox=before_outbox[0]["outbox_id"],
+    )
 
 
 async def test_two_300_refunds_after_crash_and_25h_two_worker_recovery(paid_checkout):

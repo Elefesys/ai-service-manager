@@ -810,6 +810,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0041", "paid_hold_schema_profile"),
         ("0042", "manual_payments_refunds_schema_profile"),
         ("0043", "fiscal_receipt_schema_profile"),
+        ("0044", "payment_review_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -870,6 +871,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0041", "paid_hold_schema_profile", 488, 487),
         ("0042", "manual_payments_refunds_schema_profile", 499, 498),
         ("0043", "fiscal_receipt_schema_profile", 508, 507),
+        ("0044", "payment_review_schema_profile", 509, 508),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -904,7 +906,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.fiscal_receipt_schema_profile()"
+    profile_name = "platform.payment_review_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3881,13 +3883,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is None:
-        existing = (
-            f.root
-            / {
-                "scheduling_acceptance": carrier.M7_SCHEDULING_INTENTS_MIGRATION,
-                "payment_fiscal_ui": carrier.M8_FISCAL_RECEIPTS_MIGRATION,
-            }[feature]
-        )
+        existing = f.root / carrier.M7_SCHEDULING_INTENTS_MIGRATION
         existing.parent.mkdir(parents=True, exist_ok=True)
         existing.write_text(f"revision = '{revision}'\n")
         f.git("add", str(existing))
@@ -3933,7 +3929,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path = f.root / outside
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not part of the assignment\n")
-    if damage is None or feature == "payment_fiscal_ui":
+    if damage is None:
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -3985,7 +3981,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("paid_hold", "0041"),
         ("manual_payments_refunds", "0042"),
         ("fiscal_receipts", "0043"),
-        ("payment_fiscal_ui", "0043"),
+        ("payment_fiscal_ui", "0044"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4143,7 +4139,7 @@ def test_m7_booking_refuses_ineligible_source(
         ("paid_hold", "0041"),
         ("manual_payments_refunds", "0042"),
         ("fiscal_receipts", "0043"),
-        ("payment_fiscal_ui", "0043"),
+        ("payment_fiscal_ui", "0044"),
     ],
 )
 @pytest.mark.parametrize(

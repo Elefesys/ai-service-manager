@@ -1,4 +1,4 @@
-import {businessPath, instant, integer, invalid, object, schedulingRequest, sessionPath, sessionReferences, uuid} from './scheduling-api';
+import {businessPath, instant, integer, invalid, object, record, schedulingRequest, sessionPath, sessionReferences, uuid} from './scheduling-api';
 import type {BusinessScope} from './owner-calendar-api';
 import type {SchedulingScope} from './scheduling-api';
 
@@ -143,17 +143,21 @@ export type PaidHoldReview = ReviewAmount & {
   reason: 'PAID_HOLD_NOT_CONFIRMED'; booking_issue: BookingIssue;
   hold_id: string; visit_start: string; timezone: string; overpaid_minor: number;
 };
-type ReconciliationReview = (ReviewAmount & {reason: 'UNBOUND_PAYMENT'}) | PaidHoldReview;
+export type LinkedPaymentReview = ReviewAmount & Hold & {scope: SchedulingScope} & (
+  {reason: 'OVERPAYMENT'; overpaid_minor: number} | {reason: 'REFUND_UNKNOWN'}
+);
+type ReconciliationReview = (ReviewAmount & {reason: 'UNBOUND_PAYMENT'}) | PaidHoldReview | LinkedPaymentReview;
 export type PaymentReconciliationPage = {
   items: ReconciliationReview[];
   next_cursor: string | null;
 };
 
-function parseReconciliationReviews(value: unknown, cursor: string | null): PaymentReconciliationPage {
+function parseReconciliationReviews(value: unknown, scope: BusinessScope, cursor: string | null): PaymentReconciliationPage {
   const page = object(value, ['items', 'next_cursor']);
   if (!Array.isArray(page.items) || page.items.length > 50) return invalid();
   const items = page.items.map(raw => {
-    if (typeof raw === 'object' && raw !== null && 'reason' in raw && raw.reason === 'PAID_HOLD_NOT_CONFIRMED') {
+    const reason = record(raw) ? raw.reason : undefined;
+    if (reason === 'PAID_HOLD_NOT_CONFIRMED') {
       const paid = object(raw, ['id', 'amount_minor', 'overpaid_minor', 'currency', 'reason', 'booking_issue',
         'hold_id', 'visit_start', 'timezone']);
       if (!uuid(paid.id) || !integer(paid.amount_minor, 1, Number.MAX_SAFE_INTEGER) || paid.currency !== 'RUB' ||
@@ -162,6 +166,20 @@ function parseReconciliationReviews(value: unknown, cursor: string | null): Paym
           typeof paid.booking_issue !== 'string' || !Object.hasOwn(bookingIssueLabel, paid.booking_issue)) return invalid();
       try { new Intl.DateTimeFormat('ru-RU', {timeZone: paid.timezone}); } catch { return invalid(); }
       return paid as PaidHoldReview;
+    }
+    if (reason === 'OVERPAYMENT' || reason === 'REFUND_UNKNOWN') {
+      const {scope: selection, ...item} = object(raw, ['id', 'amount_minor', 'currency', 'reason', 'scope',
+        ...(reason === 'OVERPAYMENT' ? ['overpaid_minor'] : [])]);
+      const work = object(selection, ['workspace_id', 'business_id', 'client_id', 'conversation_id',
+        'request_id', 'quote_id', 'order_id', 'session_id', 'hold_id', 'allocation_id']);
+      if (!uuid(item.id) || !integer(item.amount_minor, 1, Number.MAX_SAFE_INTEGER) || item.currency !== 'RUB' ||
+          reason === 'OVERPAYMENT' && !integer(item.overpaid_minor, 1, item.amount_minor) ||
+          work.workspace_id !== scope.workspace || work.business_id !== scope.business || !Object.values(work).every(uuid)) return invalid();
+      const ids = work as Record<string, string>;
+      return {...item, hold_id: ids.hold_id, allocation_id: ids.allocation_id, scope: {
+        ...scope, client: ids.client_id, conversation: ids.conversation_id, request: ids.request_id,
+        quote: ids.quote_id, order: ids.order_id, session: ids.session_id,
+      }} as LinkedPaymentReview;
     }
     const item = object(raw, ['id', 'amount_minor', 'currency', 'reason']);
     if (!uuid(item.id) || !integer(item.amount_minor, 1, 9_999_999_999_999) ||
@@ -253,10 +271,11 @@ export const clientPaymentsApi = {
     if (!uuid(result.id) || typeof result.id !== 'string') return invalid();
     return {id: result.id};
   },
-  async reconciliationReviews({workspace, business}: BusinessScope, cursor: string | null, signal: AbortSignal) {
+  async reconciliationReviews(scope: BusinessScope, cursor: string | null, signal: AbortSignal) {
+    const {workspace, business} = scope;
     const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
     const result = await schedulingRequest(`${businessPath(workspace, business)}/payment-reconciliation-reviews${query}`, signal);
-    return parseReconciliationReviews(result, cursor);
+    return parseReconciliationReviews(result, scope, cursor);
   },
   async checkout(scope: SchedulingScope, hold: Hold, signal: AbortSignal) {
     const query = new URLSearchParams({...sessionReferences(scope), hold_id: hold.hold_id});

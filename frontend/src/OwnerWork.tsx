@@ -8,7 +8,7 @@ import {QuotePanel} from './QuotePanel';
 import type {SchedulingScope} from './scheduling-api';
 import type {PaymentBookingReview} from './SessionBooking';
 
-type Props = {scope: SchedulingScope; label: string; csrf: string; expired: () => void; close: () => void} & (
+type Props = {scope: SchedulingScope; label?: string; csrf: string; expired: () => void; close: () => void} & (
   {calendar: {date: string; version: string; refresh: number; changed: () => void}; paymentReview?: never} |
   {paymentReview: PaymentBookingReview; calendar?: never}
 );
@@ -35,7 +35,7 @@ export function OwnerWork({scope, label, csrf, expired, close, calendar, payment
   return <section className="calendar-work" aria-label={calendar ? 'Работа из календаря' : 'Работа из поступления'}>
     <div className="billing-heading">
       <div>
-        <h3 ref={heading} tabIndex={-1}>{label}</h3>
+        <h3 ref={heading} tabIndex={-1}>{label ?? draft?.service_name ?? 'Работа'}</h3>
         <p className="muted">{clientLabel(scope.client)}</p>
       </div>
       <button className="secondary" type="button" onClick={close}>Закрыть работу</button>
