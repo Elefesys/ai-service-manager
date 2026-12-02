@@ -67,14 +67,15 @@ function PaymentEntryLine({entry, parent, locked, onlineRefundBlocked, focused, 
   return <li data-testid={`payment-entry-${entry.id}`} data-payment-entry-kind={entry.kind} data-payment-entry-status={entry.status}
     tabIndex={focused ? -1 : undefined} ref={focused ? focusRefundEntry : undefined}>
     <p><strong>{entryLabels[entry.kind]} {amount}</strong> · {entryMethod(entry)}</p>
+    {entry.kind === 'REFUND' && <p role="status">{refundStatuses[entry.status]}</p>}
     <dl className="billing-facts">
+      {focused && parent && <RefundBalance payment={parent}/>}
       <dt>Время</dt><dd><time dateTime={entry.recorded_at}>{deadlineText(entry.recorded_at)}</time></dd>
       {entry.actor_id && <><dt>Автор</dt><dd className="mono">{entry.actor_id}</dd></>}
       {entry.reason && <><dt>Основание</dt><dd>{entry.reason}</dd></>}
       {parent && <><dt>Исходное поступление</dt><dd>{paymentAmountText(parent.amount_minor)} ₽ · {entryMethod(parent)} · {deadlineText(parent.recorded_at)}</dd></>}
-      {entry.kind === 'PAYMENT' ? <RefundBalance payment={entry}/> : focused && parent && <RefundBalance payment={parent}/>}
+      {entry.kind === 'PAYMENT' && <RefundBalance payment={entry}/>}
     </dl>
-    {entry.kind === 'REFUND' && <p role="status">{refundStatuses[entry.status]}</p>}
     {entry.kind === 'PAYMENT' && entry.available_minor > 0 && <div className="actions">
       {entry.source === 'MANUAL' && <button type="button" className="secondary" disabled={locked}
         onClick={() => open({kind: 'correction', paymentId: entry.id})}>Исправить оплату</button>}
@@ -85,7 +86,8 @@ function PaymentEntryLine({entry, parent, locked, onlineRefundBlocked, focused, 
 }
 
 function focusRefundEntry(node: HTMLLIElement | null) {
-  node?.focus();
+  node?.focus({preventScroll: true});
+  node?.scrollIntoView({block: 'start'});
 }
 
 function RefundBalance({payment}: {payment: PaymentReceipt}) {

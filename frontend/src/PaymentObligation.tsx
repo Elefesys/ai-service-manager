@@ -234,5 +234,6 @@ export function PaymentObligation({
 }
 
 function focusPaymentSummary(node: HTMLParagraphElement | null) {
-  node?.focus();
+  node?.focus({preventScroll: true});
+  node?.scrollIntoView({block: 'start'});
 }

@@ -582,6 +582,7 @@ test('@narrow M8.4A-R1 opens the overpayment and the uncertain refund in one cli
     await verifyCard(overpaid);
     await expect(summary).toContainText('Получено 1 000 ₽ · Переплата 500 ₽');
     await expect(summary).toBeFocused();
+    await expect(summary).toBeInViewport({ratio: 0.9});
     for (const entry of overpaymentEntries) await expect(card.getByTestId(`payment-entry-${entry.id}`)).toContainText('ЮKassa');
   }
   async function openUnknown() {
@@ -590,18 +591,19 @@ test('@narrow M8.4A-R1 opens the overpayment and the uncertain refund in one cli
     await verifyCard(returned);
     await expect(refundRow).toBeFocused();
     await expect(refundRow).toHaveAttribute('data-payment-entry-status', 'UNKNOWN');
-    await expect(refundRow).toContainText('Возврат 300 ₽ · ЮKassa');
-    await expect(refundRow).toContainText('Нужна сверка');
-    await expect(refundRow.locator('dd').filter({hasText: /^300 ₽$/})).toHaveCount(1);
-    await expect(refundRow.locator('dd').filter({hasText: /^200 ₽$/})).toHaveCount(1);
+    await expect(refundRow.getByText('Возврат 300 ₽ · ЮKassa')).toBeInViewport();
+    await expect(refundRow.getByRole('status')).toHaveText('Нужна сверка');
+    await expect(refundRow.getByRole('status')).toBeInViewport();
+    await expect(refundRow.locator('dd').filter({hasText: /^300 ₽$/})).toBeInViewport();
+    await expect(refundRow.locator('dd').filter({hasText: /^200 ₽$/})).toBeInViewport();
     expect((await returned.activity()).entries[0]).toMatchObject({id: receipt.id, refunded_minor: 0,
       reserved_minor: 30000, available_minor: 20000});
   }
-  async function screenshot(locator: Locator, label: string) {
+  async function screenshot(label: string) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     const name = `m8-4a-r1-${label}-${info.project.name}.png`;
     const path = process.env.ASM_BROWSER_REPORT_DIR ? resolve(process.env.ASM_BROWSER_REPORT_DIR, name) : info.outputPath(name);
-    await locator.screenshot({path});
+    await page.screenshot({path, scale: 'css'});
     await info.attach(name, {path, contentType: 'image/png'});
   }
 
@@ -611,18 +613,19 @@ test('@narrow M8.4A-R1 opens the overpayment and the uncertain refund in one cli
   await page.reload();
   await chooseBusiness(page, owner);
   await openExcess();
-  await screenshot(summary, 'overpayment');
+  await screenshot('overpayment');
   await openUnknown();
-  await screenshot(refundRow, 'refund-unknown');
+  await screenshot('refund-unknown');
 
   const recovered = await fixture('browser-runtime', 'refund-review-recover', refundArgs);
   expect(recovered).toMatchObject({provider_post: 0, verification_get: 1, unavailable: 0, delivered: 0,
     provider_refund: lost.provider_refund});
   await expect(refundRow).toHaveAttribute('data-payment-entry-status', 'SUCCEEDED');
-  await expect(refundRow).toContainText('Возврат подтверждён');
+  await expect(refundRow.getByRole('status')).toHaveText('Возврат подтверждён');
+  await expect(refundRow.getByRole('status')).toBeInViewport();
   await expect(summary).toContainText('Возвращено 300 ₽');
   await expect(row(intent)).toHaveCount(0);
-  await screenshot(refundRow, 'refund-succeeded');
+  await screenshot('refund-succeeded');
   const finalEntries = (await returned.activity()).entries;
   expect(finalEntries).toEqual([
     expect.objectContaining({id: receipt.id, refunded_minor: 30000, reserved_minor: 0, available_minor: 20000}),
