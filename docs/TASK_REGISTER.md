@@ -2,9 +2,13 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.4A IN_PROGRESS · C5 · 2026-12-02
+## CURRENT — M8.4B IN_PROGRESS · C8 · 2026-12-03
 
-Единственная выдача — оплата, запись и чек в карточке конкретной работы. Первый показ — мастер из задачи о поздних 500 ₽ открывает исходный заказ и видит, почему визит не подтверждён. Ведущий C5, на своих участках C7, C1 и C3. База `b0bb919b46ad13a410b1184e93f90b9cdc4abe7e`, ветка `c5/m8-4a-payment-fiscal-ui`, исходная схема `0043`. [Поручение и критерии P8](tasks/M8_HANDOFF.md#m8-4a) · [Разрешённые пути](tasks/M8_HANDOFF.md#m8-4a-paths).
+C8 проверяет на `main` `611494a7617bc347469afa89e471ccdbb7800d77` три пути от согласия до результата в календаре и кабинете мастера. Для GJ-A, GJ-E и `NONE` сверяются движения, идентификаторы визита, реальные отправки тестового транспорта и последствия повторов. Ветка отчёта `c8/m8-4b-payment-acceptance`. Настоящий тестовый магазин ЮKassa — `NOT RUN`. [Поручение C8](tasks/M8_HANDOFF.md#m8-4b).
+
+## История — M8.4A INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-12-03
+
+Владелец слил #80 в `main` на `611494a7617bc347469afa89e471ccdbb7800d77`. Дерево `cd894eb75226a8270681d3d46f9a0694986bb9cf` совпало с принятым C8 кандидатом `346a49315ce3ecfede4242c3c5f94a3d6ddfaa30`. В отдельном `push/main` прошли 12/12 заданий в попытке 2. В первой попытке загрузка образа MinIO из GHCR прервалась с `EOF`. Артефакты этой попытки на том же SHA подтверждают каталог схемы `0044`, 160/160 проверок БД и 4/4 P8 в Chromium. [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/80#pullrequestreview-6156022293) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/46935146140/attempts/2) · [БД](https://github.com/Elefesys/ai-service-manager/actions/runs/46935146140/artifacts/15636664628) · [Chromium](https://github.com/Elefesys/ai-service-manager/actions/runs/46935146140/artifacts/15640511810).
 
 ## История — M8.3 INTEGRATED / VERIFIED · synthetic LOCAL/TEST · 2026-12-02
 
