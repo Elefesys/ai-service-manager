@@ -2,11 +2,15 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.0 REVIEW · план напоминаний · 2026-12-03
+## CURRENT — M9.1A IN_PROGRESS · напоминание о подтверждённом визите · 2026-12-03
 
-Продуктовый base `611494a7617bc347469afa89e471ccdbb7800d77`, схема `0044`. C0 принял [M8.4B, 3/3 в synthetic LOCAL/TEST](tasks/M8_4B_ACCEPTANCE.md). Реальный TEST-магазин ЮKassa — [#81](https://github.com/Elefesys/ai-service-manager/issues/81), DEFERRED / NOT RUN до подготовки первого бизнеса с онлайн-предоплатой; фискальный допуск остаётся закрытым.
+C1 ведёт ветку `c1/m9-1a-appointment-reminder` от `main` `cdaf96c5403bbe59309d632a4c3f5c8226e28995`. C2 отвечает за PostgreSQL и миграцию `0045` поверх `0044`, C3 — за отправку через существующий Outbox. Первый показ — клиент с записью по `NONE` получает одно напоминание с фактическим временем своего визита. [Поручение и приёмка M9.1A](tasks/M9_HANDOFF.md#m9-1a) · [Допустимые пути](tasks/M9_HANDOFF.md#m9-1a-paths).
 
-[Порядок M9, N1–N8 и передача C0](tasks/M9_HANDOFF.md) · [предложение IMPL-009](decisions/IMPL-009-m9-pilot-reminders.md). На рассмотрении только план. M9.1A — TODO: после его принятия и зелёного push/main C0 выдаёт первый путь «подтверждённый визит → одно уместное напоминание». Продуктовая реализация и live-включение не начаты.
+## История — M9.0 INTEGRATED / VERIFIED · план пилота · 2026-12-03
+
+PR #82 слит обычным merge-коммитом `cdaf96c5403bbe59309d632a4c3f5c8226e28995`. Его родители — прежний `main` `611494a7617bc347469afa89e471ccdbb7800d77` и принятый head `cc25bad2682f4986818f8f748647d9365b695bab`. Дерево `8007178e6d3f007eb52631ecaf4b208ce11d75c8` совпало с деревом кандидата. Собственный `push/main` прошёл 12/12 с первой попытки. В `m4-runtime-db` прошли схема и каталог `0044`, готовность приложения и семь запусков `runtime-command`. [Решение C0](https://github.com/Elefesys/ai-service-manager/pull/82#pullrequestreview-6165116705) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/47055563821) · [PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47055563821/artifacts/15695309510).
+
+[IMPL-009](decisions/IMPL-009-m9-pilot-reminders.md) принят для synthetic LOCAL/TEST. Проверка реального тестового магазина ЮKassa остаётся **DEFERRED / NOT RUN** до подготовки первого бизнеса с онлайн-предоплатой. [Открытая #81](https://github.com/Elefesys/ai-service-manager/issues/81).
 
 ## История — M8.4B VERIFIED в synthetic LOCAL/TEST · 2026-12-03
 
