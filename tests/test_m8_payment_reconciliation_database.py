@@ -104,7 +104,7 @@ async def test_0039_checkout_survives_upgrade_and_fresh_worker_finds_missed_noti
         finally:
             await old_provider.aclose()
     finally:
-        await _migrate("upgrade", "0044")
+        await _migrate("upgrade", "0045")
 
     await h.runtime.check()
     async with h.migrator.connect() as conn:

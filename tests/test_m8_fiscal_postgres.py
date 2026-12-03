@@ -579,7 +579,7 @@ async def test_receipt_uses_verified_capture_time(scheduling_pg, auth, payment_w
                 assert await notify(webhook, payment["id"]) == 200
                 assert await worker.run_once()
             finally:
-                await _migrate("upgrade", "0044")
+                await _migrate("upgrade", "0045")
             profile_a = await seed_fiscal_profile(
                 h, effective_from=effective_a, prepayment_minutes=1
             )
@@ -743,7 +743,7 @@ async def test_upgrade_0042_retains_money_and_requires_historical_review(schedul
         refund = await offline_refund(auth, token, work, hold, payment, "p7-old-refund")
         before = await activity(auth, work, hold)
     finally:
-        await _migrate("upgrade", "0044")
+        await _migrate("upgrade", "0045")
     await h.runtime.check()
     await seed_fiscal_profile(h)
     assert any(await restart_workers(h))
@@ -761,7 +761,7 @@ async def test_upgrade_0042_retains_money_and_requires_historical_review(schedul
     await restart_workers(h)
     assert (await receipt_view(auth, work, hold))["items"] == items
     report(
-        "0042-to-0044",
+        "0042-to-0045",
         payment=payment,
         refund=refund,
         appointment=visit["appointment_id"],

@@ -295,7 +295,13 @@ class Worker:
         # conservatively marks the durable DISPATCHING attempt UNKNOWN.
         transport = self.telegram
         if (
-            claim.kind in ("SEND_PAYMENT_LINK", "SEND_QUOTE_TEXT", "SEND_PAID_HOLD_CONFIRMATION")
+            claim.kind
+            in (
+                "SEND_PAYMENT_LINK",
+                "SEND_QUOTE_TEXT",
+                "SEND_PAID_HOLD_CONFIRMATION",
+                "SEND_APPOINTMENT_REMINDER",
+            )
             and transport is not None
             and (not transport.synthetic_ai or transport.provider_runtime is not None)
         ):
@@ -321,6 +327,21 @@ class Worker:
                 )
             permit = await self.database.begin_checkout_send(
                 claim, payment_probe, payment_observation
+            )
+            probe = None
+        elif claim.kind == "SEND_APPOINTMENT_REMINDER":
+            reminder_probe = None
+            reminder_observation = None
+            if transport is not None:
+                reminder_probe = await self.database.appointment_reminder_probe(claim)
+                if reminder_probe is not None:
+                    reminder_observation = await transport.observe(
+                        reminder_probe.bot_identity,
+                        reminder_probe.external_connection_id,
+                        reminder_probe.owner_user_id,
+                    )
+            permit = await self.database.begin_appointment_reminder(
+                claim, reminder_probe, reminder_observation
             )
             probe = None
         elif claim.kind == "SEND_PAID_HOLD_CONFIRMATION":

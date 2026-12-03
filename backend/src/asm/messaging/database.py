@@ -42,6 +42,7 @@ from asm.messaging.models import NormalizedEventV1, SendOutcome, identifier
 from asm.messaging.results import (
     CONTEXT_WORK_CODES,
     AISendPermit,
+    AppointmentReminderSendPermit,
     ContextWorkResult,
     FinalizeResult,
     InboxProcessingResult,
@@ -651,6 +652,33 @@ class MessagingDatabase:
     async def project_fiscal_receipts(self) -> bool:
         async with self._transaction() as connection:
             return bool(await call(connection, "SELECT platform.fiscal_receipt_project(32)", {}))
+
+    async def appointment_reminder_probe(self, claim: JobClaim) -> "TelegramProbe | None":
+        from asm.telegram.database import TelegramProbe
+
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            if unit.claim != claim:
+                raise MessagingError(Code.STALE_CLAIM)
+            raw = await unit._execute("SELECT platform.appointment_reminder_probe(:job,:token)")
+            return TelegramProbe.model_validate(raw) if raw is not None else None
+
+    async def begin_appointment_reminder(
+        self, claim: JobClaim, probe: "TelegramProbe | None", observation: dict[str, object] | None
+    ) -> AppointmentReminderSendPermit | TerminalRejection:
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            if unit.claim != claim:
+                raise MessagingError(Code.STALE_CLAIM)
+            raw = await unit._execute(
+                "SELECT platform.appointment_reminder_begin(:job,:token,:generation,:version,CAST(:observation AS jsonb))",
+                {
+                    "generation": probe.generation if probe else None,
+                    "version": probe.observation_version if probe else None,
+                    "observation": json.dumps(observation) if observation is not None else None,
+                },
+            )
+            if raw["code"] == "PERMITTED":
+                return AppointmentReminderSendPermit.model_validate(raw)
+            return TerminalRejection.model_validate(raw)
 
     async def paid_hold_send_probe(self, claim: JobClaim) -> "TelegramProbe | None":
         from asm.telegram.database import TelegramProbe
