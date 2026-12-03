@@ -294,6 +294,8 @@ class Worker:
         # If start commit ACK is lost, no permit reaches this code: recovery
         # conservatively marks the durable DISPATCHING attempt UNKNOWN.
         transport = self.telegram
+        if claim.kind == "SEND_APPOINTMENT_REMINDER" and transport is None and self.ai is not None:
+            transport = self.ai.telegram
         if (
             claim.kind
             in (

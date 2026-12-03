@@ -6,6 +6,7 @@ import os
 from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -17,8 +18,10 @@ from asm.client_payments.yookassa import YooKassa
 from asm.messaging.adapter import ControlledAdapter
 from asm.messaging.database import MessagingDatabase, worker_active
 from asm.messaging.errors import Code, MessagingError
+from asm.messaging.http_service import OwnerMessagingService
 from asm.messaging.worker import Worker
 from asm.scheduling.commands import AppointmentResult
+from asm.telegram.adapter import TelegramRefresher
 from m7_scheduling_fixtures import POLICY, booking_contract
 from m8_payment_checkout_fixtures import (
     SHOP,
@@ -29,6 +32,7 @@ from m8_payment_checkout_fixtures import (
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
+from test_auth_postgres import cookie
 from test_m2_1_postgres import query
 from test_m2_1_schema_postgres import _migrate
 from test_m2_3_db_postgres import EXTERNAL
@@ -66,6 +70,7 @@ class TelegramWire:
         self.probes = 0
         self.lost_ack = False
         self.before_probe = None
+        self.can_reply = True
 
     @property
     def reminders(self):
@@ -81,7 +86,7 @@ class TelegramWire:
             if self.before_probe is not None:
                 before_probe, self.before_probe = self.before_probe, None
                 await before_probe()
-            return connection()
+            return connection(reply=self.can_reply)
         assert method == "sendMessage"
         self.sent.append(body)
         if self.lost_ack and body["text"].startswith(PREFIX):
@@ -203,7 +208,7 @@ async def book(h, work, transport):
     _, confirmation = await run_turn(h, worker, await claim_job(h, source))
     assert len(model.requests) == 1 and confirmation["selected_kind"] == "reply"
     await worker.execute(await claim_job(h, confirmation["send_job_id"]))
-    await drain(Worker(h.kernel, ControlledAdapter(environment="TEST"), telegram=transport))
+    await drain(worker)
     outbox = confirmation["outbox_id"]
     assert await scalar(h, "SELECT status FROM app.outbox_events WHERE id=:id", id=outbox) == "SENT"
     assert (
@@ -212,7 +217,7 @@ async def book(h, work, transport):
     )
     assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
     assert (await pick(h, work, option_id, selection_key)).appointment_id == booked.appointment_id
-    return booked, inbound, outbox, h.intake_scope["chat"]
+    return booked, inbound, outbox, h.intake_scope["chat"], worker
 
 
 async def drain(worker):
@@ -266,35 +271,43 @@ async def reminder(h, appointment):
 
 @asynccontextmanager
 async def reach_due(h, planned):
-    # This fixture advances the reminder clock and wakes its normal scheduler
-    # row. Telegram rights, lease expiry and transaction clocks remain real.
-    due = planned["due_at"].astimezone(UTC).isoformat()
-    original = await scalar(
-        h, "SELECT pg_get_functiondef('platform.appointment_reminder_now()'::regprocedure)"
-    )
-    await execute(
-        h,
-        "CREATE OR REPLACE FUNCTION platform.appointment_reminder_now() "
-        "RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp "
-        f"AS $$ SELECT '{due}'::timestamptz $$",
-    )
-    try:
-        assert (
-            await execute(
-                h,
-                """UPDATE platform.messaging_jobs SET available_at=clock_timestamp()
-          WHERE id=:job AND status='READY'""",
-                job=planned["id"],
-            )
-            == 1
+    # Freeze the reminder and Telegram rights checks at the same due_at.
+    # Preserve the actual window predicate and same-transaction observation.
+    instant = planned["due_at"].astimezone(UTC).isoformat()
+    signatures = {
+        "platform.appointment_reminder_now()": 1,
+        "platform.telegram_save_observation(uuid,uuid,bigint,bigint,jsonb)": 1,
+        "platform.telegram_can_send(uuid,uuid,uuid,boolean)": 2,
+    }
+    originals = []
+    async with h.migrator.begin() as conn:
+        for signature, reads in signatures.items():
+            sql = (
+                await conn.execute(
+                    text("SELECT pg_get_functiondef(to_regprocedure(:signature))"),
+                    {"signature": signature},
+                )
+            ).scalar_one()
+            assert sql.count("clock_timestamp()") == reads
+            originals.append(sql)
+            await conn.execute(text(sql.replace("clock_timestamp()", f"'{instant}'::timestamptz")))
+        # Claiming and lease recovery continue to use PostgreSQL's real clock.
+        ready = await conn.execute(
+            text("""UPDATE platform.messaging_jobs SET available_at=clock_timestamp()
+            WHERE id=:job AND status='READY'"""),
+            {"job": planned["id"]},
         )
+        assert ready.rowcount == 1
+    try:
         yield
     finally:
-        await execute(h, original)
+        async with h.migrator.begin() as conn:
+            for sql in reversed(originals):
+                await conn.execute(text(sql))
 
 
 @asynccontextmanager
-async def fresh_worker(wire, provider, *, barrier=None):
+async def fresh_worker(wire, provider, *, barrier=None, via_factory=False):
     engine = create_async_engine(os.environ["ASM_DATABASE_URL"], hide_parameters=True)
     async with (
         aclosing(telegram(wire.request)) as transport,
@@ -303,13 +316,17 @@ async def fresh_worker(wire, provider, *, barrier=None):
         ) as payment,
     ):
         database = MessagingDatabase(engine, environment="TEST")
-        checkout = Checkout(database, payment)
-        worker = Worker(
-            database,
-            ControlledAdapter(environment="TEST", barrier=barrier),
-            telegram=transport,
-            checkout=checkout,
-        )
+        adapter = ControlledAdapter(environment="TEST", barrier=barrier)
+        if via_factory:
+            worker, _ = application(
+                SimpleNamespace(kernel=database, schema_revision="0045"),
+                adapter=adapter,
+                telegram=transport,
+            )
+        else:
+            worker = Worker(
+                database, adapter, telegram=transport, checkout=Checkout(database, payment)
+            )
         try:
             yield worker
         finally:
@@ -348,7 +365,9 @@ def evidence(case, **data):
         "human",
         "foreign-client",
         "foreign-workspace",
+        "closing-boundary",
         "closed-window",
+        "reply-forbidden",
         "lost-response",
         "crash-before-finalize",
     ],
@@ -364,7 +383,10 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
         ) as payment:
             assert await Checkout(h.kernel, payment).register((SHOP,)) == 1
         payment_before = list(provider.requests)
-        booked, inbound, confirmation_outbox, recipient = await book(h, work, transport)
+        booked, inbound, confirmation_outbox, recipient, factory_worker = await book(
+            h, work, transport
+        )
+        confirmation_probes = wire.probes
         conversation = UUID(work.selection.conversation_id)
         appointment = UUID(booked.appointment_id)
         original = await facts(h, appointment)
@@ -380,6 +402,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
         )
         assert planned["due_at"].astimezone(ZONE).strftime("%H:%M") == "15:30"
         assert planned["message_id"] is planned["outbox_id"] is None
+        assert len(wire.sent) == 1
         assert wire.reminders == []
         assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
         assert await reminder(h, appointment) == planned
@@ -395,16 +418,6 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
 
             # Change authority while the out-of-transaction rights probe is in flight.
             wire.before_probe = take_over
-        elif case == "closed-window":
-            assert (
-                await execute(
-                    h,
-                    """UPDATE app.conversations
-              SET last_client_inbound_at=clock_timestamp()-interval '25 hours' WHERE id=:id""",
-                    id=conversation,
-                )
-                == 1
-            )
         elif case == "foreign-client":
             _, _, other = await incoming(
                 h, 3373, provider="TELEGRAM", chat="2001001", sender="2001001"
@@ -458,6 +471,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
                     )
                 assert error.value.code == Code.STALE_CLAIM
             assert not wire.reminders and (await reminder(h, appointment))["message_id"] is None
+            assert wire.probes == confirmation_probes
             assert await facts(h, appointment) == original and provider.requests == payment_before
             evidence(
                 case,
@@ -465,6 +479,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
                 intent=planned["id"],
                 hold=original["hold_id"],
                 hold_expires=original["hold_expires_at"],
+                rights_calls=0,
                 send_calls=0,
                 movements=0,
                 payment_calls=0,
@@ -475,43 +490,100 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
             if name == "before_finalize":
                 raise SimulatedCrash
 
+        window_rejections = {"closing-boundary", "closed-window", "reply-forbidden"}
+        inbound_age = {
+            "closing-boundary": timedelta(hours=24),
+            "closed-window": timedelta(hours=25),
+        }.get(case, timedelta(hours=24) - timedelta(seconds=1))
+        last_inbound = planned["due_at"] - inbound_age
+        wire.can_reply = case != "reply-forbidden"
         wire.lost_ack = case in {"lost-response", "crash-before-finalize"}
+        console = None
         async with reach_due(h, planned):
-            async with fresh_worker(
-                wire, provider, barrier=stop_after_send if case == "crash-before-finalize" else None
-            ) as worker:
-                if case == "crash-before-finalize":
+            assert (
+                await execute(
+                    h,
+                    """UPDATE app.conversations SET last_client_inbound_at=:last_inbound
+                    WHERE workspace_id=:ws AND id=:id""",
+                    last_inbound=last_inbound,
+                    ws=A,
+                    id=conversation,
+                )
+                == 1
+            )
+            assert (
+                await scalar(
+                    h,
+                    """SELECT platform.appointment_reminder_now()-last_client_inbound_at
+                FROM app.conversations WHERE workspace_id=:ws AND id=:id""",
+                    ws=A,
+                    id=conversation,
+                )
+                == inbound_age
+            )
+
+            if case == "crash-before-finalize":
+                async with fresh_worker(wire, provider, barrier=stop_after_send) as worker:
                     with pytest.raises(SimulatedCrash):
                         await service_job(h, worker, planned["id"])
-                    assert (await reminder(h, appointment))["delivery"] == "DISPATCHING"
-                    await execute(
-                        h,
-                        """UPDATE platform.messaging_jobs SET lease_until=clock_timestamp()-interval '1 second'
-                      WHERE id=:id""",
-                        id=planned["id"],
-                    )
-                else:
-                    await service_job(h, worker, planned["id"])
+                assert (await reminder(h, appointment))["delivery"] == "DISPATCHING"
+                await execute(
+                    h,
+                    """UPDATE platform.messaging_jobs SET lease_until=clock_timestamp()-interval '1 second'
+                    WHERE id=:id""",
+                    id=planned["id"],
+                )
+            else:
+                # This is the same worker assembled by create_worker as for the confirmation.
+                await service_job(h, factory_worker, planned["id"])
+
             before_restart = await reminder(h, appointment)
             sends_before_restart = len(wire.reminders)
-            await telegram_inbox(h, inbound)
-            async with fresh_worker(wire, provider) as restarted:
+            probes_before_restart = wire.probes
+            assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
+            async with fresh_worker(wire, provider, via_factory=case == "sent") as restarted:
                 assert await restarted.database.recover_expired() == int(
                     case == "crash-before-finalize"
                 )
                 await drain(restarted)
             assert len(wire.reminders) == sends_before_restart
+            assert wire.probes == probes_before_restart
             result = await reminder(h, appointment)
             review = await owner_review(h, appointment)
             assert await owner_review(h, appointment) == review
+            if case in window_rejections:
+                service = OwnerMessagingService(auth.service, "TEST", TelegramRefresher(transport))
+                before_console = (wire.probes, len(wire.sent))
+                with pytest.raises(MessagingError) as error:
+                    await service.send(cookie(auth), A, conversation, "Проверка окна", "m9-console")
+                assert error.value.code == Code.NOT_ALLOWED
+                assert (
+                    await scalar(
+                        h,
+                        """SELECT count(*) FROM platform.messaging_command_receipts
+                        WHERE workspace_id=:ws AND idempotency_key='m9-console'""",
+                        ws=A,
+                    )
+                    == 0
+                )
+                console = {
+                    "result": error.value.code.value,
+                    "rights_calls": wire.probes - before_console[0],
+                    "send_calls": len(wire.sent) - before_console[1],
+                }
+                assert (console["rights_calls"], console["send_calls"]) == (1, 0)
 
         expected_reason = {
             "cancelled": "CANCELLED",
             "human": "HUMAN_REVIEW",
             "foreign-client": "RECIPIENT_MISMATCH",
-            "closed-window": "ROUTE_UNAVAILABLE",
-        }.get(case)
-        assert result["skip_reason"] == expected_reason
+        }.get(case, "ROUTE_UNAVAILABLE" if case in window_rejections else None)
+        rights_calls = probes_before_restart - confirmation_probes
+        assert result["skip_reason"] == expected_reason, (
+            f"age={inbound_age} probe={rights_calls} send={sends_before_restart} "
+            f"job={result['job_status']} outbox={result['outbox_id']} task={review}"
+        )
+        assert rights_calls == (0 if case in {"cancelled", "foreign-client"} else 1)
         assert (result["id"], result["message_id"], result["outbox_id"]) == (
             before_restart["id"],
             before_restart["message_id"],
@@ -533,7 +605,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
 
         review_reason = (
             expected_reason
-            if case in {"human", "closed-window"}
+            if case == "human" or case in window_rejections
             else ("UNKNOWN" if case in {"lost-response", "crash-before-finalize"} else None)
         )
         assert (review["reason"] if review else None) == review_reason
@@ -544,7 +616,10 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
             assert review["assignee_user_account_id"] == str(UA)
 
         before_confirmation = confirmation_outbox
-        assert sum("Визит подтверждён" in body["text"] for body in wire.sent) == 1
+        assert len(wire.sent) == 1 + sends_before_restart
+        assert [
+            body["chat_id"] for body in wire.sent if body["text"].startswith("Визит подтверждён.")
+        ] == [recipient]
         assert (
             await scalar(
                 h, "SELECT status FROM app.outbox_events WHERE id=:id", id=before_confirmation
@@ -560,6 +635,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
             case,
             confirmation_outbox=before_confirmation,
             confirmation_calls=1,
+            confirmation_rights_calls=confirmation_probes,
             recipient=recipient,
             appointment=appointment,
             visit=original["visit_start"].astimezone(ZONE),
@@ -568,10 +644,13 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
             hold=original["hold_id"],
             hold_expires=original["hold_expires_at"],
             due=planned["due_at"].astimezone(ZONE),
+            last_inbound=last_inbound.astimezone(ZONE),
+            inbound_age_seconds=int(inbound_age.total_seconds()),
             intent=result["id"],
             message=result["message_id"],
             outbox=result["outbox_id"],
             payload=result["text"],
+            rights_calls=rights_calls,
             send_calls=sends_before_restart,
             after_restart=len(wire.reminders),
             reason=expected_reason,
@@ -579,6 +658,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
             delivery=result["delivery"],
             movements=0,
             payment_calls=0,
+            console=console,
         )
 
 
@@ -589,7 +669,7 @@ async def test_m9_upgrade_preserves_existing_appointment_with_reminders_off(sche
         await _migrate("downgrade", "0044")
         try:
             work = await setup_agreement(h, auth, enabled=False)
-            booked, inbound, _, _ = await book(h, work, transport)
+            booked, inbound, _, _, _ = await book(h, work, transport)
             appt = UUID(booked.appointment_id)
             before = await facts(h, appt)
         finally:
