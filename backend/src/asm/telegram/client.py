@@ -22,7 +22,7 @@ from httpcore._backends.anyio import AnyIOStream
 from asm.files.models import FetchPermit
 from asm.messaging.errors import Code, MessagingError
 from asm.messaging.models import OutcomeKind, SendOutcome, identifier
-from asm.messaging.results import AISendPermit, AppointmentReminderSendPermit, SendPermit
+from asm.messaging.results import AISendPermit, SendPermit
 from asm.portfolio.delivery import PortfolioPhotoSendPermit, check_photo_payload
 from asm.telegram.config import TelegramSettings
 from asm.telegram.normalization import connection_fields, numeric_id, object_value, strict_json
@@ -328,10 +328,6 @@ class TelegramClient:
 
     async def send(self, permit: SendPermit) -> SendOutcome:
         if isinstance(permit, PortfolioPhotoSendPermit):
-            return SendOutcome(OutcomeKind.NOT_SENT_PERMANENT, error_code=Code.NOT_ALLOWED)
-        if isinstance(permit, AppointmentReminderSendPermit) and (
-            not self.synthetic_ai or self.provider_runtime is not None
-        ):
             return SendOutcome(OutcomeKind.NOT_SENT_PERMANENT, error_code=Code.NOT_ALLOWED)
         if isinstance(permit, AISendPermit) and permit.provider_session_id is not None:
             admitted = self.provider_runtime

@@ -290,10 +290,6 @@ class TerminalRejection(Result):
     status: Literal["FAILED", "PENDING"]
 
 
-class AppointmentReminderSendPermit(SendPermit):
-    appointment_reminder: Literal[True]
-
-
 class AISendPermit(SendPermit):
     """Distinct admission: accepted only by injected no-egress AI transport."""
 

@@ -519,7 +519,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         len(holds["columns"]),
         len(appointments["columns"]),
         len(current["columns"]),
-    ) == (45, 47, 49, 59, 86, 91, 96, 97, 114)
+    ) == (45, 47, 49, 59, 86, 91, 96, 97, 116)
     assert (
         current["functions"]["platform.intake_schema_profile()"]
         == intake["functions"]["platform.intake_schema_profile()"]

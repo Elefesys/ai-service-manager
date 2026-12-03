@@ -42,7 +42,6 @@ from asm.messaging.models import NormalizedEventV1, SendOutcome, identifier
 from asm.messaging.results import (
     CONTEXT_WORK_CODES,
     AISendPermit,
-    AppointmentReminderSendPermit,
     ContextWorkResult,
     FinalizeResult,
     InboxProcessingResult,
@@ -664,7 +663,7 @@ class MessagingDatabase:
 
     async def begin_appointment_reminder(
         self, claim: JobClaim, probe: "TelegramProbe | None", observation: dict[str, object] | None
-    ) -> AppointmentReminderSendPermit | TerminalRejection:
+    ) -> SendPermit | TerminalRejection:
         async with self.admit_job(claim.job_id, claim.claim_token) as unit:
             if unit.claim != claim:
                 raise MessagingError(Code.STALE_CLAIM)
@@ -677,7 +676,7 @@ class MessagingDatabase:
                 },
             )
             if raw["code"] == "PERMITTED":
-                return AppointmentReminderSendPermit.model_validate(raw)
+                return SendPermit.model_validate(raw)
             return TerminalRejection.model_validate(raw)
 
     async def paid_hold_send_probe(self, claim: JobClaim) -> "TelegramProbe | None":

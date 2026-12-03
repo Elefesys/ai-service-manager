@@ -266,7 +266,7 @@ FUNCTIONS = {
       END IF;
       UPDATE app.outbox_events SET status='DISPATCHING',attempt_id=dispatch,error_code=NULL,version=version+1
         WHERE (workspace_id,id)=(r.workspace_id,box);
-      RETURN jsonb_build_object('code','PERMITTED','appointment_reminder',true,'job_id',j.id,'claim_token',p_claim,
+      RETURN jsonb_build_object('code','PERMITTED','job_id',j.id,'claim_token',p_claim,
         'attempt_id',dispatch,'workspace_id',r.workspace_id,'connection_id',r.connection_id,'provider',conn.provider,
         'bot_identity',conn.bot_identity,'external_connection_id',conn.external_connection_id,'chat_id',r.chat_id,'text',body);
     END $$""",
