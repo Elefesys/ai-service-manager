@@ -130,6 +130,7 @@ class JobClaim(Result):
         "SEND_PAYMENT_LINK",
         "APPLY_PAID_HOLD",
         "SEND_PAID_HOLD_CONFIRMATION",
+        "SEND_APPOINTMENT_REMINDER",
         "FETCH_IMAGE",
         "PROCESS_TURN",
         "ESCALATION_TIMER",
