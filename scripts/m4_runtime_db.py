@@ -1532,6 +1532,7 @@ M9_APPOINTMENT_REMINDER_PATHS = {
     "tests/test_m8_payment_reconciliation_database.py",
     "tests/test_m8_refund_postgres.py",
     "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
     "tests/test_telegram_egress.py",
     "tests/test_telegram_egress_postgres.py",
     "tests/test_tenancy_postgres.py",
