@@ -410,7 +410,35 @@ M8_REFUND_CI = PlanningSource(
     review_paths=frozenset({"scripts/m4_runtime_db.py", "tests/test_m4_runtime_db_runner.py"}),
     inherited_paths=frozenset({"tests/test_m8_refund_postgres.py"}),
 )
-PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI)
+# M8's accepted closeout pins the inherited C8 evidence (#81 stays open).
+M9_PLAN = PlanningSource(
+    prefix="M9_PLAN",
+    pr=82,
+    branch="c0/m9-pilot-plan-20261203",
+    base="611494a7617bc347469afa89e471ccdbb7800d77",
+    base_tree="cd894eb75226a8270681d3d46f9a0694986bb9cf",
+    initial="5144631a671af0f05d8809572954b72e78f366fd",
+    revision="0044",
+    review_paths=frozenset(
+        {
+            "AGENTS.md",
+            "README.md",
+            "docs/TASK_REGISTER.md",
+            "docs/tasks/M9_HANDOFF.md",
+            "docs/decisions/IMPL-009-m9-pilot-reminders.md",
+            "scripts/m4_runtime_db.py",
+            "tests/test_m4_runtime_db_runner.py",
+        }
+    ),
+    inherited_paths=frozenset(
+        {
+            "docs/tasks/M8_HANDOFF.md",
+            "docs/tasks/M8_4B_ACCEPTANCE.md",
+            "docs/decisions/IMPL-008-m8-pilot-payments.md",
+        }
+    ),
+)
+PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI, M9_PLAN)
 
 # M7.1A handoff scope on the accepted M7.0 base. Historical lanes stay closed.
 M7_SCHEDULING_BASE = "ac30da7897cbf088cd8c9fb9262a52d67a278582"
