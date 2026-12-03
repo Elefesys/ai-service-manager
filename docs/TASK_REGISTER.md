@@ -2,7 +2,13 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M8.4B VERIFIED в synthetic LOCAL/TEST · 2026-12-03
+## CURRENT — M9.0 REVIEW · план напоминаний · 2026-12-03
+
+Продуктовый base `611494a7617bc347469afa89e471ccdbb7800d77`, схема `0044`. C0 принял [M8.4B, 3/3 в synthetic LOCAL/TEST](tasks/M8_4B_ACCEPTANCE.md). Реальный TEST-магазин ЮKassa — [#81](https://github.com/Elefesys/ai-service-manager/issues/81), DEFERRED / NOT RUN до подготовки первого бизнеса с онлайн-предоплатой; фискальный допуск остаётся закрытым.
+
+[Порядок M9, N1–N8 и передача C0](tasks/M9_HANDOFF.md) · [предложение IMPL-009](decisions/IMPL-009-m9-pilot-reminders.md). На рассмотрении только план. M9.1A — TODO: после его принятия и зелёного push/main C0 выдаёт первый путь «подтверждённый визит → одно уместное напоминание». Продуктовая реализация и live-включение не начаты.
+
+## История — M8.4B VERIFIED в synthetic LOCAL/TEST · 2026-12-03
 
 По [отчёту C8, принятому C0](tasks/M8_4B_ACCEPTANCE.md), на `611494a7617bc347469afa89e471ccdbb7800d77` прошли 3/3 пути. Своевременные 500 ₽ дали один визит, поздние 500 ₽ у A сохранили бронь B, при `NONE` создан один визит без обращения в магазин. Зафиксированы повтор, перезапуск воркера и обе ширины Chromium. [Передача состояний в M9](tasks/M8_4B_ACCEPTANCE.md#передача-m9).
 

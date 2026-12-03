@@ -3629,6 +3629,7 @@ PINNED_SOURCES = {
     "M6": (carrier.M6_PLAN, "docs/tasks/M6_HANDOFF.md"),
     "M7": (carrier.M7_PLAN, "docs/tasks/M7_HANDOFF.md"),
     "M8": (carrier.M8_PLAN, "docs/tasks/M8_HANDOFF.md"),
+    "M9": (carrier.M9_PLAN, "docs/tasks/M8_4B_ACCEPTANCE.md"),
     "refund_ci": (carrier.M8_REFUND_CI, "tests/test_m8_refund_postgres.py"),
 }
 
@@ -3699,7 +3700,8 @@ def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
 
 
 @pytest.mark.parametrize(
-    "milestone,revision", [("M6", "0024"), ("M7", "0031"), ("M8", "0037"), ("refund_ci", "0042")]
+    "milestone,revision",
+    [("M6", "0024"), ("M7", "0031"), ("M8", "0037"), ("M9", "0044"), ("refund_ci", "0042")],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
 def test_planning_source_runs_accepted_schema(
