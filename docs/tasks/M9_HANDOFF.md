@@ -1,7 +1,46 @@
 # M9 — напоминания и ожидание ответа
 
+<a id="m9-2a"></a>
+## CURRENT — M9.2A · один переспрос о дате и задача мастеру при закрытом окне
+
+**C3 ведёт один Draft PR** из `c3/m9-2a-client-question-followup` в `main` репозитория `Elefesys/ai-service-manager`. Начни со стартового документационного коммита этой ветки. Его единственный родитель и база PR — `0fa6c5db8cd231f7a6334df193c18715ac9f2bed`, дерево `524641fdcb5f35d89877fafff79030671e060e64`, принятая схема `0046`. C1 отвечает за открытый вопрос и применимость ответа, C5 — за показ задачи и переход к диалогу или визиту, C2 — за проверку миграции и границы транзакции. Выделена `migrations/versions/0047_client_question_followups.py` с `revision="0047"` и `down_revision="0046"`. [Приёмка M9.1B](https://github.com/Elefesys/ai-service-manager/pull/84#pullrequestreview-6185470206) · [CI базы](https://github.com/Elefesys/ai-service-manager/actions/runs/47294248000).
+
+**Первый показ GJ-H.** Возьми штатное уточнение даты M7 по согласованной работе. Клиент спрашивает «Когда можно на розу завтра или послезавтра после обеда?» и получает один вопрос о дате. В двух независимых TEST-прогонах сохрани исходный Message вопроса и настрой срок переспроса через 10 минут. При молчании клиент получает один короткий переспрос по этому вопросу. Во втором прогоне клиент отвечает «Завтра» после захвата задания воркером и до разрешения отправки. Переспросов 0, ответ обрабатывается обычным путём M7. Покажи исходный вопрос, новое сообщение или причину пропуска и счётчики отдельно от обычных ответов. [Штатный диалог выбора даты](../../tests/test_m7_scheduling_intents_postgres.py).
+
+В PostgreSQL привяжи одну цель к отправленному структурированному вопросу `DATE`, его значимой версии, исходному сообщению, работе и получателю. Сохрани цель при фиксации `SENT` исходного вопроса либо докажи её восстановление после остановки между этими шагами. Используй существующие Jobs, контроль и поколение разговора, Message/Outbox и проверку прав Telegram. До внешнего вызова атомарно зафиксируй разрешение и попытку, перечитав вопрос, состояние работы, подходящий ответ, режим, политику и окно конкретного чата. Срок, IANA-зона, тихие часы и лимит задаются явной TEST-политикой бизнеса. Реальные значения остаются OPEN-082, исключения HUMAN — OPEN-083. [IMPL-009](../decisions/IMPL-009-m9-pilot-reminders.md) · [Spec §§5.12.1, 14](../architecture/01_ARCHITECTURE_SPEC.md) · [GJ-H](../architecture/06_MVP_SPEC.md#gj-h--follow-up-relevance).
+
+### Приёмка M9.2A
+
+| Проверка | Что показать C0 |
+|---|---|
+| Молчание или ответ | До срока 0 переспросов. При молчании после срока ровно один переспрос по тому же вопросу. Подходящий ответ до срока и ответ после захвата задания до разрешения отправки дают 0 переспросов. Первичный вопрос и обычный ответ остаются отдельными сообщениями. |
+| Смена основания и HUMAN | Изменение вопроса либо его исходного сообщения, отзыв работы, HUMAN до разрешения отправки и последующий Resume дают 0 отправок по старой цели. Исходный вопрос допускает переспрос после `SENT` в Outbox. До `SENT` и при `UNKNOWN` переспросов 0. |
+| Политика и поздний запуск | Без явно включённой политики отправок 0. В тихие часы 0 отправок, перенос на допустимое время происходит один раз только до `expires_at`. При исчерпанном лимите, на `expires_at` и после долгого простоя за этой границей отправок 0. |
+| Очередь и внешний исход | Дубль, два воркера и рестарт сохраняют одну цель и один допустимый эффект. Остановка до разрешения позволяет новому воркеру обработать актуальный вопрос. При потере ответа после возможной отправки показывается отдельный исход `UNKNOWN`, после рестарта остаётся один `sendMessage`. Для начатой отправки сохрани фактический результат. |
+| Закрытое окно и кабинет | Отдельный визит через несколько дней, для конкретного чата окно Telegram закрыто. По актуальному визиту `ROUTE_UNAVAILABLE`, 0 `sendMessage`, в Action Center одна задача мастеру с причиной и одним переходом к нужному диалогу или визиту. Актуальный вопрос при недоступном маршруте даёт одну задачу по этому вопросу. Нажатие из Console при том же закрытом окне даёт 0 отправок. После обновления на обычной и узкой ширине Chromium сохраняются тот же ID задачи, причина и переход. Покажи число проверок прав отдельно от отправок. |
+| Изоляция | Ответ другого клиента не закрывает вопрос, а чужой Workspace/Business/Client не может прочитать задачу или вызвать отправку. Сверь ID существующих Appointment, Allocation и Hold, сроки и денежные движения. Счётчик новых вызовов магазина от M9.2A равен 0. |
+
+Тексты берутся из фактов исходного вопроса. В пилотном TEST-сценарии достаточно короткого шаблона, указанного в фикстуре. Объём выдачи — уточнение даты, доставка и видимость результата мастеру. Ожидание решения мастера и предупреждение об оплате остаются в очереди M9.2B/M9.2C.
+
+<a id="m9-2a-paths"></a>
+### Допустимые пути M9.2A
+
+| Назначение | Пути относительно корня |
+|---|---|
+| PostgreSQL и вопрос M7 | `migrations/versions/0047_client_question_followups.py`, `backend/src/asm/scheduling/{conversation,repository,service,models,http}.py`, `backend/src/asm/conversations/{turns,control,guards}.py` |
+| Очередь, доставка и чтение результата | `backend/src/asm/messaging/{worker,database,commands,models,results,errors,adapter,policy,followups,http,http_models,http_service}.py`, `backend/src/asm/conversations/{escalations,escalation_http,escalation_http_models}.py` только для показа связанной задачи, `contracts/openapi.json` при изменении API |
+| Кабинет | `frontend/src/{App,EscalationsPanel,MessagingPanel,OwnerWork,OwnerCalendar,ReminderTasks}.tsx`, `frontend/src/{escalation-api,messaging-api,reminder-tasks-api}.ts`, `frontend/src/style.css`, адресные `*.test.*` этих модулей, `frontend/e2e/m9-client-question-followup.spec.ts` |
+| Адресные проверки | `tests/test_m9_client_question_followup*.py`, `tests/m9_client_question_followup_fixtures.py`, `tests/test_m9_appointment_reminder*.py`, `tests/m9_appointment_reminder_fixtures.py`, `tests/test_m7_scheduling_intents_postgres.py`, `tests/m7_scheduling_fixtures.py`, `tests/test_m1_3_http_contract.py` |
+| Каталог, готовность и CI | `backend/src/asm/foundation.py`, `backend/src/asm/telegram/provisioning.py`, `scripts/{m4_runtime_db.py,native_context_db_catalog.py,m2_4_browser_fixture.py,m2_4_browser_worker.py,prepare_telegram_egress.py,test_telegram_egress.sh}`, `tests/{generic_pg_schema.py,test_m4_runtime_db_runner.py,test_native_context_db_runner.py,test_m1_3_c0_acceptance.py,test_m2_4_browser_fixture.py,test_postgres.py}` |
+
+Точечная смена ожидаемой текущей схемы разрешена в тестах из `git grep -l -w 0046 0fa6c5db8cd231f7a6334df193c18715ac9f2bed -- 'tests/*.py'`. Исторические проверки сохраняют свои ревизии. Документационный коммит C0 содержит `AGENTS.md`, `README.md`, `docs/TASK_REGISTER.md` и этот файл. Для CI закрепи фактический номер PR, ветку, базу, документационный коммит, оба родителя, дерево и допустимый набор изменений. Проверь допуск `pull_request` и форму `push/main`, каталог и готовность на чистой `0047` и при обновлении с заполненной `0046`. Проверь сохранение уже начатых попыток напоминаний о визите, включая `SENT` и `UNKNOWN`.
+
+**Возврат C0.** Приложи Draft PR и полный head, команды, обезличенные ID, тексты и счётчики первого показа, результат гонки и ссылку на проверки Chromium на обеих ширинах. Приложи штатный CI и артефакт `m4-runtime-db` кандидата. Эффекты на Telegram и ЮKassa проверяются через имитаторы.
+
 <a id="m9-1b"></a>
-## CURRENT — M9.1B · какое время получит клиент после переноса
+## Принято на main — M9.1B · какое время получит клиент после переноса
+
+#84 вошёл в `main` на `0fa6c5db8cd231f7a6334df193c18715ac9f2bed` с деревом проверенного head `b99b6ab1ff9419e460b6ef3f0119aec71219c023`. Схема `0046` и независимый каталог прошли на фактическом `push/main`. Штатный CI 12/12, `m4-runtime-db` 160/160. [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/84#pullrequestreview-6185470206) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/47294248000) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47294248000/artifacts/15821473172).
 
 **C2 ведёт один Draft PR** из `c2/m9-1b-appointment-reminder-policy` в `main` репозитория `Elefesys/ai-service-manager`. Начни со стартового документационного коммита C0 в этой ветке. Его единственный родитель и база реализации — `7163d8f82b27a1aea3012a89970c5de5b163c3ab`, принятая схема `0045`. C1 отвечает за штатные команды переноса и отмены, C3 — за проверку права, отправку и восстановление. C0 выделяет `migrations/versions/0046_appointment_reminder_policy.py`, `revision="0046"`, `down_revision="0045"`. [Приёмка #83](https://github.com/Elefesys/ai-service-manager/pull/83#pullrequestreview-6174770479) · [CI фактического main](https://github.com/Elefesys/ai-service-manager/actions/runs/47160893072) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47160893072/artifacts/15752844950).
 
@@ -73,7 +112,7 @@
 
 **Основание.** Продукт M8: [main `611494a7`](https://github.com/Elefesys/ai-service-manager/commit/611494a7617bc347469afa89e471ccdbb7800d77), Alembic `0044`, [CI 12/12](https://github.com/Elefesys/ai-service-manager/actions/runs/46935146140/attempts/2). [C8: 3/3 и передача состояний в M9](M8_4B_ACCEPTANCE.md#передача-m9); [решение C0 `5144631a`](https://github.com/Elefesys/ai-service-manager/commit/5144631a671af0f05d8809572954b72e78f366fd). Отчёт и решение вошли в [слияние #82](https://github.com/Elefesys/ai-service-manager/commit/cdaf96c5403bbe59309d632a4c3f5c8226e28995). Настоящий магазин ЮKassa — **DEFERRED / NOT RUN** до подготовки первого бизнеса с онлайн-предоплатой, [#81](https://github.com/Elefesys/ai-service-manager/issues/81); `FISCALIZATION_READY` для реального бизнеса закрыт. Ни получение ключей, ни новый прогон M8 для старта M9 не нужны.
 
-[Принятые решения IMPL-009](../decisions/IMPL-009-m9-pilot-reminders.md) · [единый реестр](../TASK_REGISTER.md) · [Spec §§5.12, 14, 23.12, 24.13](../architecture/01_ARCHITECTURE_SPEC.md) · [принятые ADR-093–097](../architecture/02_ARCHITECTURE_DECISIONS.md). Активное поручение C0 — [M9.1B](#m9-1b).
+[Принятые решения IMPL-009](../decisions/IMPL-009-m9-pilot-reminders.md) · [единый реестр](../TASK_REGISTER.md) · [Spec §§5.12, 14, 23.12, 24.13](../architecture/01_ARCHITECTURE_SPEC.md) · [принятые ADR-093–097](../architecture/02_ARCHITECTURE_DECISIONS.md). Активное поручение C0 — [M9.2A](#m9-2a).
 
 ## Какой факт запускает действие
 
