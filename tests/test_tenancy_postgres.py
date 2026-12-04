@@ -1453,6 +1453,11 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                         and signature == "platform.payment_review_schema_profile()"
                         or revision >= "0045"
                         and signature.startswith("platform.appointment_reminder_")
+                        or revision == "0047"
+                        and (
+                            signature.startswith("platform.client_question_")
+                            or signature == "platform.reminder_tasks(uuid)"
+                        )
                         or revision
                         in {
                             "0038",
