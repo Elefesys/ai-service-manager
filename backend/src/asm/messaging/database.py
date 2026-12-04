@@ -1144,6 +1144,13 @@ class MessagingDatabase:
         await self.checkpoint("escalation_timer_after_commit")
         return result
 
+    async def execute_owner_decision_timer(self, claim: JobClaim) -> None:
+        self._require_guards()
+        await self.checkpoint("owner_decision_wait_before_record")
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            await unit._execute("SELECT platform.owner_decision_wait_execute(:job,:token)")
+            await self.checkpoint("owner_decision_wait_before_commit")
+
     async def prepare_guarded_turn(
         self, claim: JobClaim
     ) -> GuardedTurnSnapshot | GuardProgress | ContextWorkResult:

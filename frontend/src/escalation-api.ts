@@ -149,6 +149,7 @@ export type ApprovalCard = {
   assignee_user_account_id: string; created_at: string; expires_at: string;
   status: typeof approvalStatuses[number]; can_resolve: boolean; authorization_current: boolean;
   related_escalation_id: string|null;
+  wait_reminders: {source:'APPROVAL'|'ESCALATION';ordinal:1|2;due_at:string;recorded_at:string}[];
   basis: ApprovalPrice & {
     service_name: string; release_id: string; activation_version: string; facts: Fact[];
     intent_source: SourceBinding; intent_current: boolean; question: string|null;
@@ -195,7 +196,7 @@ function parseApprovalSource(value:unknown,scope:ApprovalSelection,source:Source
 
 function parseApproval(value: unknown, workspace: string, expect?: ApprovalScope & {approval?:string}): ApprovalCard {
   const card = object(value,['approval_id','workspace_id','business_id','conversation_id','client_id','request_id','request_revision',
-    'version','action','assignee_user_account_id','basis','created_at','expires_at','status','decision','can_resolve','authorization_current','related_escalation_id']);
+    'version','action','assignee_user_account_id','basis','created_at','expires_at','status','decision','can_resolve','authorization_current','related_escalation_id','wait_reminders']);
   if (!['approval_id','business_id','conversation_id','client_id','request_id','assignee_user_account_id'].every(key=>uuid(card[key]))
     || card.workspace_id!==workspace || !decimal(card.request_revision) || card.action!=='PREPARE_QUOTE'
     || !timestamp(card.created_at)||!timestamp(card.expires_at)||!oneOf(card.status,[...approvalStatuses])
@@ -204,6 +205,12 @@ function parseApproval(value: unknown, workspace: string, expect?: ApprovalScope
     || (card.version!==(card.decision===null?'1':'2'))
     || expect&&(card.business_id!==expect.business||card.conversation_id!==expect.conversation||card.client_id!==expect.client
       ||card.request_id!==expect.request||expect.approval!==undefined&&card.approval_id!==expect.approval)) invalid();
+  if(!Array.isArray(card.wait_reminders)||card.wait_reminders.length>2) return invalid();
+  for(const entry of card.wait_reminders){
+    const mark=object(entry,['source','ordinal','due_at','recorded_at']);
+    if(!oneOf(mark.source,['APPROVAL','ESCALATION'])||(mark.ordinal!==1&&(mark.source!=='ESCALATION'||mark.ordinal!==2))
+      ||!timestamp(mark.due_at)||!timestamp(mark.recorded_at)||String(mark.recorded_at)<String(mark.due_at)) invalid();
+  }
   const basis=object(card.basis,['service_name','release_id','activation_version','deposit','facts','unavailable_fields','intent_source',
     'intent_current','question','assessment_id','assessment_outcome','assessment_reason','complex_work','price_calculation_id',
     'price_reason','amount_minor','price_range','occupied_minutes','can_approve']);

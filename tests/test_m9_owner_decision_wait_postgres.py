@@ -1,0 +1,614 @@
+"""Owner-only M9.2B reminders through M6, PostgreSQL and the durable worker."""
+
+import asyncio
+import json
+import os
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from asm.messaging.adapter import ControlledAdapter
+from asm.messaging.database import MessagingDatabase
+from asm.messaging.models import OutcomeKind
+from asm.messaging.results import parse_claim
+from asm.messaging.worker import Worker
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from test_m2_1_postgres import query
+from test_m2_1_schema_postgres import _migrate
+from test_m3_1_native_context_postgres import claim_job, control, scalar
+from test_m3_2_escalations_postgres import serial_clock
+from test_m5_intake_postgres import application, next_turn, summary
+from test_m6_owner_decisions_postgres import (
+    AB,
+    CONFIRM,
+    assert_denial,
+    contract,
+    endpoint,
+    owner_get,
+    owner_open,
+    owner_post,
+    source_url,
+)
+from test_m6_owner_decisions_postgres import approval_pg as approval_pg
+from test_m6_owner_decisions_postgres import assessment_pg as assessment_pg
+from test_m6_owner_decisions_postgres import auth as auth
+from test_m6_owner_decisions_postgres import db as db
+from test_m6_owner_decisions_postgres import intake_pg as intake_pg
+from test_m6_owner_decisions_postgres import portfolio_runtime_pg as portfolio_runtime_pg
+from test_m6_owner_decisions_postgres import pricing_pg as pricing_pg
+from test_m6_owner_decisions_postgres import search_pg as search_pg
+from test_m6_owner_decisions_postgres import seeded as seeded
+from test_m6_owner_decisions_postgres import service_request_pg as service_request_pg
+from test_m6_pricing_postgres import draft_for_size, publish, sign_in
+from test_m6_service_assessments_api_postgres import create_draft
+from test_m6_service_requests_api_postgres import route
+from test_m6_service_requests_postgres import revise_body, source_pin
+from test_m8_refund_postgres import paid_checkout as paid_checkout
+from test_m8_refund_postgres import payment_webhook as payment_webhook
+from test_m8_refund_postgres import scheduling_pg as scheduling_pg
+from test_tenancy_postgres import BA, BB, UA, A, B
+
+pytestmark = pytest.mark.integration
+WITHDRAW = AB | {"operation": "WITHDRAW"}
+WAIT_KIND = "OWNER_DECISION_TIMER"
+
+
+async def sql(h, query_text, **params):
+    async with h.migrator.begin() as conn:
+        return (await conn.execute(text(query_text), params)).rowcount
+
+
+async def prepare_works(h, auth, *, linked=False, enable=True, unknown=False, token=None):
+    await publish(h, contract())
+    if token is None:
+        token = await sign_in(auth)
+    cid, worker, model, delivery, flower = await draft_for_size(h, auth, token, "20 mm")
+    if unknown:
+        h.adapter.outcome = OutcomeKind.UNKNOWN
+    try:
+        await worker.execute(await claim_job(h, delivery["send_job_id"]))
+    finally:
+        if unknown:
+            h.adapter.outcome = OutcomeKind.SUCCESS
+    model.values = {
+        "idea": "bird",
+        "placement": "shoulder",
+        "approximate_size": "21 mm",
+        "style": "linework",
+    }
+    model.switch = True
+    _, delivery = await next_turn(h, worker, "Separate bird shoulder, 21 mm, linework")
+    bird = await create_draft(auth, cid, token, await summary(h, cid))
+    await worker.execute(await claim_job(h, delivery["send_job_id"]))
+    revision = "1"
+    if linked:
+        model.values = {}
+        model.category = "COVER_UP"
+        model.switch = False
+        await next_turn(h, worker, "The flower covers an old tattoo")
+        projection = await summary(h, cid)
+        edited = await auth.client.patch(
+            f"{route(cid)}/{flower}",
+            headers=token | {"Idempotency-Key": str(uuid4())},
+            json={
+                "expected_revision": "1",
+                "expected_version": projection["version"],
+                "expected_fingerprint": projection["fingerprint"],
+                "selection": "ONE_WORK",
+                "source": source_pin(projection["sources"][-1]),
+            },
+        )
+        assert (edited.status_code, edited.json()) == (200, {"request_id": flower})
+        revision = "2"
+    # Finish existing turn work before measuring the effects of the owner timer.
+    dialogue = Worker(h.kernel, h.adapter)
+    async with asyncio.timeout(12):
+        while await dialogue.run_once():
+            pass
+    if enable:
+        assert (
+            await sql(
+                h,
+                """INSERT INTO platform.owner_decision_wait_policies
+            (workspace_id,business_id,revision,enabled,delay_minutes) VALUES(:ws,:business,1,true,5)""",
+                ws=A,
+                business=BA,
+            )
+            == 1
+        )
+    return (
+        cid,
+        token,
+        await owner_open(auth, endpoint(cid, flower), token, revision),
+        await owner_open(auth, endpoint(cid, bird), token),
+        worker,
+        model,
+    )
+
+
+def approval_path(card):
+    return endpoint(card["conversation_id"], card["request_id"]) + "/" + card["approval_id"]
+
+
+async def wait(h, card):
+    (row,) = await query(
+        h,
+        """SELECT w.*,j.status,j.available_at FROM platform.owner_decision_waits w
+        LEFT JOIN platform.messaging_jobs j ON (j.workspace_id,j.id)=(w.workspace_id,w.job_id)
+        WHERE (w.workspace_id,w.approval_id)=(:ws,:approval)""",
+        ws=A,
+        approval=card["approval_id"],
+    )
+    return dict(row)
+
+
+async def ready(h, job):
+    assert (
+        await sql(
+            h,
+            """UPDATE platform.messaging_jobs SET available_at=clock_timestamp()
+        WHERE id=:job AND status='READY'""",
+            job=job,
+        )
+        == 1
+    )
+
+
+def time(value):
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+@asynccontextmanager
+async def at(h, moment, name="platform.owner_decision_wait_now()"):
+    original = await scalar(h, "SELECT pg_get_functiondef(to_regprocedure(:name))", name=name)
+    async with h.migrator.begin() as conn:
+        assert (await conn.execute(text("SELECT current_user,current_database()"))).one() == (
+            "asm_migrator",
+            "asm_test",
+        )
+        assert original.count("clock_timestamp()") == 1
+        await conn.execute(
+            text(original.replace("clock_timestamp()", f"'{moment.isoformat()}'::timestamptz"))
+        )
+    try:
+        yield
+    finally:
+        await sql(h, original)
+
+
+class NoDelivery(ControlledAdapter):
+    def __init__(self):
+        super().__init__(environment="TEST")
+
+    async def send(self, permit):
+        self.calls += 1
+        raise AssertionError("An owner timer must not send a client message")
+
+
+async def effects(h):
+    guarded = (
+        "app.messages",
+        "app.outbox_events",
+        "app.appointments",
+        "app.resource_allocations",
+        "app.reservation_holds",
+        "app.payment_movements",
+        "platform.manual_payment_movements",
+        "app.payment_checkout_attempts",
+    )
+    return {
+        name: await scalar(
+            h, f"SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]') FROM {name} r"
+        )
+        for name in guarded
+    }
+
+
+@asynccontextmanager
+async def restarted(adapter, *, barrier=None):
+    engine = create_async_engine(os.environ["ASM_DATABASE_URL"], hide_parameters=True)
+    try:
+        yield Worker(MessagingDatabase(engine, barrier=barrier, environment="TEST"), adapter)
+    finally:
+        await engine.dispose()
+
+
+def report(case, **facts):
+    print("M9.2B", json.dumps({"case": case, **facts}, default=str, ensure_ascii=False), flush=True)
+
+
+async def read_card(auth, card):
+    return await owner_get(auth, approval_path(card))
+
+
+async def test_two_works_one_internal_mark_and_m6_replay(approval_pg, auth):
+    h = approval_pg
+    cid, token, flower, bird, *_ = await prepare_works(h, auth)
+    a, b = await wait(h, flower), await wait(h, bird)
+    assert a["due_at"] == time(flower["created_at"]) + timedelta(minutes=5) < b["due_at"]
+    assert a["reminded_at"] is b["reminded_at"] is None
+    assert flower["wait_reminders"] == bird["wait_reminders"] == []
+    assert (await owner_open(auth, endpoint(cid, flower["request_id"]), token)) == flower
+    original = await effects(h)
+    adapter = NoDelivery()
+    assert await h.kernel.claim_job("m9-early") is None
+    await control(h, cid, "TAKEOVER")
+    assert (
+        await scalar(h, "SELECT control_mode FROM app.conversations WHERE id=:id", id=cid)
+        == "HUMAN"
+    )
+    await ready(h, a["job_id"])
+    async with at(h, a["due_at"]), restarted(adapter) as other:
+        results = await asyncio.gather(Worker(h.kernel, adapter).run_once(), other.run_once())
+    assert sorted(results) == [False, True]
+    after = await read_card(auth, flower)
+    (mark,) = after["wait_reminders"]
+    assert (mark["source"], mark["ordinal"], time(mark["recorded_at"])) == (
+        "APPROVAL",
+        1,
+        a["due_at"],
+    )
+    assert await read_card(auth, bird) == bird
+
+    submitted, repeated = await asyncio.gather(
+        owner_post(auth, approval_path(flower), token, CONFIRM),
+        owner_post(auth, approval_path(flower), token, CONFIRM),
+    )
+    assert submitted == repeated
+    assert submitted["decision"]["terms"]["amount_minor"] == 395_001
+    assert submitted["decision"]["terms"]["occupied_minutes"] == 75
+    assert submitted["wait_reminders"] == [mark] and submitted["status"] == "APPROVED"
+    async with restarted(adapter) as fresh:
+        assert await fresh.database.recover_expired() == 0
+        assert not await fresh.run_once()
+    assert await read_card(auth, flower) == submitted and await read_card(auth, bird) == bird
+    assert (await wait(h, flower))["job_id"] == a["job_id"]
+    assert (await wait(h, bird))["job_id"] == b["job_id"]
+    assert await effects(h) == original and adapter.calls == 0
+    assert (
+        await auth.client.get(approval_path(bird).rsplit("/", 1)[0] + "/" + flower["approval_id"])
+    ).status_code == 404
+    assert (
+        await auth.client.get(approval_path(flower).replace(str(BA), str(BB)))
+    ).status_code == 404
+    assert (await auth.client.get(f"/api/v1/workspaces/{B}/service-approvals")).status_code == 403
+    other, *_ = await application(h, {"idea": "separate client"})
+    foreign_client = approval_path(flower).replace(str(cid), str(other))
+    assert (await auth.client.get(foreign_client)).status_code == 404
+    assert (
+        await auth.client.get(source_url(foreign_client, flower["basis"]["intent_source"]))
+    ).status_code == 404
+    report(
+        "two-works",
+        flower=flower["approval_id"],
+        bird=bird["approval_id"],
+        flower_request=flower["request_id"],
+        bird_request=bird["request_id"],
+        flower_revision=flower["request_revision"],
+        bird_revision=bird["request_revision"],
+        assignee=flower["assignee_user_account_id"],
+        original_expiry=flower["expires_at"],
+        bird_expiry=bird["expires_at"],
+        job=a["job_id"],
+        due=mark["due_at"],
+        marks=[0, 1, len(submitted["wait_reminders"])],
+        bird_marks=0,
+        decision=submitted["decision"]["decision_id"],
+        client_calls=adapter.calls,
+        other_effects=0,
+    )
+
+
+async def test_reminder_preserves_confirmed_visit_hold_payment_and_unknown(paid_checkout):
+    h = paid_checkout.h
+    _, _, flower, bird, *_ = await prepare_works(
+        h, paid_checkout.auth, unknown=True, token=paid_checkout.token
+    )
+    a = await wait(h, flower)
+    original = await effects(h)
+    (appointment,) = original["app.appointments"]
+    (allocation,) = original["app.resource_allocations"]
+    (hold,) = original["app.reservation_holds"]
+    (payment,) = original["app.payment_movements"]
+    (unknown,) = [row for row in original["app.outbox_events"] if row["status"] == "UNKNOWN"]
+    assert appointment["allocation_id"] == allocation["id"] and appointment["hold_id"] == hold["id"]
+    assert payment["amount_minor"] == 50_000
+    assert unknown["attempt_id"] is not None
+    shop_requests = list(paid_checkout.provider.requests)
+    adapter = NoDelivery()
+    await ready(h, a["job_id"])
+    async with at(h, a["due_at"]), restarted(adapter) as worker:
+        await worker.execute(await claim_job(h, a["job_id"]))
+    async with restarted(adapter) as worker:
+        assert await worker.database.recover_expired() == 0
+        assert not await worker.run_once()
+    assert len((await read_card(paid_checkout.auth, flower))["wait_reminders"]) == 1
+    assert await read_card(paid_checkout.auth, bird) == bird
+    assert await effects(h) == original and adapter.calls == 0
+    assert paid_checkout.provider.requests == shop_requests
+    report(
+        "durable-business-facts",
+        appointment=appointment["id"],
+        appointment_state=appointment["status"],
+        visit_start=appointment["visit_start"],
+        allocation=allocation["id"],
+        hold=hold["id"],
+        hold_confirmed_by=appointment["id"],
+        hold_expires_at=hold["expires_at"],
+        payment=payment["id"],
+        amount_minor=payment["amount_minor"],
+        unknown_outbox=unknown["id"],
+        marks=[0, 1, 1],
+        shop_calls=0,
+        client_calls=0,
+    )
+
+
+@pytest.mark.parametrize("operation", ["APPROVE", "WITHDRAW"])
+async def test_owner_command_wins_after_timer_claim(approval_pg, auth, operation):
+    h = approval_pg
+    cid, token, flower, bird, *_ = await prepare_works(h, auth)
+    await control(h, cid, "TAKEOVER")
+    a = await wait(h, flower)
+    original = await effects(h)
+    reached, release = asyncio.Event(), asyncio.Event()
+    adapter = NoDelivery()
+
+    async def barrier(stage):
+        if stage == "owner_decision_wait_before_record":
+            reached.set()
+            await release.wait()
+
+    await ready(h, a["job_id"])
+    async with at(h, a["due_at"]), restarted(adapter, barrier=barrier) as worker:
+        async with asyncio.timeout(12):
+            pending = asyncio.create_task(worker.run_once())
+            try:
+                await reached.wait()
+                still_claimed = await wait(h, flower)
+                assert still_claimed["status"] == "RUNNING" and still_claimed["reminded_at"] is None
+                decided = await owner_post(
+                    auth,
+                    approval_path(flower),
+                    token,
+                    CONFIRM if operation == "APPROVE" else WITHDRAW,
+                )
+            finally:
+                release.set()
+            assert await pending
+    assert decided["status"] == ("APPROVED" if operation == "APPROVE" else "REVOKED")
+    assert await read_card(auth, flower) == decided and decided["wait_reminders"] == []
+    assert await read_card(auth, bird) == bird
+    assert (await wait(h, flower))["status"] == "SUCCEEDED"
+    async with restarted(adapter) as fresh:
+        assert not await fresh.run_once()
+    assert await effects(h) == original and adapter.calls == 0
+    report(
+        "after-claim-" + operation,
+        approval=flower["approval_id"],
+        job=a["job_id"],
+        marks=0,
+        client_calls=0,
+    )
+
+
+@pytest.mark.parametrize("case", ["expiry", "late", "rights", "policy", "revision"])
+async def test_old_wait_ends_without_an_internal_mark(approval_pg, auth, case):
+    h = approval_pg
+    cid, token, flower, bird, intake, model = await prepare_works(h, auth)
+    a = await wait(h, flower)
+    moment = a["due_at"]
+    if case in {"expiry", "late"}:
+        moment = time(flower["expires_at"]) + timedelta(minutes=case == "late")
+    elif case == "rights":
+        await sql(
+            h,
+            """UPDATE platform.workspace_memberships SET role='ADMIN',version=version+1
+          WHERE (workspace_id,user_account_id)=(:ws,:actor)""",
+            ws=A,
+            actor=UA,
+        )
+    elif case == "policy":
+        await sql(
+            h,
+            """UPDATE platform.owner_decision_wait_policies SET enabled=false
+          WHERE (workspace_id,business_id)=(:ws,:business)""",
+            ws=A,
+            business=BA,
+        )
+    elif case == "revision":
+        model.values = {"approximate_size": "28 mm"}
+        model.correction = True
+        model.switch = False
+        await next_turn(h, intake, "Corrected flower size 28 mm")
+        projection = await summary(h, cid)
+        request = flower["request_id"]
+        draft = (await auth.client.get(route(cid), params={"request_id": request})).json()
+        changed = await auth.client.patch(
+            f"{route(cid)}/{request}",
+            headers=token | {"Idempotency-Key": str(uuid4())},
+            json=revise_body(projection, draft, "approximate_size"),
+        )
+        assert (changed.status_code, changed.json()) == (200, {"request_id": request})
+        await assert_denial(auth, approval_path(flower), token, CONFIRM, 409, "STALE_STATE")
+        assert await read_card(auth, bird) == bird
+        await control(h, cid, "TAKEOVER")
+    original = await effects(h)
+    await ready(h, a["job_id"])
+    adapter = NoDelivery()
+    async with at(h, moment), restarted(adapter) as worker:
+        await worker.execute(await claim_job(h, a["job_id"]))
+    if case in {"expiry", "late"}:
+        async with at(h, moment, "platform.approval_owner_decide(uuid,uuid,uuid,uuid,jsonb)"):
+            await assert_denial(
+                auth, approval_path(flower), token, CONFIRM, 409, "APPROVAL_EXPIRED"
+            )
+    assert (await wait(h, flower))["reminded_at"] is None
+    assert (await wait(h, bird))["reminded_at"] is None
+    assert await effects(h) == original and adapter.calls == 0
+    report(
+        case,
+        approval=flower["approval_id"],
+        deadline=flower["expires_at"],
+        observed=moment,
+        marks=0,
+        client_calls=0,
+    )
+
+
+async def m3_job(h, escalation, step):
+    return await scalar(
+        h,
+        "SELECT id FROM platform.messaging_jobs WHERE escalation_id=:id AND step=:step",
+        id=escalation,
+        step=step,
+    )
+
+
+async def execute_m3_step(h, worker, job):
+    await ready(h, job)
+    available = await scalar(
+        h, "SELECT available_at FROM platform.messaging_jobs WHERE id=:id", id=job
+    )
+    async with h.runtime.engine.begin() as conn:
+        result = (
+            await conn.execute(
+                text("SELECT platform.messaging_claim('m9-m3',clock_timestamp(),:at,:cursor)"),
+                {"at": available, "cursor": UUID(int=job.int - 1)},
+            )
+        ).scalar_one()
+    assert result["id"] == str(job)
+    if result["step"] == "CLAIMED":
+        await worker.execute(parse_claim(result["claim"]))
+    else:
+        assert result["step"] == "TERMINALIZED"
+    assert (
+        await scalar(h, "SELECT status FROM platform.messaging_jobs WHERE id=:id", id=job)
+        == "SUCCEEDED"
+    )
+
+
+@pytest.mark.parametrize("takeover_before_mark", [False, True])
+async def test_shared_m3_wait_uses_one_card_and_preserves_m6_in_human(
+    approval_pg, auth, takeover_before_mark
+):
+    h = approval_pg
+    cid, token, flower, bird, *_ = await prepare_works(h, auth, linked=True)
+    a, b = await wait(h, flower), await wait(h, bird)
+    escalation = a["escalation_id"]
+    assert flower["related_escalation_id"] == str(escalation)
+    assert a["job_id"] is None and b["escalation_id"] is None and b["job_id"] is not None
+    before = await effects(h)
+    adapter = NoDelivery()
+    job = await m3_job(h, escalation, "REMIND_1")
+    if takeover_before_mark:
+        async with at(h, a["due_at"]):
+            await control(h, cid, "TAKEOVER")
+        own = await wait(h, flower)
+        assert own["job_id"] is not None
+        await ready(h, own["job_id"])
+        async with at(h, own["due_at"]), restarted(adapter) as worker:
+            await worker.execute(await claim_job(h, own["job_id"]))
+        source = "APPROVAL"
+    else:
+        due = await scalar(h, "SELECT due_at FROM app.escalations WHERE id=:id", id=escalation)
+        async with serial_clock(h) as (_, set_clock):
+            await set_clock(due.astimezone(UTC))
+            await ready(h, job)
+            await Worker(h.kernel, adapter).execute(await claim_job(h, job))
+        source = "ESCALATION"
+    current = await read_card(auth, flower)
+    assert current["status"] == "PENDING" and current["can_resolve"]
+    assert [mark["source"] for mark in current["wait_reminders"]] == [source]
+    assert await effects(h) == before
+    decision = await owner_post(auth, approval_path(flower), token, CONFIRM)
+    assert decision["status"] == "APPROVED"
+    after_decision = await effects(h)
+    async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+        for step, field in (("REMIND_2", "second_reminder_at"), ("EXPIRE", "expires_at")):
+            due = await scalar(
+                h, f"SELECT {field} FROM app.escalations WHERE id=:id", id=escalation
+            )
+            await set_clock(due.astimezone(UTC))
+            timer = await m3_job(h, escalation, step)
+            await execute_m3_step(h, worker, timer)
+    assert (
+        await scalar(
+            h, "SELECT second_reminded_at FROM app.escalations WHERE id=:id", id=escalation
+        )
+        is None
+    )
+    assert (await read_card(auth, flower))["wait_reminders"] == current["wait_reminders"]
+    assert await read_card(auth, bird) == bird
+    assert await effects(h) == after_decision and adapter.calls == 0
+    report(
+        "linked-human" if takeover_before_mark else "linked-m3",
+        approval=flower["approval_id"],
+        bird=bird["approval_id"],
+        escalation=escalation,
+        marks=[0, 1, 1],
+        source=source,
+        client_calls=0,
+    )
+
+
+async def test_upgrade_preserves_existing_approvals_without_enrolling_old_waits(approval_pg, auth):
+    h = approval_pg
+    adapter = NoDelivery()
+    await _migrate("downgrade", "0047")
+    try:
+        cid, token, flower, bird, *_ = await prepare_works(h, auth, linked=True, enable=False)
+        escalation = UUID(flower["related_escalation_id"])
+        due = await scalar(h, "SELECT due_at FROM app.escalations WHERE id=:id", id=escalation)
+        job = await m3_job(h, escalation, "REMIND_1")
+        async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+            await set_clock(due.astimezone(UTC))
+            await ready(h, job)
+            await worker.execute(await claim_job(h, job))
+        m3 = await scalar(
+            h, "SELECT to_jsonb(e) FROM app.escalations e WHERE id=:id", id=escalation
+        )
+        assert m3["first_reminded_at"] is not None
+        await owner_post(auth, approval_path(bird), token, CONFIRM)
+        revoked = await owner_post(
+            auth, approval_path(bird), token, WITHDRAW | {"expected_version": "2"}
+        )
+        before = await effects(h)
+    finally:
+        await _migrate("upgrade", "0048")
+    a = await read_card(auth, flower)
+    b = await read_card(auth, bird)
+    (mark,) = a["wait_reminders"]
+    assert a == flower | {"wait_reminders": [mark]} and b == revoked
+    assert mark["source"] == "ESCALATION" and time(mark["recorded_at"]) == time(
+        m3["first_reminded_at"]
+    )
+    assert (
+        await scalar(h, "SELECT to_jsonb(e) FROM app.escalations e WHERE id=:id", id=escalation)
+        == m3
+    )
+    assert (await wait(h, flower))["escalation_id"] == escalation
+    assert await effects(h) == before
+    standalone = await owner_open(auth, endpoint(cid, bird["request_id"]), token)
+    assert standalone["approval_id"] != b["approval_id"] and standalone["can_resolve"]
+    assert standalone["wait_reminders"] == []
+    assert (await owner_post(auth, approval_path(standalone), token, CONFIRM))[
+        "status"
+    ] == "APPROVED"
+    assert (
+        await scalar(
+            h, "SELECT count(*) FROM platform.messaging_jobs WHERE kind=:kind", kind=WAIT_KIND
+        )
+        == 0
+    )
+    report(
+        "0047-to-0048",
+        flower=a["approval_id"],
+        bird=b["approval_id"],
+        escalation=a["related_escalation_id"],
+        m3_marks=[1, 1],
+        new_marks=0,
+        client_calls=adapter.calls,
+    )

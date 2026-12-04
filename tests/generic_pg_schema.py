@@ -24,12 +24,12 @@ _catalog = runpy.run_path(
 
 
 @cache
-def schema_source(revision="0047"):
+def schema_source(revision="0048"):
     return _catalog["source_catalog"](Path(__file__).resolve().parents[1], revision)
 
 
 async def assert_current_schema(c):
-    return await assert_schema(c, "0047", "client_question_followup_schema_profile")
+    return await assert_schema(c, "0048", "owner_decision_wait_schema_profile")
 
 
 async def assert_schema(c, revision, profile_name):
@@ -66,7 +66,7 @@ async def current_snapshot(c):
         values = (await c.execute(text(f"SELECT to_jsonb(t) FROM {table} AS t"))).scalars()
         canonical = sorted(json.dumps(v, sort_keys=True, separators=(",", ":")) for v in values)
         rows[table] = (len(canonical), hashlib.sha256("\n".join(canonical).encode()).hexdigest())
-    assert len(rows) == 118
+    assert len(rows) == 120
     return rows, catalog
 
 
@@ -85,7 +85,7 @@ async def historical_schema(h, revision):
             await h.runtime.check()
         yield
     finally:
-        await _migrate("upgrade", "0047")
+        await _migrate("upgrade", "0048")
         await h.runtime.engine.dispose()
         await h.runtime.check()
         with pytest.raises(RuntimeError, match="schema"):

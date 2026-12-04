@@ -1,0 +1,114 @@
+import {readFileSync, writeFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {expect, test} from '@playwright/test';
+import type {ApprovalCard} from '../src/escalation-api';
+
+const fixturePath = process.env.ASM_BROWSER_M9_OWNER_FIXTURE_FILE;
+const passwordPath = process.env.ASM_BROWSER_PASSWORD_FILE;
+
+test('M9.2B @narrow — напоминание открывает решение по нужной работе', async ({page}, info) => {
+  test.skip(!fixturePath || !passwordPath, 'Requires the PostgreSQL M9.2B owner decision fixture');
+  const {login, flower, bird} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
+    login: string;
+    flower: ApprovalCard;
+    bird: ApprovalCard;
+  };
+  const scope = `/api/v1/workspaces/${flower.workspace_id}/businesses/${flower.business_id}`;
+  const flowerPath = `${scope}/intake/conversations/${flower.conversation_id}`
+    + `/service-requests/${flower.request_id}/approvals/${flower.approval_id}`;
+  const panel = page.getByRole('region', {name: 'Решения по заявкам'});
+  const row = panel.getByTestId(`approval-${flower.approval_id}`);
+  const adjacent = panel.getByTestId(`approval-${bird.approval_id}`);
+  const detail = panel.getByTestId(`approval-detail-${flower.approval_id}`);
+  const history = detail.getByRole('region', {name: 'Внутренние напоминания'});
+
+  async function queue() {
+    await expect(page.getByText('ACTIVE SESSION', {exact: true})).toBeVisible();
+    const workspace = page.getByLabel('Workspace', {exact: true});
+    if (await workspace.inputValue() !== flower.workspace_id) await workspace.selectOption(flower.workspace_id);
+    await expect(row).toContainText(/20\s*(mm|мм)/);
+    await expect(adjacent).toContainText(/21\s*(mm|мм)/);
+    await expect(adjacent).toContainText('Ожидает решения мастера');
+    await expect(adjacent.getByText('Напоминание мастеру')).toHaveCount(0);
+    if (flower.related_escalation_id) {
+      await expect(page.getByTestId(`escalation-${flower.related_escalation_id}`)).toHaveCount(0);
+    }
+  }
+
+  async function openFlower() {
+    const response = page.waitForResponse(item =>
+      item.request().method() === 'GET' && new URL(item.url()).pathname === flowerPath);
+    await row.click();
+    const loaded = await response;
+    expect(loaded.status()).toBe(200);
+    const card: ApprovalCard = await loaded.json();
+    expect(card.approval_id).toBe(flower.approval_id);
+    expect(card.request_id).toBe(flower.request_id);
+    expect(card.request_revision).toBe(flower.request_revision);
+    expect(card.expires_at).toBe(flower.expires_at);
+    expect(card.assignee_user_account_id).toBe(flower.assignee_user_account_id);
+    expect(card.wait_reminders).toEqual(flower.wait_reminders);
+    await expect(detail).toBeVisible();
+    await expect(detail.getByText(/^Ревизия .* срок /)).toBeVisible();
+    await expect(detail.getByText('Ответственный мастер', {exact: true})).toBeVisible();
+    await expect(detail.getByText('Вы', {exact: true})).toBeVisible();
+    await expect(history.getByRole('listitem')).toHaveCount(1);
+    return card;
+  }
+
+  await page.goto('/');
+  await page.getByLabel('Логин', {exact: true}).fill(login);
+  await page.getByLabel('Пароль', {exact: true}).fill(readFileSync(passwordPath!, 'utf8'));
+  await page.getByRole('button', {name: 'Войти', exact: true}).click();
+  await queue();
+  const reminder = row.getByTestId(`owner-wait-${flower.approval_id}`);
+  await expect(reminder).toContainText('Напоминание мастеру');
+  await expect(panel.getByTestId(/^owner-wait-/)).toHaveCount(1);
+  const reminderText = await reminder.innerText();
+  await expect(detail).toHaveCount(0);
+  const opened = await openFlower();
+  const reason = flower.basis.question ?? 'Нужно определить цену и длительность';
+  await expect(detail.getByText(reason, {exact: true})).toBeVisible();
+  await detail.getByRole('link', {name: 'Исходная реплика заявки'}).click();
+  const source = detail.getByTestId(`approval-source-${flower.basis.intent_source.message_id}`);
+  await expect(source).toBeVisible();
+  expect(opened.status).toBe('PENDING');
+
+  await detail.getByLabel('Цена, ₽').fill('3950,01');
+  await detail.getByLabel('Длительность следующего сеанса, мин').fill('75');
+  const submit = page.waitForResponse(item =>
+    item.request().method() === 'POST' && new URL(item.url()).pathname === flowerPath);
+  await detail.getByRole('button', {name: 'Подтвердить условия'}).click();
+  const response = await submit;
+  expect(response.status()).toBe(200);
+  const decided: ApprovalCard = await response.json();
+  expect(decided.decision?.terms?.amount_minor).toBe(395001);
+  expect(decided.decision?.terms?.occupied_minutes).toBe(75);
+  expect(decided.wait_reminders).toEqual(opened.wait_reminders);
+  await expect(detail.getByText('Условия подтверждены', {exact: true})).toBeVisible();
+  await expect(panel.getByTestId(/^owner-wait-/)).toHaveCount(0);
+
+  await page.reload();
+  await queue();
+  const after = await openFlower();
+  expect(after.status).toBe('APPROVED');
+  expect(after.decision?.decision_id).toBe(decided.decision?.decision_id);
+  const terms = detail.getByRole('region', {name: 'Подтверждённые условия'});
+  await expect(terms.getByText(/3\s*950,01\s*₽/)).toBeVisible();
+  await expect(terms.getByText(/75 мин/)).toBeVisible();
+  await expect(panel.getByTestId(/^owner-wait-/)).toHaveCount(0);
+
+  const result = JSON.stringify({
+    project: info.project.name, viewport: page.viewportSize(), reminderText, reason,
+    openedPath: flowerPath, approval: flower.approval_id, bird: bird.approval_id,
+    relatedEscalation: flower.related_escalation_id, source: flower.basis.intent_source.message_id,
+    assignee: flower.assignee_user_account_id, expiresAt: flower.expires_at,
+    marks: after.wait_reminders.length, decision: after.decision?.decision_id,
+    terms: after.decision?.terms,
+  }, null, 2);
+  const report = `m9-2b-${flower.related_escalation_id ? 'm3' : 'm6'}-${info.project.name}.json`;
+  if (process.env.ASM_BROWSER_REPORT_DIR) {
+    writeFileSync(resolve(process.env.ASM_BROWSER_REPORT_DIR, report), result + '\n');
+  }
+  await info.attach(report, {body: result, contentType: 'application/json'});
+});

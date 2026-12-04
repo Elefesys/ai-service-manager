@@ -215,6 +215,10 @@ class Worker:
             await self.database.execute_escalation_timer(claim)
             return
 
+        if claim.kind == "OWNER_DECISION_TIMER":
+            await self.database.execute_owner_decision_timer(claim)
+            return
+
         if claim.kind == "APPLY_PAID_HOLD":
             await self.database.checkpoint("paid_hold_before_apply")
             await self.database.apply_paid_hold(claim)

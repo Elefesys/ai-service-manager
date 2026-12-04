@@ -58,6 +58,10 @@ async def approval_pg(pricing_pg):
             tables = "app.approval_requests,app.owner_decisions"
             if has_agent_receipts:
                 tables += ",platform.service_request_agent_intents"
+            if (
+                await c.execute(text("SELECT to_regclass('platform.owner_decision_waits')"))
+            ).scalar_one():
+                tables += ",platform.owner_decision_waits,platform.owner_decision_wait_policies"
             await c.execute(text(f"TRUNCATE {tables}"))
 
 

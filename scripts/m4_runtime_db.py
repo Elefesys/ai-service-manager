@@ -1729,6 +1729,103 @@ M9_CLIENT_QUESTION_FOLLOWUP_PATHS = {
 }
 
 
+M9_OWNER_DECISION_WAIT_BASE = "b8be105d4ff112430d9792be36fed5216d74b9ee"
+M9_OWNER_DECISION_WAIT_TREE = "0355ff7cd1013493979c55e860a86094572f2c2b"
+M9_OWNER_DECISION_WAIT_ASSIGNMENT = "e1d61014ad00bc0ef130dfc8a3ef4c065f8bc0ad"
+M9_OWNER_DECISION_WAIT_ASSIGNMENT_TREE = "4b97e468c6b1c17ab6f6304520ce9bdd4aa12121"
+M9_OWNER_DECISION_WAIT_BRANCH = "c1/m9-2b-owner-decision-wait"
+M9_OWNER_DECISION_WAIT_PR = 86
+M9_OWNER_DECISION_WAIT_DOCS = {
+    "AGENTS.md",
+    "README.md",
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-009-m9-pilot-reminders.md",
+    "docs/tasks/M9_HANDOFF.md",
+}
+M9_OWNER_DECISION_WAIT_MIGRATION = "migrations/versions/0048_owner_decision_waits.py"
+M9_OWNER_DECISION_WAIT_MODULE_PATH = re.compile(
+    r"backend/src/asm/(?:"
+    r"service_requests/(?:approvals|owner_waits|repository|http|models|errors)|"
+    r"conversations/(?:escalations|escalation_http|escalation_http_models)|"
+    r"messaging/(?:worker|database|commands|models|results|errors|owner_waits)"
+    r")[.]py"
+)
+M9_OWNER_DECISION_WAIT_UI_PATH = re.compile(
+    r"frontend/src/(?:"
+    r"(?:App|EscalationsPanel|OwnerApprovals|IntakePanel|OwnerWork)[.](?:tsx|test[.]tsx?)|"
+    r"(?:escalation-api|intake-api)[.](?:ts|test[.]tsx?)"
+    r")"
+)
+M9_OWNER_DECISION_WAIT_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "backend/src/asm/tenancy/database.py",
+    "contracts/openapi.json",
+    "frontend/e2e/m9-owner-decision-wait.spec.ts",
+    "frontend/src/escalation-fixtures.test-helper.ts",
+    "frontend/src/intake-fixtures.test-helper.ts",
+    "frontend/src/style.css",
+    "migrations/versions/0048_owner_decision_waits.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/m9_client_question_followup_fixtures.py",
+    "tests/m9_owner_decision_wait_fixtures.py",
+    "tests/test_auth_contract.py",
+    "tests/test_foundation.py",
+    "tests/test_m1_3_c0_acceptance.py",
+    "tests/test_m1_3_http_contract.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_owner_decisions_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -1779,6 +1876,13 @@ class SchedulingSource(NamedTuple):
                 or M9_CLIENT_QUESTION_FOLLOWUP_UI_PATH.fullmatch(path)
                 or re.fullmatch(r"tests/test_m9_client_question_followup[a-z0-9_]*[.]py", path)
             )
+            or self.revision == "0048"
+            and (
+                M9_OWNER_DECISION_WAIT_MODULE_PATH.fullmatch(path)
+                or M9_OWNER_DECISION_WAIT_UI_PATH.fullmatch(path)
+                or re.fullmatch(r"tests/test_m9_owner_decision_wait[a-z0-9_]*[.]py", path)
+                or re.fullmatch(r"tests/test_m3_2_escalations[a-z0-9_]*[.]py", path)
+            )
             for path in paths
         )
 
@@ -1787,6 +1891,7 @@ class SchedulingSource(NamedTuple):
             "0045": M9_APPOINTMENT_REMINDER_PR,
             "0046": M9_APPOINTMENT_REMINDER_POLICY_PR,
             "0047": M9_CLIENT_QUESTION_FOLLOWUP_PR,
+            "0048": M9_OWNER_DECISION_WAIT_PR,
         }
         if self.revision in m9_prs and event["event"] == "pull_request":
             number = m9_prs[self.revision]
@@ -4249,6 +4354,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M9_CLIENT_QUESTION_FOLLOWUP_PATHS,
             "0047",
         ),
+        SchedulingSource(
+            "m9_owner_decision_wait",
+            M9_OWNER_DECISION_WAIT_BASE,
+            M9_OWNER_DECISION_WAIT_TREE,
+            M9_OWNER_DECISION_WAIT_ASSIGNMENT,
+            M9_OWNER_DECISION_WAIT_ASSIGNMENT_TREE,
+            M9_OWNER_DECISION_WAIT_BRANCH,
+            M9_OWNER_DECISION_WAIT_DOCS,
+            M9_OWNER_DECISION_WAIT_MIGRATION,
+            M9_OWNER_DECISION_WAIT_PATHS,
+            "0048",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -5187,7 +5304,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.client_question_followup_schema_profile()"
+        "platform.owner_decision_wait_schema_profile()"
+        if revision == "0048"
+        else "platform.client_question_followup_schema_profile()"
         if revision == "0047"
         else "platform.appointment_reminder_policy_schema_profile()"
         if revision == "0046"
@@ -5413,6 +5532,7 @@ def stock_catalog():
                 "0045",
                 "0046",
                 "0047",
+                "0048",
             },
             "CATALOG_REVISION",
         )
@@ -5452,6 +5572,7 @@ def stock_catalog():
             "0045",
             "0046",
             "0047",
+            "0048",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -5499,7 +5620,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.client_question_followup_schema_profile()"
+            "platform.owner_decision_wait_schema_profile()"
+            if revision == "0048"
+            else "platform.client_question_followup_schema_profile()"
             if revision == "0047"
             else "platform.appointment_reminder_policy_schema_profile()"
             if revision == "0046"

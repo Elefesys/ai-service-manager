@@ -161,6 +161,8 @@ async def test_initializer_conflict_has_no_catalog_or_workspace_side_effects(eng
                             "app.appointments",
                             "platform.client_question_followups",
                             "platform.client_question_followup_policies",
+                            "platform.owner_decision_waits",
+                            "platform.owner_decision_wait_policies",
                             "platform.appointment_reminders",
                             "platform.appointment_reminder_policies",
                             "app.reservation_holds",
