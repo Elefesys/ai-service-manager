@@ -24,6 +24,7 @@ from asm.messaging.http_models import (
     MessagesCursor,
     MessagesPage,
     PortfolioMessageResponse,
+    ReminderTasksResponse,
 )
 from asm.messaging.models import command_key, identifier, manual_text, text_fingerprint
 from asm.messaging.policy import Permission, require
@@ -269,6 +270,13 @@ class OwnerAPIRepository:
         if conversation is not None:
             value["conversation_id"] = str(conversation)
         return encode_cursor(value)
+
+    async def reminder_tasks(self, business: UUID) -> ReminderTasksResponse:
+        await require(self.unit, Permission.READ)
+        tasks = await self.unit._messaging_execute(
+            "SELECT platform.reminder_tasks(:business)", {"business": business}
+        )
+        return ReminderTasksResponse.model_validate({"items": tasks})
 
     async def connections(self, limit: int, cursor: CollectionCursor | None) -> ConnectionsPage:
         await require(self.unit, Permission.READ)

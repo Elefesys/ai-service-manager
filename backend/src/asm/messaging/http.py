@@ -1,4 +1,4 @@
-"""The five authenticated owner routes on the existing cookie/Origin/CSRF boundary."""
+"""Authenticated owner routes on the existing cookie/Origin/CSRF boundary."""
 
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -33,6 +33,7 @@ from asm.messaging.http_models import (
     MessagingErrorResponse,
     ReadGrantRequest,
     ReadGrantResponse,
+    ReminderTasksResponse,
     SendResponse,
 )
 from asm.messaging.http_service import (
@@ -148,6 +149,18 @@ def install_messaging(
             status_code=503,
             headers={"Cache-Control": "no-store"},
         )
+
+    @router.get(
+        "/{workspace_id}/businesses/{business_id}/reminder-tasks",
+        response_model=ReminderTasksResponse,
+        description="Live OWNER messaging:read. Closed Telegram reply routes assigned to the signed-in owner for this business.",
+    )
+    async def reminder_tasks(
+        request: Request, workspace_id: CanonicalUUID, business_id: CanonicalUUID
+    ) -> ReminderTasksResponse:
+        no_query(request)
+        async with auth.workspace(required_cookie(request, settings), UUID(workspace_id)) as unit:
+            return await OwnerAPIRepository(unit).reminder_tasks(UUID(business_id))
 
     @router.get(
         "/{workspace_id}/channel-connections",

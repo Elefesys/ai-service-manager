@@ -53,6 +53,21 @@ class ReadGrantRequest(StrictModel):
     pass
 
 
+class ReminderTask(StrictModel):
+    id: CanonicalUUID
+    kind: Literal["DATE_QUESTION", "APPOINTMENT"]
+    reason: Literal["ROUTE_UNAVAILABLE"]
+    conversation_id: CanonicalUUID
+    client_id: CanonicalUUID
+    question_outbox_id: CanonicalUUID | None
+    appointment_id: CanonicalUUID | None
+    assignee_user_account_id: CanonicalUUID
+
+
+class ReminderTasksResponse(StrictModel):
+    items: list[ReminderTask]
+
+
 class ConnectionResponse(StrictModel):
     connection_id: CanonicalUUID
     business_id: CanonicalUUID

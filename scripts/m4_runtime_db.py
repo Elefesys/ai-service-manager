@@ -1631,6 +1631,104 @@ M9_APPOINTMENT_REMINDER_POLICY_PATHS = {
 }
 
 
+M9_CLIENT_QUESTION_FOLLOWUP_BASE = "0fa6c5db8cd231f7a6334df193c18715ac9f2bed"
+M9_CLIENT_QUESTION_FOLLOWUP_TREE = "524641fdcb5f35d89877fafff79030671e060e64"
+M9_CLIENT_QUESTION_FOLLOWUP_ASSIGNMENT = "fc5ec55a5bf009ce9ed2d6732d9b38b8fd988008"
+M9_CLIENT_QUESTION_FOLLOWUP_ASSIGNMENT_TREE = "80285eee9b76377254a268ff7b64429f1c17b28a"
+M9_CLIENT_QUESTION_FOLLOWUP_CLARIFICATION = {
+    "sha": "3979d9591a0ed804818927961c9ecc1caf59fb6f",
+    "tree": "93678c6af53dbafd7dac14534999371934b9cc6d",
+    "parent": M9_CLIENT_QUESTION_FOLLOWUP_ASSIGNMENT,
+    "paths": ["docs/tasks/M9_HANDOFF.md"],
+}
+M9_CLIENT_QUESTION_FOLLOWUP_BRANCH = "c3/m9-2a-client-question-followup"
+M9_CLIENT_QUESTION_FOLLOWUP_PR = 85
+M9_CLIENT_QUESTION_FOLLOWUP_DOCS = {
+    "AGENTS.md",
+    "README.md",
+    "docs/TASK_REGISTER.md",
+    "docs/tasks/M9_HANDOFF.md",
+}
+M9_CLIENT_QUESTION_FOLLOWUP_MIGRATION = "migrations/versions/0047_client_question_followups.py"
+M9_CLIENT_QUESTION_FOLLOWUP_MODULE_PATH = re.compile(
+    r"backend/src/asm/(?:"
+    r"scheduling/(?:conversation|repository|service|models|http)|"
+    r"conversations/(?:turns|control|guards|escalations|escalation_http|escalation_http_models)|"
+    r"messaging/(?:worker|database|commands|models|results|errors|adapter|policy|followups|http|http_models|http_service)"
+    r")[.]py"
+)
+M9_CLIENT_QUESTION_FOLLOWUP_UI_PATH = re.compile(
+    r"frontend/src/(?:"
+    r"(?:App|EscalationsPanel|MessagingPanel|OwnerWork|OwnerCalendar|ReminderTasks)[.](?:tsx|test[.][^/]+)|"
+    r"(?:escalation-api|messaging-api|reminder-tasks-api)[.](?:ts|test[.][^/]+)"
+    r")"
+)
+M9_CLIENT_QUESTION_FOLLOWUP_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "contracts/openapi.json",
+    "frontend/e2e/m9-client-question-followup.spec.ts",
+    "frontend/src/style.css",
+    "migrations/versions/0047_client_question_followups.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/m9_appointment_reminder_fixtures.py",
+    "tests/m9_client_question_followup_fixtures.py",
+    "tests/test_auth_contract.py",
+    "tests/test_foundation.py",
+    "tests/test_m1_3_c0_acceptance.py",
+    "tests/test_m1_3_http_contract.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_intents_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -1644,12 +1742,15 @@ class SchedulingSource(NamedTuple):
     revision: str
 
     def proof(self):
-        return {
+        assignment = {
             "sha": self.assignment,
             "tree": self.assignment_tree,
             "parent": self.base,
             "paths": sorted(self.docs),
         }
+        if self.revision == "0047":
+            assignment["clarification"] = M9_CLIENT_QUESTION_FOLLOWUP_CLARIFICATION
+        return assignment
 
     def permits(self, paths: set[str]) -> bool:
         if self.migration is None:
@@ -1670,23 +1771,35 @@ class SchedulingSource(NamedTuple):
             and M8_MANUAL_PAYMENTS_REFUNDS_MODULE_PATH.fullmatch(path)
             or self.revision == "0043"
             and M8_FISCAL_RECEIPTS_MODULE_PATH.fullmatch(path)
-            or self.revision in {"0045", "0046"}
+            or self.revision in {"0045", "0046", "0047"}
             and re.fullmatch(r"tests/test_m9_appointment_reminder[a-z0-9_]*\.py", path)
+            or self.revision == "0047"
+            and (
+                M9_CLIENT_QUESTION_FOLLOWUP_MODULE_PATH.fullmatch(path)
+                or M9_CLIENT_QUESTION_FOLLOWUP_UI_PATH.fullmatch(path)
+                or re.fullmatch(r"tests/test_m9_client_question_followup[a-z0-9_]*[.]py", path)
+            )
             for path in paths
         )
 
     def candidate(self, event):
-        if self.revision in {"0045", "0046"} and event["event"] == "pull_request":
-            number = (
-                M9_APPOINTMENT_REMINDER_PR
-                if self.revision == "0045"
-                else M9_APPOINTMENT_REMINDER_POLICY_PR
-            )
+        m9_prs = {
+            "0045": M9_APPOINTMENT_REMINDER_PR,
+            "0046": M9_APPOINTMENT_REMINDER_POLICY_PR,
+            "0047": M9_CLIENT_QUESTION_FOLLOWUP_PR,
+        }
+        if self.revision in m9_prs and event["event"] == "pull_request":
+            number = m9_prs[self.revision]
             require(
                 event["pr_number"] == number,
                 self.prefix.upper() + "_PR_NUMBER",
             )
-        return merge_candidate(event, self.base, self.branch, self.assignment, self.prefix.upper())
+        start = (
+            M9_CLIENT_QUESTION_FOLLOWUP_CLARIFICATION["sha"]
+            if self.revision == "0047"
+            else self.assignment
+        )
+        return merge_candidate(event, self.base, self.branch, start, self.prefix.upper())
 
 
 M6_REQUEST_BASE = "67129e43a5947f6eadea88b268b603fec5f22949"
@@ -3890,7 +4003,23 @@ def admit_m6_slice_source(
         set(capture([*diff, base, assignment_sha]).splitlines()) == docs,
         f"{prefix.upper()}_ASSIGNMENT_WRITE_SET",
     )
-    implementation = set(capture([*diff, assignment_sha, candidate["sha"]]).splitlines())
+    implementation_base = assignment_sha
+    if amendment := assignment.get("clarification"):
+        implementation_base = amendment["sha"]
+        require(
+            capture(["git", "rev-parse", implementation_base + "^{tree}"]) == amendment["tree"]
+            and commit_parents(implementation_base) == [assignment_sha]
+            and amendment["parent"] == assignment_sha,
+            f"{prefix.upper()}_CLARIFICATION_IDENTITY",
+        )
+        amendment_paths = set(amendment["paths"])
+        require(
+            set(capture([*diff, assignment_sha, implementation_base]).splitlines())
+            == amendment_paths,
+            f"{prefix.upper()}_CLARIFICATION_WRITE_SET",
+        )
+        docs |= amendment_paths
+    implementation = set(capture([*diff, implementation_base, candidate["sha"]]).splitlines())
     require(
         bool(implementation)
         and (migration is None or migration in implementation)
@@ -4107,6 +4236,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M9_APPOINTMENT_REMINDER_POLICY_MIGRATION,
             M9_APPOINTMENT_REMINDER_POLICY_PATHS,
             "0046",
+        ),
+        SchedulingSource(
+            "m9_client_question_followup",
+            M9_CLIENT_QUESTION_FOLLOWUP_BASE,
+            M9_CLIENT_QUESTION_FOLLOWUP_TREE,
+            M9_CLIENT_QUESTION_FOLLOWUP_ASSIGNMENT,
+            M9_CLIENT_QUESTION_FOLLOWUP_ASSIGNMENT_TREE,
+            M9_CLIENT_QUESTION_FOLLOWUP_BRANCH,
+            M9_CLIENT_QUESTION_FOLLOWUP_DOCS,
+            M9_CLIENT_QUESTION_FOLLOWUP_MIGRATION,
+            M9_CLIENT_QUESTION_FOLLOWUP_PATHS,
+            "0047",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -5046,7 +5187,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.appointment_reminder_policy_schema_profile()"
+        "platform.client_question_followup_schema_profile()"
+        if revision == "0047"
+        else "platform.appointment_reminder_policy_schema_profile()"
         if revision == "0046"
         else "platform.appointment_reminder_schema_profile()"
         if revision == "0045"
@@ -5269,6 +5412,7 @@ def stock_catalog():
                 "0044",
                 "0045",
                 "0046",
+                "0047",
             },
             "CATALOG_REVISION",
         )
@@ -5307,6 +5451,7 @@ def stock_catalog():
             "0044",
             "0045",
             "0046",
+            "0047",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -5354,7 +5499,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.appointment_reminder_policy_schema_profile()"
+            "platform.client_question_followup_schema_profile()"
+            if revision == "0047"
+            else "platform.appointment_reminder_policy_schema_profile()"
             if revision == "0046"
             else "platform.appointment_reminder_schema_profile()"
             if revision == "0045"
