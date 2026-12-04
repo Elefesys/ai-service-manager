@@ -128,6 +128,9 @@ MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256 = (
 FISCAL_RECEIPTS_NONFUNCTION_SHA256 = (
     "ddb444ec56b76af1ed74b87f700c4b573c37b0e0a751f6a956225e3b81839ff6"
 )
+APPOINTMENT_REMINDER_POLICY_NONFUNCTION_SHA256 = (
+    "2680a8657d9fbe937a1134ecf2a2ebfc11b08ae3f9823be6161520b0b5e23090"
+)
 APPOINTMENT_REMINDER_NONFUNCTION_SHA256 = (
     "f017908eef8c96a79b07e837d1dbe15cf5bd3ec74a1e52590327a7c2629c988a"
 )
@@ -360,6 +363,7 @@ def capture_source(root, revision="0013"):
             "0043",
             "0044",
             "0045",
+            "0046",
         },
         "Unsupported catalog revision",
     )
@@ -570,6 +574,13 @@ def source_catalog(root, revision="0013"):
                 "(r.workspace_id,r.business_id,r.attempt_id)"
             ):
                 continue
+            elif revision == "0046" and " ".join(sql.split()) == (
+                "UPDATE platform.appointment_reminders r SET dispatch_started_at=coalesce(b.completed_at,m.occurred_at) "
+                "FROM app.outbox_events b JOIN app.messages m ON (m.workspace_id,m.id)=(b.workspace_id,b.message_id) "
+                "WHERE (r.workspace_id,r.message_id)=(b.workspace_id,b.message_id) AND b.kind='SEND_APPOINTMENT_REMINDER' "
+                "AND b.attempt_id IS NOT NULL"
+            ):
+                continue
             elif revision == "0034" and sql == "DROP INDEX app.resource_allocation_active_session":
                 # 0034 replaces the hold-only key with one current allocation per session.
                 continue
@@ -632,6 +643,7 @@ def source_catalog(root, revision="0013"):
             "0043": 508,
             "0044": 509,
             "0045": 518,
+            "0046": 522,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -674,6 +686,7 @@ def source_catalog(root, revision="0013"):
             "0043": 114,
             "0044": 114,
             "0045": 116,
+            "0046": 116,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -949,11 +962,14 @@ def compare_embedded_profile(expected):
             "0043",
             "0044",
             "0045",
+            "0046",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.appointment_reminder_schema_profile()"
+        "platform.appointment_reminder_policy_schema_profile()"
+        if revision == "0046"
+        else "platform.appointment_reminder_schema_profile()"
         if revision == "0045"
         else "platform.payment_review_schema_profile()"
         if revision == "0044"
@@ -1067,6 +1083,7 @@ def compare_embedded_profile(expected):
             "0043": 507,
             "0044": 508,
             "0045": 517,
+            "0046": 521,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1130,6 +1147,7 @@ def compare_embedded_profile(expected):
             "0043": 114,
             "0044": 114,
             "0045": 116,
+            "0046": 116,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1262,6 +1280,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0043",
             "0044",
             "0045",
+            "0046",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1298,6 +1317,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0043": FISCAL_RECEIPTS_NONFUNCTION_SHA256,
                 "0044": FISCAL_RECEIPTS_NONFUNCTION_SHA256,
                 "0045": APPOINTMENT_REMINDER_NONFUNCTION_SHA256,
+                "0046": APPOINTMENT_REMINDER_POLICY_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3414,7 +3434,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0045"),
+            source_catalog(ROOT, "0046"),
         )
 
     def persist_partition(self, work):
@@ -3598,7 +3618,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0045"
+            and source["expected_revision"] == "0046"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

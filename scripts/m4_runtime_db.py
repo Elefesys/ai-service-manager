@@ -1539,6 +1539,98 @@ M9_APPOINTMENT_REMINDER_PATHS = {
 }
 
 
+# M9.1B gets its own base, assignment, paths and PR identity.
+M9_APPOINTMENT_REMINDER_POLICY_BASE = "7163d8f82b27a1aea3012a89970c5de5b163c3ab"
+M9_APPOINTMENT_REMINDER_POLICY_TREE = "27dc55c99617dee2515b968dee200aa7c86f7720"
+M9_APPOINTMENT_REMINDER_POLICY_ASSIGNMENT = "75a46441ad9b019c6b81803b62835ad5228e2480"
+M9_APPOINTMENT_REMINDER_POLICY_ASSIGNMENT_TREE = "2bc233e63cda24ce3eb8aee2125ff8fd6259b2b6"
+M9_APPOINTMENT_REMINDER_POLICY_BRANCH = "c2/m9-1b-appointment-reminder-policy"
+M9_APPOINTMENT_REMINDER_POLICY_PR = 84
+M9_APPOINTMENT_REMINDER_POLICY_DOCS = M9_APPOINTMENT_REMINDER_DOCS
+M9_APPOINTMENT_REMINDER_POLICY_MIGRATION = "migrations/versions/0046_appointment_reminder_policy.py"
+M9_APPOINTMENT_REMINDER_POLICY_PATHS = {
+    M9_APPOINTMENT_REMINDER_POLICY_MIGRATION,
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    *(
+        "backend/src/asm/scheduling/" + name + ".py"
+        for name in (
+            "reminders",
+            "commands",
+            "models",
+            "repository",
+            "service",
+        )
+    ),
+    *(
+        "backend/src/asm/messaging/" + name + ".py"
+        for name in (
+            "worker",
+            "database",
+            "commands",
+            "models",
+            "results",
+            "errors",
+            "adapter",
+            "policy",
+        )
+    ),
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/m8_paid_hold_fixtures.py",
+    "tests/m9_appointment_reminder_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m1_3_c0_acceptance.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_api_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_paid_hold_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -1578,16 +1670,21 @@ class SchedulingSource(NamedTuple):
             and M8_MANUAL_PAYMENTS_REFUNDS_MODULE_PATH.fullmatch(path)
             or self.revision == "0043"
             and M8_FISCAL_RECEIPTS_MODULE_PATH.fullmatch(path)
-            or self.revision == "0045"
+            or self.revision in {"0045", "0046"}
             and re.fullmatch(r"tests/test_m9_appointment_reminder[a-z0-9_]*\.py", path)
             for path in paths
         )
 
     def candidate(self, event):
-        if self.revision == "0045" and event["event"] == "pull_request":
+        if self.revision in {"0045", "0046"} and event["event"] == "pull_request":
+            number = (
+                M9_APPOINTMENT_REMINDER_PR
+                if self.revision == "0045"
+                else M9_APPOINTMENT_REMINDER_POLICY_PR
+            )
             require(
-                event["pr_number"] == M9_APPOINTMENT_REMINDER_PR,
-                "M9_APPOINTMENT_REMINDER_PR_NUMBER",
+                event["pr_number"] == number,
+                self.prefix.upper() + "_PR_NUMBER",
             )
         return merge_candidate(event, self.base, self.branch, self.assignment, self.prefix.upper())
 
@@ -3999,6 +4096,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M9_APPOINTMENT_REMINDER_PATHS,
             "0045",
         ),
+        SchedulingSource(
+            "m9_appointment_reminder_policy",
+            M9_APPOINTMENT_REMINDER_POLICY_BASE,
+            M9_APPOINTMENT_REMINDER_POLICY_TREE,
+            M9_APPOINTMENT_REMINDER_POLICY_ASSIGNMENT,
+            M9_APPOINTMENT_REMINDER_POLICY_ASSIGNMENT_TREE,
+            M9_APPOINTMENT_REMINDER_POLICY_BRANCH,
+            M9_APPOINTMENT_REMINDER_POLICY_DOCS,
+            M9_APPOINTMENT_REMINDER_POLICY_MIGRATION,
+            M9_APPOINTMENT_REMINDER_POLICY_PATHS,
+            "0046",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -4937,7 +5046,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.appointment_reminder_schema_profile()"
+        "platform.appointment_reminder_policy_schema_profile()"
+        if revision == "0046"
+        else "platform.appointment_reminder_schema_profile()"
         if revision == "0045"
         else "platform.payment_review_schema_profile()"
         if revision == "0044"
@@ -5003,6 +5114,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0045":
+        profile_pin = "9afd56cafe26d9c599c74e4db1d1791c4855cba4cc84a9a6232e218885b58efa"
+        body_pin = "32a767927a58a2f25bbe15ee39e219c04463ff50b3191291887dc8c7802adfeb"
     if revision == "0044":
         profile_pin = "38380f89f6d57cf45e212215817c98344e5c241c62cab3c06a05bbb4ea9af8f4"
         body_pin = "4e09d7f0d416d1a6e00dd0cf2bd32718a38026baefbdc06df2eac9a39a500979"
@@ -5154,6 +5268,7 @@ def stock_catalog():
                 "0043",
                 "0044",
                 "0045",
+                "0046",
             },
             "CATALOG_REVISION",
         )
@@ -5191,6 +5306,7 @@ def stock_catalog():
             "0043",
             "0044",
             "0045",
+            "0046",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -5238,7 +5354,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.appointment_reminder_schema_profile()"
+            "platform.appointment_reminder_policy_schema_profile()"
+            if revision == "0046"
+            else "platform.appointment_reminder_schema_profile()"
             if revision == "0045"
             else "platform.payment_review_schema_profile()"
             if revision == "0044"

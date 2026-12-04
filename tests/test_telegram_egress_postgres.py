@@ -832,7 +832,7 @@ async def canonical_fingerprint(connection, *, revision="0012"):
 
 
 async def current_durable_fingerprint(connection):
-    revision = "0045"
+    revision = "0046"
     tables = (
         await connection.execute(
             text(
