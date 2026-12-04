@@ -129,7 +129,7 @@ FISCAL_RECEIPTS_NONFUNCTION_SHA256 = (
     "ddb444ec56b76af1ed74b87f700c4b573c37b0e0a751f6a956225e3b81839ff6"
 )
 CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256 = (
-    "08cb264f94fdd67a02f4e7fd663d4ce2a49463e21215b796fe56f6fb1e561370"
+    "3ffa54461ce3ae68ef4a9ada77dc4090a55973c634e5abe44b7e5505f126a559"
 )
 APPOINTMENT_REMINDER_POLICY_NONFUNCTION_SHA256 = (
     "2680a8657d9fbe937a1134ecf2a2ebfc11b08ae3f9823be6161520b0b5e23090"
@@ -648,7 +648,7 @@ def source_catalog(root, revision="0013"):
             "0044": 509,
             "0045": 518,
             "0046": 522,
-            "0047": 534,
+            "0047": 535,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -1098,7 +1098,7 @@ def compare_embedded_profile(expected):
             "0044": 508,
             "0045": 517,
             "0046": 521,
-            "0047": 533,
+            "0047": 534,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",

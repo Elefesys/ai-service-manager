@@ -877,7 +877,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0044", "payment_review_schema_profile", 509, 508),
         ("0045", "appointment_reminder_schema_profile", 518, 517),
         ("0046", "appointment_reminder_policy_schema_profile", 522, 521),
-        ("0047", "client_question_followup_schema_profile", 534, 533),
+        ("0047", "client_question_followup_schema_profile", 535, 534),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])

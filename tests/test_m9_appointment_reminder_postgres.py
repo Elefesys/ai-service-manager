@@ -315,15 +315,18 @@ async def reminder(h, appointment):
 
 
 @asynccontextmanager
-async def reach_due(h, planned, *, at=None, extra=(), ready=True):
+async def reach_due(h, planned, *, at=None, extra=(), ready=True, freeze_telegram=True):
     # Freeze the reminder and Telegram rights checks at the same due_at.
     # Preserve the actual window predicate and same-transaction observation.
     instant = (at or planned["due_at"]).astimezone(UTC).isoformat()
-    signatures = {
-        "platform.appointment_reminder_now()": 1,
-        "platform.telegram_save_observation(uuid,uuid,bigint,bigint,jsonb)": 1,
-        "platform.telegram_can_send(uuid,uuid,uuid,boolean)": 2,
-    }
+    signatures = {"platform.appointment_reminder_now()": 1}
+    if freeze_telegram:
+        signatures.update(
+            {
+                "platform.telegram_save_observation(uuid,uuid,bigint,bigint,jsonb)": 1,
+                "platform.telegram_can_send(uuid,uuid,uuid,boolean)": 2,
+            }
+        )
     originals = []
     async with h.migrator.begin() as conn:
         for signature, reads in signatures.items():

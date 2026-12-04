@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC
 from uuid import UUID
 
+import httpx
 from asm.messaging.adapter import ControlledAdapter
 from asm.messaging.results import AISendPermit
 from asm.scheduling.conversation import DATE_QUESTION
@@ -14,7 +15,7 @@ from test_m3_1_turns_postgres import wait_due
 from test_m4_delivery_postgres import application, run_turn
 from test_m6_quote_acceptance_postgres import process, telegram_inbox, tg_reply
 from test_m7_scheduling_intents_postgres import SchedulingChat, SchedulingWire, query, sample
-from test_m9_appointment_reminder_postgres import TelegramWire, execute
+from test_m9_appointment_reminder_postgres import PREFIX, TelegramWire, execute
 from test_tenancy_postgres import BA, UA, A
 
 QUESTION = "Когда можно на розу завтра или послезавтра после обеда?"
@@ -32,20 +33,31 @@ class FollowupWire(SchedulingWire):
 
 
 class QuestionTelegramWire(TelegramWire):
+    refuse_reminders = False
+    accepted_reminders = 0
+
     @property
     def followups(self):
         return [body for body in self.sent if body["text"] == FOLLOWUP]
 
     async def request(self, request):
         body = json.loads(request.content)
+        value = body.get("text", "")
+        reminder = value == FOLLOWUP or value.startswith(PREFIX)
+        if self.refuse_reminders and reminder:
+            self.sent.append(body)
+            return httpx.Response(
+                403, json={"ok": False, "error_code": 403, "description": "Forbidden"}
+            )
         if self.lost_ack and body.get("text") == FOLLOWUP:
-            import httpx
-
             self.sent.append(body)
             raise httpx.ReadTimeout(
                 "Lost response after accepting the test follow-up", request=request
             )
-        return await super().request(request)
+        response = await super().request(request)
+        if reminder and response.status_code == 200 and response.json()["ok"] is True:
+            self.accepted_reminders += 1
+        return response
 
 
 async def enable(h, *, quiet=(0, 0), interval=0, useful=30, zone=ZONE, enabled=True):

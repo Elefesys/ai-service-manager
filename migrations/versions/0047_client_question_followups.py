@@ -13,8 +13,12 @@ depends_on = None
 KIND = "SEND_CLIENT_QUESTION_FOLLOWUP"
 POLICIES = "platform.client_question_followup_policies"
 GOALS = "platform.client_question_followups"
+APPOINTMENT_GOALS = "platform.appointment_reminders"
+ROUTE_COLUMN = """route_detail text CHECK(route_detail IS NULL OR (
+      skip_reason IS NOT DISTINCT FROM 'ROUTE_UNAVAILABLE'
+      AND route_detail IN ('REPLY_WINDOW_EXPIRED','REPLY_RIGHTS_MISSING')))"""
 PROFILE = "platform.client_question_followup_schema_profile()"
-NONFUNCTION = "08cb264f94fdd67a02f4e7fd663d4ce2a49463e21215b796fe56f6fb1e561370"
+NONFUNCTION = "3ffa54461ce3ae68ef4a9ada77dc4090a55973c634e5abe44b7e5505f126a559"
 NOW = "platform.client_question_followup_now()"
 VERSION = "platform.client_question_version(platform.scheduling_turn_actions)"
 CURRENT = "platform.client_question_current(platform.client_question_followups)"
@@ -22,6 +26,7 @@ ACTIVITY = "platform.client_question_activity(platform.client_question_followups
 QUEUE = "platform.client_question_queue()"
 INGRESS = "platform.client_question_controlled_ingress()"
 BLOCK = "platform.client_question_block(platform.messaging_jobs,platform.client_question_followups)"
+REPLY_DETAIL = "platform.reminder_reply_detail(uuid,uuid,uuid)"
 REJECT = "platform.client_question_reject(platform.messaging_jobs,platform.client_question_followups,text)"
 PROBE = "platform.client_question_probe(uuid,uuid)"
 BEGIN = "platform.client_question_begin(uuid,uuid,bigint,bigint,jsonb)"
@@ -47,7 +52,7 @@ TABLES = {
       FOREIGN KEY(workspace_id,owner_user_account_id)
         REFERENCES platform.workspace_memberships(workspace_id,user_account_id)
     )""",
-    GOALS: """CREATE TABLE platform.client_question_followups (
+    GOALS: f"""CREATE TABLE platform.client_question_followups (
       workspace_id uuid NOT NULL, business_id uuid NOT NULL, id uuid NOT NULL,
       conversation_id uuid NOT NULL, client_id uuid NOT NULL,
       connection_id uuid NOT NULL, chat_id text NOT NULL,
@@ -63,6 +68,7 @@ TABLES = {
       skip_reason text CHECK(skip_reason IN
         ('STALE_QUESTION','REPLIED','EXPIRED','POLICY_CHANGED','HUMAN','CONTROL_CHANGED',
          'QUIET_HOURS','FREQUENCY_LIMIT','ROUTE_UNAVAILABLE')),
+      {ROUTE_COLUMN},
       PRIMARY KEY(workspace_id,id),
       UNIQUE(workspace_id,question_outbox_id),
       UNIQUE(workspace_id,message_id),
@@ -277,6 +283,21 @@ FUNCTIONS = {
       RETURN NULL;
     EXCEPTION WHEN SQLSTATE 'P2301' THEN RETURN 'ROUTE_UNAVAILABLE';
     END $$""",
+    REPLY_DETAIL: """CREATE FUNCTION platform.reminder_reply_detail(p_workspace uuid,p_connection uuid,p_conversation uuid)
+    RETURNS text LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+      SELECT CASE
+        WHEN s.can_reply IS FALSE THEN 'REPLY_RIGHTS_MISSING'
+        WHEN s.is_enabled IS TRUE AND s.can_reply IS TRUE
+          AND clock_at.moment>=c.last_client_inbound_at+interval '24 hours' THEN 'REPLY_WINDOW_EXPIRED'
+      END
+      FROM platform.telegram_connection_state s JOIN app.conversations c
+        ON (c.workspace_id,c.connection_id)=(s.workspace_id,s.connection_id)
+      CROSS JOIN (SELECT clock_timestamp() AS moment) clock_at
+      WHERE (s.workspace_id,s.connection_id,c.id)=(p_workspace,p_connection,p_conversation)
+        AND s.observed_generation=s.generation AND s.error_code IS NULL
+        AND s.observation_xid=pg_current_xact_id_if_assigned()
+        AND s.observed_at>clock_at.moment-interval '30 seconds'
+    $$""",
     REJECT: """CREATE FUNCTION platform.client_question_reject(
       j platform.messaging_jobs,f platform.client_question_followups,p_reason text
     ) RETURNS jsonb LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
@@ -304,7 +325,9 @@ FUNCTIONS = {
         PERFORM platform.appointment_reminder_release(j,next_allowed);
         RETURN jsonb_build_object('code','UNAVAILABLE','status','PENDING');
       END IF;
-      UPDATE platform.client_question_followups SET skip_reason=p_reason
+      UPDATE platform.client_question_followups SET skip_reason=p_reason,
+        route_detail=CASE WHEN p_reason='ROUTE_UNAVAILABLE' THEN coalesce(f.route_detail,
+          platform.reminder_reply_detail(f.workspace_id,f.connection_id,f.conversation_id)) END
         WHERE (workspace_id,id)=(f.workspace_id,f.id);
       PERFORM platform.messaging_reschedule(j.id,'NOT_ALLOWED',false);
       RETURN jsonb_build_object('code','NOT_ALLOWED','status','FAILED');
@@ -394,26 +417,38 @@ FUNCTIONS = {
       PERFORM 1 FROM app.businesses WHERE (workspace_id,id,status)=(ws,p_business,'ACTIVE') FOR SHARE;
       IF NOT FOUND THEN RAISE EXCEPTION 'NOT_FOUND' USING ERRCODE='P2001'; END IF;
       RETURN coalesce((
-        SELECT jsonb_agg(item ORDER BY due_at,id) FROM (
-          SELECT f.id,f.due_at,jsonb_build_object('id',f.id,'kind','DATE_QUESTION','reason','ROUTE_UNAVAILABLE',
-            'conversation_id',f.conversation_id,'client_id',f.client_id,'question_outbox_id',f.question_outbox_id,
-            'appointment_id',NULL,'assignee_user_account_id',f.owner_user_account_id) AS item
+        WITH candidates AS (
+          SELECT f.id,f.due_at,'DATE_QUESTION' AS kind,f.conversation_id,f.client_id,f.connection_id,
+            f.question_outbox_id,NULL::uuid AS appointment_id,f.route_detail,
+            f.skip_reason='ROUTE_UNAVAILABLE' AS already_visible
           FROM platform.client_question_followups f
           JOIN app.conversations c ON (c.workspace_id,c.id,c.control_generation)
             =(f.workspace_id,f.conversation_id,f.control_generation)
-          WHERE (f.workspace_id,f.business_id,f.owner_user_account_id,f.skip_reason)
-            =(ws,p_business,actor,'ROUTE_UNAVAILABLE')
+          WHERE (f.workspace_id,f.business_id,f.owner_user_account_id)=(ws,p_business,actor)
+            AND (f.skip_reason='ROUTE_UNAVAILABLE' OR (f.skip_reason IS NULL AND f.message_id IS NOT NULL))
             AND c.control_mode='AI' AND f.expires_at>platform.client_question_followup_now()
             AND platform.client_question_current(f) AND platform.client_question_activity(f) IS NULL
           UNION ALL
-          SELECT r.id,r.due_at,jsonb_build_object('id',r.id,'kind','APPOINTMENT','reason','ROUTE_UNAVAILABLE',
-            'conversation_id',r.conversation_id,'client_id',r.client_id,'question_outbox_id',NULL,
-            'appointment_id',r.appointment_id,'assignee_user_account_id',r.owner_user_account_id)
+          SELECT r.id,r.due_at,'APPOINTMENT',r.conversation_id,r.client_id,r.connection_id,
+            NULL,r.appointment_id,r.route_detail,true
           FROM platform.appointment_reminders r
-          WHERE (r.workspace_id,r.business_id,r.owner_user_account_id,r.skip_reason)
-            =(ws,p_business,actor,'ROUTE_UNAVAILABLE')
+          WHERE (r.workspace_id,r.business_id,r.owner_user_account_id)=(ws,p_business,actor)
             AND platform.appointment_reminder_review(p_business,r.appointment_id)->>'reason'='ROUTE_UNAVAILABLE'
-        ) tasks
+        ), outcomes AS (
+          SELECT t.*, b.status='FAILED' AND b.error_code='NOT_ALLOWED'
+            AND j.last_outcome='NOT_SENT_PERMANENT' AND j.last_error_code='NOT_ALLOWED' AS refused
+          FROM candidates t
+          JOIN app.channel_connections route ON (route.workspace_id,route.business_id,route.id,route.provider)
+            =(ws,p_business,t.connection_id,'TELEGRAM')
+          JOIN platform.messaging_jobs j ON (j.workspace_id,j.id,j.connection_id)=(ws,t.id,t.connection_id)
+          LEFT JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id,b.kind,b.attempt_id)
+            =(j.workspace_id,j.outbox_id,j.connection_id,j.kind,j.last_attempt_id)
+        )
+        SELECT jsonb_agg(jsonb_build_object('id',id,'kind',kind,'reason','ROUTE_UNAVAILABLE',
+          'route_detail',coalesce(route_detail,CASE WHEN refused THEN 'SEND_REFUSED' ELSE 'UNAVAILABLE' END),
+          'conversation_id',conversation_id,'client_id',client_id,'question_outbox_id',question_outbox_id,
+          'appointment_id',appointment_id,'assignee_user_account_id',actor) ORDER BY due_at,id)
+        FROM outcomes WHERE already_visible OR refused
       ),'[]'::jsonb);
     END $$""",
 }
@@ -444,6 +479,7 @@ def dependencies():
         policy.RECOVER: changed[policy.RECOVER],
         reminder.LINK: reminder.FUNCTIONS[reminder.LINK],
         policy.RELEASE: policy.HELPERS[policy.RELEASE],
+        policy.REJECT: policy.HELPERS[policy.REJECT],
         CONTINUATION: scripts.get_revision("0037").module.FUNCTIONS[CONTINUATION],
     }
     return policy, reminder, profile, callers, prior, replace, checkout, delivery, paid
@@ -486,6 +522,14 @@ def changed_functions(policy, reminder, prior, replace):
         =(j.id,j.workspace_id,'SEND_APPOINTMENT_REMINDER','RUNNING',j.claim_token)""",
                 """WHERE (id,workspace_id,status,claim_token)=(j.id,j.workspace_id,'RUNNING',j.claim_token)
         AND kind=j.kind AND kind IN ('SEND_APPOINTMENT_REMINDER','SEND_CLIENT_QUESTION_FOLLOWUP')""",
+            )
+        elif signature == policy.REJECT:
+            updated = replace(
+                sql,
+                "UPDATE platform.appointment_reminders SET skip_reason=p_reason",
+                """UPDATE platform.appointment_reminders SET skip_reason=p_reason,
+        route_detail=CASE WHEN p_reason='ROUTE_UNAVAILABLE' THEN coalesce(r.route_detail,
+          platform.reminder_reply_detail(r.workspace_id,r.connection_id,r.conversation_id)) END""",
             )
         elif signature == "platform.turn_preflight(platform.messaging_jobs,boolean,boolean)":
             updated = replace(
@@ -594,13 +638,22 @@ def schema_sql(policy, profile, callers, changed):
             f"'{('plpgsql' if 'LANGUAGE plpgsql' in header else 'sql')}',"
             f"{str('SECURITY DEFINER' in header).lower()},'{volatility}',{str(execute).lower()})"
         )
+    appointment_row = re.search(
+        r"\('" + re.escape(APPOINTMENT_GOALS) + r"',ARRAY\[[^\]]+\]::text\[\]\),", profile
+    )
+    assert appointment_row is not None
+    profile = (
+        profile[: appointment_row.start()]
+        + appointment_row.group().replace("]::text[]", ",'route_detail']::text[]")
+        + profile[appointment_row.end() :]
+    )
     columns = {
         POLICIES: "workspace_id,business_id,revision,enabled,delay_minutes,useful_minutes,policy_timezone,"
         "quiet_start_minute,quiet_end_minute,min_interval_minutes,owner_user_account_id",
         GOALS: "workspace_id,business_id,id,conversation_id,client_id,connection_id,chat_id,run_id,"
         "question_outbox_id,question_outbox_version,source_message_id,source_version,question_version,"
         "request_id,session_id,control_generation,policy_revision,owner_user_account_id,sent_at,due_at,"
-        "expires_at,deferred_until,dispatch_started_at,message_id,skip_reason",
+        "expires_at,deferred_until,dispatch_started_at,message_id,skip_reason,route_detail",
     }
     table_rows = "".join(
         f"('{name}',ARRAY[{','.join(map(repr, names.split(',')))}]::text[]),\n"
@@ -631,6 +684,7 @@ def schema_sql(policy, profile, callers, changed):
 def upgrade():
     policy, reminder, profile, callers, prior, replace, checkout, delivery, paid = dependencies()
     changed = changed_functions(policy, reminder, prior, replace)
+    op.execute(f"ALTER TABLE {APPOINTMENT_GOALS} ADD COLUMN {ROUTE_COLUMN}")
     for name, ddl in TABLES.items():
         op.execute(ddl)
         op.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
@@ -661,11 +715,12 @@ def upgrade():
 def downgrade():
     policy, reminder, _, callers, prior, replace, checkout, delivery, paid = dependencies()
     op.execute(
-        f"LOCK TABLE platform.inbox_events,app.outbox_events,platform.messaging_jobs,{GOALS},{POLICIES} IN ACCESS EXCLUSIVE MODE"
+        f"LOCK TABLE platform.inbox_events,app.outbox_events,platform.messaging_jobs,{GOALS},{POLICIES},{APPOINTMENT_GOALS} IN ACCESS EXCLUSIVE MODE"
     )
     op.execute(f"""DO $$ BEGIN
       IF EXISTS(SELECT 1 FROM {GOALS}) OR EXISTS(SELECT 1 FROM {POLICIES})
         OR EXISTS(SELECT 1 FROM platform.messaging_jobs WHERE kind='{KIND}')
+        OR EXISTS(SELECT 1 FROM {APPOINTMENT_GOALS} WHERE route_detail IS NOT NULL)
         THEN RAISE EXCEPTION 'CLIENT_QUESTION_DURABLE_DATA' USING ERRCODE='55000';
       END IF;
     END $$""")
@@ -682,3 +737,4 @@ def downgrade():
         op.execute(f"DROP FUNCTION {signature}")
     for name in reversed(TABLES):
         op.execute(f"DROP TABLE {name}")
+    op.execute(f"ALTER TABLE {APPOINTMENT_GOALS} DROP COLUMN route_detail")

@@ -1456,7 +1456,11 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                         or revision == "0047"
                         and (
                             signature.startswith("platform.client_question_")
-                            or signature == "platform.reminder_tasks(uuid)"
+                            or signature
+                            in {
+                                "platform.reminder_tasks(uuid)",
+                                "platform.reminder_reply_detail(uuid,uuid,uuid)",
+                            }
                         )
                         or revision
                         in {

@@ -12,10 +12,12 @@ export type PortfolioMessageCurrent = { schema_version: 2; state: MessageCurrent
 export type PortfolioMessageSource = { schema_version: 1; item_id: string; revision_id: string; asset_id: string; asset_version_id: string; source_sha256: string };
 export type PortfolioMessage = { message_id: string; conversation_id: string; direction: 'OUTBOUND'; content_type: 'PORTFOLIO_PHOTO'; text: string; occurred_at: string; created_at: string; version: string; file: null; delivery: Delivery; current: PortfolioMessageCurrent; portfolio: PortfolioMessageSource };
 export type Message = LegacyMessage | PortfolioMessage;
+const reminderRouteDetails = ['REPLY_WINDOW_EXPIRED', 'REPLY_RIGHTS_MISSING', 'SEND_REFUSED', 'UNAVAILABLE'] as const;
 export type ReminderTask = {
   id: string;
   kind: 'DATE_QUESTION' | 'APPOINTMENT';
   reason: 'ROUTE_UNAVAILABLE';
+  route_detail: typeof reminderRouteDetails[number];
   conversation_id: string;
   client_id: string;
   question_outbox_id: string | null;
@@ -180,9 +182,9 @@ function parseReminderTasks(value: unknown): ReminderTask[] {
   const page = object(value, ['items']);
   if (!Array.isArray(page.items)) return invalid();
   return page.items.map(raw => {
-    const row = object(raw, ['id','kind','reason','conversation_id','client_id','question_outbox_id','appointment_id','assignee_user_account_id']);
+    const row = object(raw, ['id','kind','reason','route_detail','conversation_id','client_id','question_outbox_id','appointment_id','assignee_user_account_id']);
     if (!['id','conversation_id','client_id','assignee_user_account_id'].every(key => uuid(row[key])) ||
-        row.reason !== 'ROUTE_UNAVAILABLE') return invalid();
+        row.reason !== 'ROUTE_UNAVAILABLE' || !oneOf(row.route_detail, reminderRouteDetails)) return invalid();
     const question = row.kind === 'DATE_QUESTION' && uuid(row.question_outbox_id) && row.appointment_id === null;
     const appointment = row.kind === 'APPOINTMENT' && uuid(row.appointment_id) && row.question_outbox_id === null;
     if (!question && !appointment) return invalid();

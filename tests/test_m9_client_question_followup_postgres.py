@@ -396,6 +396,7 @@ async def test_m9_telegram_question_route(scheduling_pg, auth, case):
         if case == "closed":
             assert result["skip_reason"] == "ROUTE_UNAVAILABLE"
             assert len(tasks) == 1
+            assert tasks[0]["route_detail"] == "REPLY_WINDOW_EXPIRED"
             assert tasks[0]["id"] == str(target["id"])
             assert tasks[0]["question_outbox_id"] == str(delivery["outbox_id"])
             assert tasks[0]["conversation_id"] == str(target["conversation_id"])
@@ -537,12 +538,25 @@ async def test_m9_foreign_client_cannot_replace_answer_or_authorize_send(schedul
     )
 
 
-async def two_closed_tasks(h, auth):
+async def route_attempt(h, task_id):
+    return await scalar(
+        h,
+        """SELECT jsonb_build_object('job',j.status,'outcome',j.last_outcome,'error',j.last_error_code,
+          'outbox',b.id,'status',b.status,'attempt',b.attempt_id,'provider_message',b.provider_message_id)
+        FROM platform.messaging_jobs j LEFT JOIN app.outbox_events b
+          ON (b.workspace_id,b.id)=(j.workspace_id,j.outbox_id)
+        WHERE j.id=:id""",
+        id=task_id,
+    )
+
+
+async def two_closed_tasks(h, auth, case="closed"):
     from m8_payment_checkout_fixtures import accept_telegram_agreement
     from test_m9_appointment_reminder_postgres import (
         book,
         enable_policy,
         facts,
+        owner_review,
         reach_due,
         reminder,
     )
@@ -552,7 +566,7 @@ async def two_closed_tasks(h, auth):
         work = await setup_agreement(h, auth, enabled=False)
         await enable_policy(h)
         await enable(h)
-        booking, _, _, _, _ = await book(
+        booking, selection, _, _, _ = await book(
             h, work, transport, day=datetime.now(UTC).date() + timedelta(days=4)
         )
         appointment = await reminder(h, UUID(booking.appointment_id))
@@ -563,52 +577,116 @@ async def two_closed_tasks(h, auth):
             h, auth, headers(auth.client, session.json()["csrf_token"])
         )
         assert work.selection.conversation_id != asked.selection.conversation_id
-        worker, delivery, _ = await prepare_telegram_question(h, asked, transport)
+        worker, delivery, question_event = await prepare_telegram_question(h, asked, transport)
         await worker.execute(await claim_job(h, delivery["send_job_id"]))
         question = await goal(h, delivery["outbox_id"])
 
-        for recipient in (
-            UUID(work.selection.conversation_id),
-            UUID(asked.selection.conversation_id),
-        ):
+        conversations = (work.selection.conversation_id, asked.selection.conversation_id)
+        for recipient in conversations:
             await execute(
                 h,
-                """UPDATE app.conversations SET last_client_inbound_at=clock_timestamp()-interval '25 hours'
+                """UPDATE app.conversations SET last_client_inbound_at=clock_timestamp()-make_interval(mins=>:age)
                 WHERE id=:id""",
-                id=recipient,
+                id=UUID(recipient),
+                age=1500 if case == "closed" else 10,
             )
         initial = await facts(h, UUID(booking.appointment_id))
-        calls = (wire.probes, len(wire.sent))
-        async with fresh_worker(wire, provider) as restarted:
-            async with reach_due(h, appointment):
-                await restarted.execute(await claim_job(h, appointment["id"]))
+        wire.refuse_reminders = case == "refused"
+        wire.can_reply = case != "rights-missing"
+        sent = int(case == "refused")
+        attempts = {}
+        async with fresh_worker(wire, provider) as live:
+            before = (wire.probes, len(wire.sent))
+            async with reach_due(h, appointment, freeze_telegram=False):
+                await live.execute(await claim_job(h, appointment["id"]))
+            assert (wire.probes - before[0], len(wire.sent) - before[1]) == (1, sent)
+            attempts["appointment"] = await route_attempt(h, appointment["id"])
+
+            before = (wire.probes, len(wire.sent))
             async with reach(h, question):
-                await restarted.execute(await claim_job(h, question["id"]))
-            await drain(restarted)
-        assert (wire.probes - calls[0], len(wire.sent) - calls[1]) == (2, 0)
-        assert await facts(h, UUID(booking.appointment_id)) == initial and provider.requests == []
+                await live.execute(await claim_job(h, question["id"]))
+            assert (wire.probes - before[0], len(wire.sent) - before[1]) == (1, sent)
+            attempts["question"] = await route_attempt(h, question["id"])
+        assert wire.accepted_reminders == 0
+        for attempt in attempts.values():
+            assert attempt["job"] == "DEAD" and attempt["provider_message"] is None
+            if sent:
+                assert (attempt["status"], attempt["outcome"], attempt["error"]) == (
+                    "FAILED",
+                    "NOT_SENT_PERMANENT",
+                    "NOT_ALLOWED",
+                )
+                assert attempt["attempt"] and attempt["outbox"]
+            else:
+                assert attempt["outbox"] is None and attempt["outcome"] is None
+
+        review = await owner_review(h, UUID(booking.appointment_id))
+        assert (review["id"], review["reason"]) == (str(appointment["id"]), "ROUTE_UNAVAILABLE")
         tasks = (await owner_get(auth, TASKS))["items"]
-        assert tasks == (await owner_get(auth, TASKS))["items"]
-        assert {task["id"] for task in tasks} == {str(question["id"]), str(appointment["id"])}
-        assert {task["conversation_id"] for task in tasks} == {
-            work.selection.conversation_id,
-            asked.selection.conversation_id,
+        proofs = {
+            "appointment": appointment["id"],
+            "question": question["id"],
+            "attempts": attempts,
         }
-        assert (
-            next(task for task in tasks if task["kind"] == "APPOINTMENT")["appointment_id"]
-            == booking.appointment_id
-        )
         proof(
-            "two-closed-tasks", tasks=tasks, visit=initial, rights_calls=2, send_calls=0, payments=0
+            f"r1-{case}-before-restart", **proofs, tasks=tasks, rights_calls=2, send_calls=2 * sent
         )
+
+        calls = (wire.probes, len(wire.sent))
+        assert (await telegram_inbox(h, selection)).code == "DUPLICATE"
+        assert (await telegram_inbox(h, question_event)).code == "DUPLICATE"
+        async with fresh_worker(wire, provider) as restarted:
+            await drain(restarted)
+            assert await restarted.database.recover_expired() == 0
+        assert (wire.probes, len(wire.sent)) == calls
+        assert await route_attempt(h, appointment["id"]) == attempts["appointment"]
+        assert await route_attempt(h, question["id"]) == attempts["question"]
+        assert await owner_review(h, UUID(booking.appointment_id)) == review
+        assert await facts(h, UUID(booking.appointment_id)) == initial and provider.requests == []
+        assert tasks == (await owner_get(auth, TASKS))["items"]
+        proof(
+            f"r1-{case}-after-restart",
+            **proofs,
+            tasks=tasks,
+            visit=initial,
+            rights_calls=2,
+            send_calls=2 * sent,
+            accepted=0,
+            payments=0,
+        )
+        assert {task["id"] for task in tasks} == {str(question["id"]), str(appointment["id"])}
+        assert {task["conversation_id"] for task in tasks} == set(conversations)
+        detail = {
+            "closed": "REPLY_WINDOW_EXPIRED",
+            "rights-missing": "REPLY_RIGHTS_MISSING",
+            "refused": "SEND_REFUSED",
+        }[case]
+        assert {task["route_detail"] for task in tasks} == {detail}
+        by_kind = {task["kind"]: task for task in tasks}
+        assert by_kind["APPOINTMENT"]["appointment_id"] == booking.appointment_id
+        assert by_kind["APPOINTMENT"]["conversation_id"] == conversations[0]
+        assert by_kind["DATE_QUESTION"]["question_outbox_id"] == str(delivery["outbox_id"])
+        assert by_kind["DATE_QUESTION"]["conversation_id"] == conversations[1]
+        assert (await owner_get(auth, TASKS.replace(str(BA), str(BA2))))["items"] == []
+        if case == "rights-missing":
+            # A later rights observation must not rewrite this attempt's diagnosis.
+            await execute(
+                h,
+                "UPDATE platform.telegram_connection_state SET can_reply=true WHERE workspace_id=:ws",
+                ws=A,
+            )
+            assert tasks == (await owner_get(auth, TASKS))["items"]
+        async with reach(h, question, now=question["expires_at"], wake=False):
+            assert (await owner_get(auth, TASKS))["items"] == [by_kind["APPOINTMENT"]]
         return tasks
 
 
-async def test_m9_owner_lists_distinct_closed_question_and_appointment(scheduling_pg, auth):
-    await two_closed_tasks(scheduling_pg, auth)
+@pytest.mark.parametrize("case", ["closed", "rights-missing", "refused"])
+async def test_m9_owner_lists_distinct_closed_question_and_appointment(scheduling_pg, auth, case):
+    await two_closed_tasks(scheduling_pg, auth, case)
 
 
-@pytest.mark.parametrize("outcome", ["sent", "unknown"])
+@pytest.mark.parametrize("outcome", ["sent", "unknown", "refused"])
 async def test_m9_upgrades_populated_0046_without_replaying_reminders(scheduling_pg, auth, outcome):
     from generic_pg_schema import assert_current_schema, assert_schema
     from test_m2_1_schema_postgres import _migrate
@@ -625,8 +703,10 @@ async def test_m9_upgrades_populated_0046_without_replaying_reminders(scheduling
         appointment = UUID(booking.appointment_id)
         goal_before = await reminder(h, appointment)
         wire.lost_ack = outcome == "unknown"
+        wire.refuse_reminders = outcome == "refused"
         saved = await complete_reminder(h, work, goal_before, wire, provider)
-        assert saved["delivery"] == outcome.upper()
+        assert saved["delivery"] == ("FAILED" if outcome == "refused" else outcome.upper())
+        original_attempt = await route_attempt(h, goal_before["id"])
         before = await facts(h, appointment)
         async with h.migrator.connect() as conn:
             await assert_schema(conn, "0046", "appointment_reminder_policy_schema_profile")
@@ -641,14 +721,26 @@ async def test_m9_upgrades_populated_0046_without_replaying_reminders(scheduling
         assert await restarted.database.recover_expired() == 0
     assert (wire.probes, len(wire.sent)) == calls and provider.requests == []
     assert await reminder(h, appointment) == saved
+    assert await route_attempt(h, goal_before["id"]) == original_attempt
     assert await facts(h, appointment) == before
     assert await scalar(h, "SELECT count(*) FROM platform.client_question_followups") == 0
+    tasks = (await owner_get(auth, TASKS))["items"]
+    if outcome == "refused":
+        assert len(tasks) == 1
+        assert (tasks[0]["id"], tasks[0]["reason"], tasks[0]["route_detail"]) == (
+            str(saved["id"]),
+            "ROUTE_UNAVAILABLE",
+            "SEND_REFUSED",
+        )
+    else:
+        assert tasks == []
     proof(
         "upgrade-populated-0046",
         delivery=saved["delivery"],
         goal=saved["id"],
         appointment=appointment,
         outbox=saved["outbox_id"],
+        tasks=tasks,
         new_rights_calls=0,
         sends_after_restart=0,
     )

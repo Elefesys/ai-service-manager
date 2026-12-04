@@ -4,6 +4,12 @@ import type {ReminderTask} from './messaging-api';
 import type {BusinessScope} from './owner-calendar-api';
 
 type Reading = {items: ReminderTask[]} | {error: string} | null;
+const routeMessages: Record<ReminderTask['route_detail'], string> = {
+  REPLY_WINDOW_EXPIRED: 'Окно ответа в Telegram закрыто. Дождитесь нового сообщения клиента.',
+  REPLY_RIGHTS_MISSING: 'У бизнес-подключения Telegram нет права ответа. Проверьте разрешение на ответы в настройках подключения.',
+  SEND_REFUSED: 'Telegram отклонил отправку. Причина отказа неизвестна.',
+  UNAVAILABLE: 'Отправка недоступна. Проверьте бизнес-подключение Telegram.',
+};
 
 export function ReminderTasks({scope, actor, expired, open}: {
   scope: BusinessScope;
@@ -40,7 +46,7 @@ export function ReminderTasks({scope, actor, expired, open}: {
       {reading.items.map(task => <li className="calendar-row" key={task.id} data-testid={`reminder-task-${task.id}`}>
         <div>
           <strong>{task.kind === 'APPOINTMENT' ? 'Напоминание о визите' : 'Уточнение даты'}</strong>
-          <p>Окно ответа в Telegram закрыто. Дождитесь нового сообщения клиента.</p>
+          <p>{routeMessages[task.route_detail]}</p>
         </div>
         <a href={`#conversation-${task.conversation_id}`}
           onClick={event => {

@@ -57,6 +57,9 @@ class ReminderTask(StrictModel):
     id: CanonicalUUID
     kind: Literal["DATE_QUESTION", "APPOINTMENT"]
     reason: Literal["ROUTE_UNAVAILABLE"]
+    route_detail: Literal[
+        "REPLY_WINDOW_EXPIRED", "REPLY_RIGHTS_MISSING", "SEND_REFUSED", "UNAVAILABLE"
+    ]
     conversation_id: CanonicalUUID
     client_id: CanonicalUUID
     question_outbox_id: CanonicalUUID | None

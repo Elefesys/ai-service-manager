@@ -2106,7 +2106,7 @@ def native_source_profile():
     profile = runner.source_catalog(ROOT, "0047")
     schema_inventory("0047", profile["columns"])
     require(
-        len(profile["functions"]) == 534 and sum(map(len, profile["columns"].values())) == 1652,
+        len(profile["functions"]) == 535 and sum(map(len, profile["columns"].values())) == 1654,
         "NATIVE_PROFILE_INVENTORY",
     )
     return profile

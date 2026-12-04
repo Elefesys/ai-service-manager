@@ -13318,12 +13318,23 @@
             "const": "ROUTE_UNAVAILABLE",
             "title": "Reason",
             "type": "string"
+          },
+          "route_detail": {
+            "enum": [
+              "REPLY_WINDOW_EXPIRED",
+              "REPLY_RIGHTS_MISSING",
+              "SEND_REFUSED",
+              "UNAVAILABLE"
+            ],
+            "title": "Route Detail",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "kind",
           "reason",
+          "route_detail",
           "conversation_id",
           "client_id",
           "question_outbox_id",
