@@ -812,6 +812,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0043", "fiscal_receipt_schema_profile"),
         ("0044", "payment_review_schema_profile"),
         ("0045", "appointment_reminder_schema_profile"),
+        ("0046", "appointment_reminder_policy_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -874,6 +875,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0043", "fiscal_receipt_schema_profile", 508, 507),
         ("0044", "payment_review_schema_profile", 509, 508),
         ("0045", "appointment_reminder_schema_profile", 518, 517),
+        ("0046", "appointment_reminder_policy_schema_profile", 522, 521),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -908,7 +910,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.appointment_reminder_schema_profile()"
+    profile_name = "platform.appointment_reminder_policy_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3863,6 +3865,10 @@ SCHEDULING_PROOF_PATHS = {
         "backend/src/asm/messaging/worker.py",
         "tests/test_m9_appointment_reminder_postgres.py",
     },
+    "appointment_reminder_policy": {
+        "backend/src/asm/messaging/worker.py",
+        "tests/test_m9_appointment_reminder_policy_postgres.py",
+    },
     "holds": HOLD_PROOF_PATHS,
     "appointments": APPOINTMENT_PROOF_PATHS,
     "reschedule": {
@@ -3874,8 +3880,8 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature == "appointment_reminder":
-        return "M9_APPOINTMENT_REMINDER"
+    if feature in {"appointment_reminder", "appointment_reminder_policy"}:
+        return "M9_" + feature.upper()
     if feature in {
         "payment_obligation",
         "payment_checkout",
@@ -3957,8 +3963,11 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         branch="c1/m7-unrelated" if damage == "branch" else branch,
         wrong_base=damage == "base",
     )
-    if feature == "appointment_reminder" and route == "same-repository-pr-merge":
-        number = 42 if damage == "pr_number" else carrier.M9_APPOINTMENT_REMINDER_PR
+    if (
+        feature in {"appointment_reminder", "appointment_reminder_policy"}
+        and route == "same-repository-pr-merge"
+    ):
+        number = 42 if damage == "pr_number" else getattr(carrier, prefix + "_PR")
         r["payload"]["number"] = r["payload"]["pull_request"]["number"] = number
         monkeypatch.setenv("GITHUB_REF", f"refs/pull/{number}/merge")
     if damage in {"merge_tree", "single_parent"}:
@@ -3999,6 +4008,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("fiscal_receipts", "0043"),
         ("payment_fiscal_ui", "0044"),
         ("appointment_reminder", "0045"),
+        ("appointment_reminder_policy", "0046"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4204,18 +4214,22 @@ def test_m8_payment_slices_refuse_ineligible_source(
         ("main-push", "merge_tree", "M9_APPOINTMENT_REMINDER_MERGE_TREE"),
     ],
 )
+@pytest.mark.parametrize(
+    "feature,revision", [("appointment_reminder", "0045"), ("appointment_reminder_policy", "0046")]
+)
 def test_m9_appointment_reminder_refuses_ineligible_source(
-    r11_event, monkeypatch, route, damage, reason
+    r11_event, monkeypatch, route, damage, reason, feature, revision
 ):
     prepare_slice_event(
         r11_event,
         monkeypatch,
         route,
-        "appointment_reminder",
-        "0045",
+        feature,
+        revision,
         protected=damage == "protected",
         damage=damage,
     )
+    reason = reason.replace("M9_APPOINTMENT_REMINDER", slice_prefix(feature))
     with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
         r11_event["run"]()
     assert not r11_event["boundary"]

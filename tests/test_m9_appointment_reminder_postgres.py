@@ -71,6 +71,7 @@ class TelegramWire:
         self.lost_ack = False
         self.before_probe = None
         self.can_reply = True
+        self.connections = {EXTERNAL}
 
     @property
     def reminders(self):
@@ -80,13 +81,16 @@ class TelegramWire:
         assert not worker_active()
         method = request.url.path.rsplit("/", 1)[-1]
         body = json.loads(request.content)
-        assert body["business_connection_id"] == EXTERNAL
+        connection_id = body["business_connection_id"]
+        assert connection_id in self.connections
         if method == "getBusinessConnection":
             self.probes += 1
             if self.before_probe is not None:
                 before_probe, self.before_probe = self.before_probe, None
                 await before_probe()
-            return connection(reply=self.can_reply)
+            observation = connection(reply=self.can_reply).json()
+            observation["result"]["id"] = connection_id
+            return httpx.Response(200, json=observation)
         assert method == "sendMessage"
         self.sent.append(body)
         if self.lost_ack and body["text"].startswith(PREFIX):
@@ -100,7 +104,7 @@ class TelegramWire:
                 "result": {
                     "message_id": 99000 + len(self.sent),
                     "chat": {"id": int(body["chat_id"]), "type": "private"},
-                    "business_connection_id": EXTERNAL,
+                    "business_connection_id": connection_id,
                 },
             },
         )
@@ -111,10 +115,43 @@ async def execute(h, sql, **params):
         return (await conn.execute(text(sql), params)).rowcount
 
 
-async def setup_agreement(h, auth, *, enabled):
-    token = await sign_in(auth)
-    await publish(h, booking_contract("NONE"))
-    work = await accept_telegram_agreement(h, auth, token)
+async def enable_policy(
+    h,
+    *,
+    workspace=A,
+    business=BA,
+    actor=UA,
+    zone=ZONE,
+    quiet=(0, 0),
+    interval=60,
+    lead=30,
+    late=10,
+    legacy=False,
+):
+    settings = (
+        ""
+        if legacy
+        else ",policy_timezone,quiet_start_minute,quiet_end_minute,min_interval_minutes"
+    )
+    values = "" if legacy else ",:zone,:quiet_start,:quiet_end,:interval"
+    await execute(
+        h,
+        f"""INSERT INTO platform.appointment_reminder_policies(
+          workspace_id,business_id,revision,enabled,lead_minutes,late_minutes,owner_user_account_id{settings})
+          VALUES(:workspace,:business,1,true,:lead,:late,:actor{values})""",
+        workspace=workspace,
+        business=business,
+        actor=actor,
+        lead=lead,
+        late=late,
+        zone=zone.key,
+        quiet_start=quiet[0],
+        quiet_end=quiet[1],
+        interval=interval,
+    )
+
+
+async def configure_calendar(auth, token, work, *, start_minute=945, horizon=14, step=15):
     preview = await owner_get(auth, work.preview_url())
     schedule = await owner_post(
         auth,
@@ -124,7 +161,10 @@ async def setup_agreement(h, auth, *, enabled):
             "action": "schedule",
             "timezone": ZONE.key,
             "expected_version": preview["schedule_version"],
-            "week": [{"weekday": idx, "start_minute": 945, "end_minute": 1200} for idx in range(7)],
+            "week": [
+                {"weekday": idx, "start_minute": start_minute, "end_minute": 1200}
+                for idx in range(7)
+            ],
         },
     )
     await owner_post(
@@ -134,30 +174,35 @@ async def setup_agreement(h, auth, *, enabled):
         POLICY
         | {
             "buffer_before_minutes": 15,
+            "horizon_days": horizon,
+            "step_minutes": step,
             "expected_version": schedule["schedule_version"],
         },
     )
+
+
+async def new_agreement(h, auth):
+    token = await sign_in(auth)
+    await publish(h, booking_contract("NONE"))
+    return token, await accept_telegram_agreement(h, auth, token)
+
+
+async def setup_agreement(h, auth, *, enabled, start_minute=945, horizon=14, step=15):
+    token, work = await new_agreement(h, auth)
+    await configure_calendar(
+        auth, token, work, start_minute=start_minute, horizon=horizon, step=step
+    )
     if enabled:
-        await execute(
-            h,
-            """INSERT INTO platform.appointment_reminder_policies(
-          workspace_id,business_id,revision,enabled,lead_minutes,late_minutes,owner_user_account_id)
-          VALUES(:workspace,:business,1,true,30,10,:actor)""",
-            workspace=A,
-            business=BA,
-            actor=UA,
-        )
+        await enable_policy(h)
     return work
 
 
-async def book(h, work, transport):
+async def book(h, work, transport, *, time="16:00", day=None, key="m9-available"):
     conversation = UUID(work.selection.conversation_id)
-    day = datetime.now(ZONE).date() + timedelta(days=1)
-    offered = await offer(h, work, day, "m9-available")
+    day = day or (datetime.now(ZONE).date() + timedelta(days=1))
+    offered = await offer(h, work, day, key)
     option = next(
-        opt
-        for opt in offered.options
-        if opt.visit_start.astimezone(ZONE).strftime("%H:%M") == "16:00"
+        opt for opt in offered.options if opt.visit_start.astimezone(ZONE).strftime("%H:%M") == time
     )
     inbound = tg_reply(h, f"Выбираю окно на {option.visit_start.astimezone(ZONE):%d.%m %H:%M}")
     receipt = await telegram_inbox(h, inbound)
@@ -226,7 +271,7 @@ async def drain(worker):
             pass
 
 
-async def facts(h, appointment):
+async def facts(h, appointment, *, paid=False):
     (row,) = await query(
         h,
         """SELECT a.id,a.status,a.visit_start,a.visit_end,a.allocation_id,
@@ -241,7 +286,7 @@ async def facts(h, appointment):
       WHERE a.id=:appointment""",
         appointment=appointment,
     )
-    assert all(
+    assert paid or all(
         row[field] == 0
         for field in (
             "obligations",
@@ -270,10 +315,10 @@ async def reminder(h, appointment):
 
 
 @asynccontextmanager
-async def reach_due(h, planned):
+async def reach_due(h, planned, *, at=None, extra=(), ready=True):
     # Freeze the reminder and Telegram rights checks at the same due_at.
     # Preserve the actual window predicate and same-transaction observation.
-    instant = planned["due_at"].astimezone(UTC).isoformat()
+    instant = (at or planned["due_at"]).astimezone(UTC).isoformat()
     signatures = {
         "platform.appointment_reminder_now()": 1,
         "platform.telegram_save_observation(uuid,uuid,bigint,bigint,jsonb)": 1,
@@ -292,12 +337,14 @@ async def reach_due(h, planned):
             originals.append(sql)
             await conn.execute(text(sql.replace("clock_timestamp()", f"'{instant}'::timestamptz")))
         # Claiming and lease recovery continue to use PostgreSQL's real clock.
-        ready = await conn.execute(
-            text("""UPDATE platform.messaging_jobs SET available_at=clock_timestamp()
-            WHERE id=:job AND status='READY'"""),
-            {"job": planned["id"]},
-        )
-        assert ready.rowcount == 1
+        if ready:
+            for goal in (planned, *extra):
+                result = await conn.execute(
+                    text("""UPDATE platform.messaging_jobs SET available_at=clock_timestamp()
+                    WHERE id=:job AND status='READY'"""),
+                    {"job": goal["id"]},
+                )
+                assert result.rowcount == 1
     try:
         yield
     finally:
@@ -319,7 +366,7 @@ async def fresh_worker(wire, provider, *, barrier=None, via_factory=False):
         adapter = ControlledAdapter(environment="TEST", barrier=barrier)
         if via_factory:
             worker, _ = application(
-                SimpleNamespace(kernel=database, schema_revision="0045"),
+                SimpleNamespace(kernel=database, schema_revision="0046"),
                 adapter=adapter,
                 telegram=transport,
             )
@@ -673,14 +720,14 @@ async def test_m9_upgrade_preserves_existing_appointment_with_reminders_off(sche
             appt = UUID(booked.appointment_id)
             before = await facts(h, appt)
         finally:
-            await _migrate("upgrade", "0045")
+            await _migrate("upgrade", "0046")
         assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
         assert await facts(h, appt) == before
         assert await scalar(h, "SELECT count(*) FROM platform.appointment_reminders") == 0
         assert await h.kernel.claim_job("m9-after-upgrade") is None
         assert not wire.reminders
         evidence(
-            "0044-to-0045",
+            "0044-to-0046",
             appointment=appt,
             allocation=before["allocation_id"],
             hold=before["hold_id"],

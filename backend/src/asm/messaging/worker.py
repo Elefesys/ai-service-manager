@@ -332,19 +332,20 @@ class Worker:
             )
             probe = None
         elif claim.kind == "SEND_APPOINTMENT_REMINDER":
-            reminder_probe = None
-            reminder_observation = None
-            if transport is not None:
+            if transport is None:
+                permit = await self.database.begin_appointment_reminder(claim, None, None)
+            else:
                 reminder_probe = await self.database.appointment_reminder_probe(claim)
-                if reminder_probe is not None:
-                    reminder_observation = await transport.observe(
-                        reminder_probe.bot_identity,
-                        reminder_probe.external_connection_id,
-                        reminder_probe.owner_user_id,
-                    )
-            permit = await self.database.begin_appointment_reminder(
-                claim, reminder_probe, reminder_observation
-            )
+                if reminder_probe is None:
+                    return  # the database deferred or closed the job before the rights probe
+                reminder_observation = await transport.observe(
+                    reminder_probe.bot_identity,
+                    reminder_probe.external_connection_id,
+                    reminder_probe.owner_user_id,
+                )
+                permit = await self.database.begin_appointment_reminder(
+                    claim, reminder_probe, reminder_observation
+                )
             probe = None
         elif claim.kind == "SEND_PAID_HOLD_CONFIRMATION":
             confirmation_probe = await self.database.paid_hold_send_probe(claim)
