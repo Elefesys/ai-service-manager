@@ -612,3 +612,89 @@ async def test_upgrade_preserves_existing_approvals_without_enrolling_old_waits(
         new_marks=0,
         client_calls=adapter.calls,
     )
+
+
+async def test_m6_remains_open_across_earlier_m3_expiry(approval_pg, auth):
+    h = approval_pg
+    cid, token, flower, bird, *_ = await prepare_works(h, auth, linked=True)
+    goal = await wait(h, flower)
+    escalation = goal["escalation_id"]
+    before = await effects(h)
+    adapter = NoDelivery()
+    async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+        for step, column in (("REMIND_1", "due_at"), ("EXPIRE", "expires_at")):
+            instant = await scalar(
+                h, f"SELECT {column} FROM app.escalations WHERE id=:i", i=escalation
+            )
+            await set_clock(instant.astimezone(UTC))
+            await execute_m3_step(h, worker, await m3_job(h, escalation, step))
+    assert (
+        await scalar(h, "SELECT status FROM app.escalations WHERE id=:i", i=escalation) == "EXPIRED"
+    )
+    assert instant.astimezone(UTC) < time(flower["expires_at"])
+    await control(h, cid, "TAKEOVER")
+    card = await read_card(auth, flower)
+    assert card["can_resolve"] and card["decision"] is None
+    assert card["expires_at"] == flower["expires_at"]
+    assert len(card["wait_reminders"]) == 1 and (await wait(h, flower))["job_id"] is None
+    assert await read_card(auth, bird) == bird
+    assert await effects(h) == before and not adapter.calls
+    instant_after = instant + timedelta(minutes=1)
+    async with at(h, instant_after, "platform.approval_owner_decide(uuid,uuid,uuid,uuid,jsonb)"):
+        final = await owner_post(auth, approval_path(flower), token, CONFIRM)
+    assert final["status"] == "APPROVED" and final["wait_reminders"] == card["wait_reminders"]
+    report(
+        "m3-expired-m6-open",
+        escalation=escalation,
+        m3_expires=instant,
+        approval=card["approval_id"],
+        m6_expires=card["expires_at"],
+        human_decision=final["decision"]["decision_id"],
+        marks=1,
+        client_calls=0,
+    )
+
+
+async def test_restart_recovers_claim_after_rollback(approval_pg, auth):
+    h = approval_pg
+    cid, _, flower, bird, *_ = await prepare_works(h, auth)
+    await control(h, cid, "TAKEOVER")
+    goal = await wait(h, flower)
+    await ready(h, goal["job_id"])
+    before = await effects(h)
+    adapter = NoDelivery()
+
+    async def crash(stage):
+        if stage == "owner_decision_wait_before_commit":
+            raise RuntimeError("TEST stop within the SQL transaction")
+
+    async with at(h, goal["due_at"]), restarted(adapter, barrier=crash) as worker:
+        with pytest.raises(RuntimeError, match="TEST stop"):
+            await worker.execute(await claim_job(h, goal["job_id"]))
+    rolled_back = await wait(h, flower)
+    assert rolled_back["status"] == "RUNNING" and rolled_back["reminded_at"] is None
+    assert (
+        await sql(
+            h,
+            "UPDATE platform.messaging_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id AND status='RUNNING'",
+            id=goal["job_id"],
+        )
+        == 1
+    )
+    async with at(h, goal["due_at"]), restarted(adapter) as worker:
+        assert await worker.database.recover_expired() == 1
+        await ready(h, goal["job_id"])
+        await worker.execute(await claim_job(h, goal["job_id"]))
+    async with restarted(adapter) as worker:
+        assert await worker.database.recover_expired() == 0
+        assert not await worker.run_once()
+    final = await read_card(auth, flower)
+    assert len(final["wait_reminders"]) == 1 and await read_card(auth, bird) == bird
+    assert await effects(h) == before and not adapter.calls
+    report(
+        "rollback-restart",
+        approval=flower["approval_id"],
+        job=goal["job_id"],
+        marks=[0, 0, 1, 1],
+        client_calls=0,
+    )
