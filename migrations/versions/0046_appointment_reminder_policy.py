@@ -11,7 +11,7 @@ branch_labels = None
 depends_on = None
 
 PROFILE = "platform.appointment_reminder_policy_schema_profile()"
-NONFUNCTION = "5d78f89acf64bf8877c84c9a0a5a7c07ebb3f06c1c87f65eb92689721c602051"
+NONFUNCTION = "2680a8657d9fbe937a1134ecf2a2ebfc11b08ae3f9823be6161520b0b5e23090"
 QUIET = "platform.appointment_reminder_quiet(text,integer,integer,timestamptz)"
 RELEASE = "platform.appointment_reminder_release(platform.messaging_jobs,timestamptz)"
 REJECT = "platform.appointment_reminder_reject(platform.messaging_jobs,platform.appointment_reminders,text,timestamptz)"
@@ -248,7 +248,7 @@ def upgrade():
         num_nonnulls(policy_timezone,quiet_start_minute,quiet_end_minute,min_interval_minutes)=0 OR
         (num_nonnulls(policy_timezone,quiet_start_minute,quiet_end_minute,min_interval_minutes)=4 AND
          (policy_timezone='UTC' OR policy_timezone ~ '^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$') AND
-         timezone(policy_timezone,'2000-01-01 00:00:00+00'::timestamptz) IS NOT NULL AND
+         timezone(policy_timezone,make_timestamptz(2000,1,1,0,0,0,'UTC')) IS NOT NULL AND
          quiet_start_minute BETWEEN 0 AND 1439 AND quiet_end_minute BETWEEN 0 AND 1439 AND
          min_interval_minutes BETWEEN 1 AND 10080))""")
     op.execute(f"""ALTER TABLE {prior.INTENTS}
