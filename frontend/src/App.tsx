@@ -10,6 +10,7 @@ import { OwnerCalendar } from './OwnerCalendar';
 import { EscalationsPanel } from './EscalationsPanel';
 import { PaymentReconciliationReview } from './PaymentReconciliationReview';
 import { FiscalReceiptTasks } from './FiscalReceiptTasks';
+import { ReminderTasks } from './ReminderTasks';
 import { PaymentReturn } from './PaymentReturn';
 import type { ApprovalSelection, EscalationContext } from './escalation-api';
 
@@ -34,6 +35,7 @@ function Console() {
   const [selected, setSelected] = useState<Business | null>(null);
   const selectedId = selected?.id;
   const businessScope = useMemo(() => selectedId ? {workspace, business: selectedId} : null, [workspace, selectedId]);
+  const [reminderTarget, setReminderTarget] = useState<{workspace: string; business: string; conversation: string} | null>(null);
   const [recheckingBusiness, setRecheckingBusiness] = useState(false);
   const [ownerDecision, setOwnerDecision] = useState<EscalationContext | null>(null);
   const [commercialApproval,setCommercialApproval] = useState<ApprovalSelection|null>(null);
@@ -65,6 +67,7 @@ function Console() {
     setDeniedOwner(null);
     setRecheckingBusiness(false);
     setOwnerDecision(null);
+    setReminderTarget(null);
     setCommercialApproval(null);
     setCommercialDecision(null);
   }, []);
@@ -187,6 +190,7 @@ function Console() {
   }
   async function selectBusiness(id: string) {
     if (!session || !workspace) return;
+    setReminderTarget(null);
     const owner = ++businessGeneration.current;
     const c = new AbortController();
     businessControllers.current.add(c);
@@ -207,6 +211,8 @@ function Console() {
     {phase === 'authenticated' && ownerBlocked && <section className="panel alert" role="alert"><h2>Нет доступа к данным владельца</h2><p>Подписка, Audit, переписка, изображения и запросы владельцу скрыты до проверки сессии.</p><button onClick={() => void checkSession(true)}>Проверить доступ заново</button></section>}
     {businessScope && ownerSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER') &&
       <Fragment key={`${workspace}/${selectedId}`}>
+        <ReminderTasks scope={businessScope} actor={ownerSession.user_account_id} expired={expireCalendarSession}
+          open={conversation => setReminderTarget({workspace, business: businessScope.business, conversation})}/>
         <FiscalReceiptTasks scope={businessScope} expired={expireCalendarSession} csrf={ownerSession.csrf_token}/>
         <PaymentReconciliationReview scope={businessScope} expired={expireCalendarSession} csrf={ownerSession.csrf_token}/>
         <OwnerCalendar scope={businessScope} csrf={ownerSession.csrf_token} expired={expireCalendarSession}/>
@@ -215,7 +221,7 @@ function Console() {
     <BillingPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
     <EscalationsPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} accepted={setOwnerDecision} approval={commercialApproval?.workspace===workspace?commercialApproval:null} approvalChanged={setCommercialDecision} />
     <DurationCasesPanel session={ownerSession} scope={selected?{workspace,business:selected.id}:null} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} />
-    <MessagingPanel portfolio={(context,canAnalyse,refresh,openMessage)=><><IntakePanel approvalOpened={setCommercialApproval} approvalChanged={commercialDecision} refresh={refresh} openMessage={openMessage} session={ownerSession} scope={context?{workspace,business:context.business_id,conversation:context.conversation_id,client:context.client_id}:null} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} /><ReferencePortfolio session={ownerSession} workspace={workspace} context={context} canAnalyse={canAnalyse} refresh={refresh} recover={()=>void checkSession(true)} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner}/></>} session={ownerSession} workspace={workspace} ownerDecision={ownerDecision} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
+    <MessagingPanel reminderTarget={reminderTarget?.workspace === workspace && reminderTarget.business === selectedId ? reminderTarget : null} portfolio={(context,canAnalyse,refresh,openMessage)=><><IntakePanel approvalOpened={setCommercialApproval} approvalChanged={commercialDecision} refresh={refresh} openMessage={openMessage} session={ownerSession} scope={context?{workspace,business:context.business_id,conversation:context.conversation_id,client:context.client_id}:null} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} /><ReferencePortfolio session={ownerSession} workspace={workspace} context={context} canAnalyse={canAnalyse} refresh={refresh} recover={()=>void checkSession(true)} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner}/></>} session={ownerSession} workspace={workspace} ownerDecision={ownerDecision} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
     </div>
   </Shell>;
 }

@@ -484,7 +484,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     holds = catalog.source_catalog(catalog.ROOT, "0033")
     appointments = catalog.source_catalog(catalog.ROOT, "0034")
     obligation = catalog.source_catalog(catalog.ROOT, "0038")
-    current = catalog.source_catalog(catalog.ROOT, "0046")
+    current = catalog.source_catalog(catalog.ROOT, "0047")
     assert (len(request["functions"]), len(request["columns"])) == (331, 75)
     assert (len(intake["functions"]), len(intake["columns"])) == (318, 73)
     assert (len(v7_repair["functions"]), len(v7_repair["columns"])) == (321, 73)
@@ -507,7 +507,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         416,
         430,
         434,
-        522,
+        535,
     )
     assert (
         len(old["columns"]),
@@ -519,7 +519,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         len(holds["columns"]),
         len(appointments["columns"]),
         len(current["columns"]),
-    ) == (45, 47, 49, 59, 86, 91, 96, 97, 116)
+    ) == (45, 47, 49, 59, 86, 91, 96, 97, 118)
     assert (
         current["functions"]["platform.intake_schema_profile()"]
         == intake["functions"]["platform.intake_schema_profile()"]
@@ -583,11 +583,11 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         "tables": 101,
         "result": "PASS",
     }
-    body = current["functions"]["platform.appointment_reminder_policy_schema_profile()"]["body"]
+    body = current["functions"]["platform.client_question_followup_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": 521,
-        "tables": 116,
+        "other_functions": 534,
+        "tables": 118,
         "result": "PASS",
     }
     assert (

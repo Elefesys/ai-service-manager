@@ -294,7 +294,11 @@ class Worker:
         # If start commit ACK is lost, no permit reaches this code: recovery
         # conservatively marks the durable DISPATCHING attempt UNKNOWN.
         transport = self.telegram
-        if claim.kind == "SEND_APPOINTMENT_REMINDER" and transport is None and self.ai is not None:
+        if (
+            claim.kind in ("SEND_APPOINTMENT_REMINDER", "SEND_CLIENT_QUESTION_FOLLOWUP")
+            and transport is None
+            and self.ai is not None
+        ):
             transport = self.ai.telegram
         if (
             claim.kind
@@ -303,6 +307,7 @@ class Worker:
                 "SEND_QUOTE_TEXT",
                 "SEND_PAID_HOLD_CONFIRMATION",
                 "SEND_APPOINTMENT_REMINDER",
+                "SEND_CLIENT_QUESTION_FOLLOWUP",
             )
             and transport is not None
             and (not transport.synthetic_ai or transport.provider_runtime is not None)
@@ -346,6 +351,19 @@ class Worker:
                 permit = await self.database.begin_appointment_reminder(
                     claim, reminder_probe, reminder_observation
                 )
+            probe = None
+        elif claim.kind == "SEND_CLIENT_QUESTION_FOLLOWUP":
+            route = await self.database.client_question_probe(claim)
+            if route is None:
+                return
+            probe = route.probe
+            followup_observation = None
+            if probe is not None and transport is not None:
+                followup_observation = await transport.observe(
+                    probe.bot_identity, probe.external_connection_id, probe.owner_user_id
+                )
+            await self.database.checkpoint("client_question_before_permit")
+            permit = await self.database.begin_client_question(claim, probe, followup_observation)
             probe = None
         elif claim.kind == "SEND_PAID_HOLD_CONFIRMATION":
             confirmation_probe = await self.database.paid_hold_send_probe(claim)

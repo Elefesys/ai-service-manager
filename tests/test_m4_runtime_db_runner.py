@@ -813,6 +813,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0044", "payment_review_schema_profile"),
         ("0045", "appointment_reminder_schema_profile"),
         ("0046", "appointment_reminder_policy_schema_profile"),
+        ("0047", "client_question_followup_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -876,6 +877,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0044", "payment_review_schema_profile", 509, 508),
         ("0045", "appointment_reminder_schema_profile", 518, 517),
         ("0046", "appointment_reminder_policy_schema_profile", 522, 521),
+        ("0047", "client_question_followup_schema_profile", 535, 534),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -910,7 +912,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.appointment_reminder_policy_schema_profile()"
+    profile_name = "platform.client_question_followup_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3880,7 +3882,11 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature in {"appointment_reminder", "appointment_reminder_policy"}:
+    if feature in {
+        "appointment_reminder",
+        "appointment_reminder_policy",
+        "client_question_followup",
+    }:
         return "M9_" + feature.upper()
     if feature in {
         "payment_obligation",
@@ -3924,6 +3930,25 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         prefix + "_ASSIGNMENT_TREE",
         "f" * 40 if damage == "assignment_tree" else assignment_tree,
     )
+    if feature == "client_question_followup":
+        parent = f.git("rev-parse", "HEAD")
+        path = "docs/tasks/M9_HANDOFF.md"
+        (f.root / path).write_text("C0 clarification\n")
+        if damage == "clarification_paths":
+            (f.root / "README.md").write_text("extra clarification file\n")
+        f.git("add", ".")
+        f.git("commit", "-qm", "clarify slice")
+        amendment = {
+            "sha": f.git("rev-parse", "HEAD"),
+            "tree": f.git("rev-parse", "HEAD^{tree}"),
+            "parent": parent,
+            "paths": [path],
+        }
+        if damage == "clarification_tree":
+            amendment["tree"] = "f" * 40
+        if damage == "clarification_parent":
+            amendment["parent"] = r["source"]
+        monkeypatch.setattr(carrier, "M9_CLIENT_QUESTION_FOLLOWUP_CLARIFICATION", amendment)
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
     elif migration_path is not None:
@@ -3964,7 +3989,8 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         wrong_base=damage == "base",
     )
     if (
-        feature in {"appointment_reminder", "appointment_reminder_policy"}
+        feature
+        in {"appointment_reminder", "appointment_reminder_policy", "client_question_followup"}
         and route == "same-repository-pr-merge"
     ):
         number = 42 if damage == "pr_number" else getattr(carrier, prefix + "_PR")
@@ -4009,6 +4035,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("payment_fiscal_ui", "0044"),
         ("appointment_reminder", "0045"),
         ("appointment_reminder_policy", "0046"),
+        ("client_question_followup", "0047"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4234,6 +4261,54 @@ def test_m9_appointment_reminder_refuses_ineligible_source(
         r11_event["run"]()
     assert not r11_event["boundary"]
     assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        ("clarification_parent", "CLARIFICATION_IDENTITY"),
+        ("clarification_tree", "CLARIFICATION_IDENTITY"),
+        ("clarification_paths", "CLARIFICATION_WRITE_SET"),
+        ("extra_file", "WRITE_SET"),
+        ("merge_tree", "MERGE_TREE"),
+        ("single_parent", "MERGE_PARENTS"),
+    ],
+)
+def test_m9_followup_refuses_wrong_clarification_or_merge(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event, monkeypatch, route, "client_question_followup", "0047", damage=damage
+    )
+    code = (
+        "EVENT_PR_PARENT_COUNT"
+        if damage == "single_parent" and route == "same-repository-pr-merge"
+        else f"M9_CLIENT_QUESTION_FOLLOWUP_{reason}"
+    )
+    with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{code}$"):
+        r11_event["run"]()
+    assert not r11_event["boundary"]
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [("base", "EVENT"), ("pr_number", "PR_NUMBER"), ("protected", "WRITE_SET")],
+)
+def test_m9_followup_refuses_wrong_pr(r11_event, monkeypatch, damage, reason):
+    prepare_slice_event(
+        r11_event,
+        monkeypatch,
+        "same-repository-pr-merge",
+        "client_question_followup",
+        "0047",
+        damage=damage,
+        protected=damage == "protected",
+    )
+    with pytest.raises(carrier.Refusal, match=f"^M9_CLIENT_QUESTION_FOLLOWUP_{reason}$"):
+        r11_event["run"]()
+    assert not r11_event["boundary"]
 
 
 @pytest.mark.parametrize("damage", ["product", "applied_schema", "new_schema"])

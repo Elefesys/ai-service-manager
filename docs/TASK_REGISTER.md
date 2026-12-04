@@ -2,9 +2,15 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.1B IN_PROGRESS · напоминание после переноса и отмены · 2026-12-04
+## CURRENT — M9.2A IN_PROGRESS · переспрос клиенту и задача мастеру · 2026-12-04
 
-Ведущий C2, команды календаря — C1, доставка — C3. База `main` `7163d8f82b27a1aea3012a89970c5de5b163c3ab`, ветка `c2/m9-1b-appointment-reminder-policy`, новая миграция `0046_appointment_reminder_policy.py` поверх `0045`. При отказе в переносе клиент получает одно напоминание о 10:00. При успешном переносе до отправки он получает одно напоминание о 12:00. [Поручение и критерии](tasks/M9_HANDOFF.md#m9-1b) · [Пути](tasks/M9_HANDOFF.md#m9-1b-paths).
+Ведущий C3, исходный вопрос и ответ — C1, кабинет — C5, проверка миграции — C2. База `main` `0fa6c5db8cd231f7a6334df193c18715ac9f2bed`, ветка `c3/m9-2a-client-question-followup`, миграция `0047_client_question_followups.py` поверх `0046`. При молчании клиент получает один уместный переспрос о дате. Ответ до разрешения отправки гасит переспрос. При закрытом окне по актуальному визиту мастер видит одну задачу с причиной и переходом в связанную работу. [Поручение и критерии](tasks/M9_HANDOFF.md#m9-2a) · [Пути](tasks/M9_HANDOFF.md#m9-2a-paths).
+
+## История — M9.1B INTEGRATED · напоминание после переноса и отмены · 2026-12-04
+
+[#84](https://github.com/Elefesys/ai-service-manager/pull/84) вошёл в `main` на `0fa6c5db8cd231f7a6334df193c18715ac9f2bed` с родителями `7163d8f82b27a1aea3012a89970c5de5b163c3ab` и `b99b6ab1ff9419e460b6ef3f0119aec71219c023`. Дерево `524641fdcb5f35d89877fafff79030671e060e64` совпало с принятым кандидатом. Отдельный `push/main` прошёл 12/12. В `m4-runtime-db` прошли 160/160, каталог `0046` сверён по 522 функциям и 116 таблицам. [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/84#pullrequestreview-6185470206) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/47294248000) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47294248000/artifacts/15821473172).
+
+Отказ в переносе, принятый перенос до отправки и отмена дали соответственно 1/0, 0/1 и 0/0 напоминаний на 10:00/12:00. После устаревшей проверки прав повтор на том же ID пережил простой до `expires_at`. При закрытом окне появилась одна задача, при потере ответа сохранился `UNKNOWN` без повторной отправки. [Сценарии M9.1B](tasks/M9_HANDOFF.md#m9-1b).
 
 ## История — M9.1A INTEGRATED · одно напоминание о подтверждённом визите · 2026-12-04
 

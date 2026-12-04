@@ -188,7 +188,7 @@ class SchedulingChat:
         self.h.intake_workers.append(self.worker)
         self.generated = 0
 
-    async def begin(self, value, *, occurred_at=None):
+    async def enqueue(self, value, *, occurred_at=None):
         if self.worker is None or self.generated == 4:
             await self.start()
         number = f"s8-{next(COUNTER)}"
@@ -201,6 +201,13 @@ class SchedulingChat:
         receipt = await self.h.kernel.ingest_event(
             self.wire.source(message.bot_identity), message, uuid4()
         )
+        return message, receipt
+
+    async def begin(self, value, *, occurred_at=None):
+        message, receipt = await self.enqueue(value, occurred_at=occurred_at)
+        return message, *await self.handle(receipt)
+
+    async def handle(self, receipt):
         await self.worker.execute(await claim_job(self.h, receipt.job_id))
         (row,) = await query(
             self.h,
@@ -221,10 +228,14 @@ class SchedulingChat:
             )
 
         await self.worker.execute(await claim_job(self.h, await step("GROUP")))
-        return message, row["message_id"], await claim_job(self.h, await step("TEST_CONSUME"))
+        return row["message_id"], await claim_job(self.h, await step("TEST_CONSUME"))
 
     async def say(self, value, *, send=True, occurred_at=None):
-        message, source, turn = await self.begin(value, occurred_at=occurred_at)
+        message, receipt = await self.enqueue(value, occurred_at=occurred_at)
+        return await self.respond(message, receipt, send=send)
+
+    async def respond(self, message, receipt, *, send=True):
+        source, turn = await self.handle(receipt)
         self.generated += 1
         claim, delivery = await run_turn(self.h, self.worker, turn)
         if send and delivery["send_job_id"] is not None:
@@ -264,6 +275,7 @@ async def configure_wide(
     *,
     hold_ttl=POLICY["hold_ttl_minutes"],
     offer_ttl=POLICY["offer_ttl_minutes"],
+    timezone=ZONE,
 ):
     preview = await owner_get(auth, work.preview_url())
     schedule = await owner_post(
@@ -272,7 +284,7 @@ async def configure_wide(
         token,
         {
             "action": "schedule",
-            "timezone": ZONE,
+            "timezone": timezone,
             "expected_version": preview["schedule_version"],
             "week": [{"weekday": n, "start_minute": 540, "end_minute": 1200} for n in range(7)],
         },
@@ -314,10 +326,10 @@ async def calendar_facts(h):
     )[0]
 
 
-def offered(row):
+def offered(row, timezone=ZONE):
     assert row["delivery_status"] == "SENT"
     offer = row["result"]["offer"]
-    assert offer["options"] and ZONE in row["text"]
+    assert offer["options"] and timezone in row["text"]
     assert set(re.findall(r"S-[A-Z0-9]{6}", row["text"])) == {
         option["code"] for option in offer["options"]
     }

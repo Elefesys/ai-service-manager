@@ -26,7 +26,7 @@ function merge<T extends { created_at: string }>(old: T[], next: T[], id: (v: T)
 }
 
 // Page lifetime includes login/recovery. No storage, polling, or write on mount.
-export function MessagingPanel({ session, workspace, recover, expired, accessDenied, ownerDecision, portfolio }: { session: Session | null; workspace: string; recover: () => void; expired: () => void; accessDenied?: () => void; ownerDecision?: EscalationContext | null; portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null, canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode }) {
+export function MessagingPanel({ session, workspace, recover, expired, accessDenied, ownerDecision, reminderTarget, portfolio }: { session: Session | null; workspace: string; recover: () => void; expired: () => void; accessDenied?: () => void; ownerDecision?: EscalationContext | null; reminderTarget?: {conversation: string} | null; portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null, canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode }) {
   const owner = !!session && !!workspace && session.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
   const scope = useRef({ session, workspace, owner, generation: 0 });
   const selection = useRef({ id: '', epoch: 0 });
@@ -204,6 +204,18 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
     return () => { alive.current = false; clearPortfolioImage(false); controllers.current.forEach(c => c.abort()); controllers.current.clear(); };
   }, [generation]);
 
+  useEffect(() => {
+    if (reminderTarget) choose(reminderTarget.conversation);
+  }, [reminderTarget]);
+  useLayoutEffect(() => {
+    if (reminderTarget?.conversation !== view.selected) return;
+    const id = `conversation-${view.selected}`;
+    const panel = document.getElementById(id);
+    if (!panel) return;
+    window.history.replaceState(window.history.state, '', `#${id}`);
+    panel.focus();
+  }, [reminderTarget, view.selected]);
+
   async function send(p: Intent) {
     const id = selection.current.id, epoch = selection.current.epoch;
     if (!session || !current() || reading.current.messages || !sameActor(p) || p.conversation !== id || intent.current !== p || p.phase === 'sending' || p.phase === 'confirmed' || p.phase === 'conflict') return;
@@ -324,7 +336,7 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
         <ul className="conversation-list">{view.conversations.items?.map(c => <li key={c.conversation_id}><button className="secondary" aria-pressed={view.selected === c.conversation_id} data-testid={`conversation-${c.conversation_id}`} onClick={() => choose(c.conversation_id)}>Клиент {c.client_id.slice(0,8)}<small className="mono">Диалог {c.conversation_id.slice(0,8)}</small></button></li>)}</ul>
         {view.conversations.cursor && <button disabled={view.conversations.busy} onClick={() => void list('conversations', view.conversations.cursor)}>Ещё диалоги</button>}
       </section>
-      <section aria-label="История сообщений"><div className="billing-heading"><h3>История сообщений</h3><button className="secondary" disabled={!view.selected || view.messages.busy || p?.phase === 'sending'} onClick={() => void history()}>Обновить сообщения</button></div>
+      <section aria-label="История сообщений" id={view.selected ? `conversation-${view.selected}` : undefined} tabIndex={-1}><div className="billing-heading"><h3>История сообщений</h3><button className="secondary" disabled={!view.selected || view.messages.busy || p?.phase === 'sending'} onClick={() => void history()}>Обновить сообщения</button></div>
         {!view.selected && <p>Выберите диалог.</p>}
         {selected && <p className="muted">Окно ответа: {selected.reply_window_expires_at ?? 'Нет отметки Telegram'}. Текущее разрешение проверяет сервер.</p>}
         {control}{humanContext}

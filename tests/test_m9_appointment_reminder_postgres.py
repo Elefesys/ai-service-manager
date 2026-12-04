@@ -315,15 +315,18 @@ async def reminder(h, appointment):
 
 
 @asynccontextmanager
-async def reach_due(h, planned, *, at=None, extra=(), ready=True):
+async def reach_due(h, planned, *, at=None, extra=(), ready=True, freeze_telegram=True):
     # Freeze the reminder and Telegram rights checks at the same due_at.
     # Preserve the actual window predicate and same-transaction observation.
     instant = (at or planned["due_at"]).astimezone(UTC).isoformat()
-    signatures = {
-        "platform.appointment_reminder_now()": 1,
-        "platform.telegram_save_observation(uuid,uuid,bigint,bigint,jsonb)": 1,
-        "platform.telegram_can_send(uuid,uuid,uuid,boolean)": 2,
-    }
+    signatures = {"platform.appointment_reminder_now()": 1}
+    if freeze_telegram:
+        signatures.update(
+            {
+                "platform.telegram_save_observation(uuid,uuid,bigint,bigint,jsonb)": 1,
+                "platform.telegram_can_send(uuid,uuid,uuid,boolean)": 2,
+            }
+        )
     originals = []
     async with h.migrator.begin() as conn:
         for signature, reads in signatures.items():
@@ -366,7 +369,7 @@ async def fresh_worker(wire, provider, *, barrier=None, via_factory=False):
         adapter = ControlledAdapter(environment="TEST", barrier=barrier)
         if via_factory:
             worker, _ = application(
-                SimpleNamespace(kernel=database, schema_revision="0046"),
+                SimpleNamespace(kernel=database, schema_revision="0047"),
                 adapter=adapter,
                 telegram=transport,
             )
@@ -721,6 +724,7 @@ async def test_m9_upgrade_preserves_existing_appointment_with_reminders_off(sche
             before = await facts(h, appt)
         finally:
             await _migrate("upgrade", "0046")
+            await _migrate("upgrade", "0047")
         assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
         assert await facts(h, appt) == before
         assert await scalar(h, "SELECT count(*) FROM platform.appointment_reminders") == 0

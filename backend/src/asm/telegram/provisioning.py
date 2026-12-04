@@ -325,7 +325,7 @@ class NativePolicyBinding(NativeOperatorModel):
 
 class NativeSourceProfile(NativeOperatorModel):
     source_tree: str = Field(pattern=r"^[0-9a-f]{40}$", repr=False)
-    schema_revision: Literal["0046"]
+    schema_revision: Literal["0047"]
     profile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
     drain_confirmed: Literal[True]
 
@@ -485,7 +485,7 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             material = {
                 "role": role,
                 "source_tree": tree,
-                "schema_revision": "0046",
+                "schema_revision": "0047",
                 "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
                 "files": {name: entries[name] for name in paths},
             }
@@ -495,11 +495,11 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             if digest != approval.components[role]:
                 raise ValueError
         stage = "HOST_SOURCE_EXPANSION"
-        expected = runner.source_catalog(root, "0046")
+        expected = runner.source_catalog(root, "0047")
         if (
-            len(expected["functions"]) != 522
-            or len(expected["columns"]) != 116
-            or sum(map(len, expected["columns"].values())) != 1616
+            len(expected["functions"]) != 535
+            or len(expected["columns"]) != 118
+            or sum(map(len, expected["columns"].values())) != 1654
         ):
             raise ValueError
         return runner, expected
@@ -529,7 +529,7 @@ async def native_catalog_profile(
             raise ValueError
         if (
             await connection.execute(text("SELECT version_num FROM platform.alembic_version"))
-        ).scalar_one() != "0046":
+        ).scalar_one() != "0047":
             raise ValueError
         extra = (
             await connection.execute(
@@ -562,7 +562,7 @@ async def native_catalog_profile(
             expected["functions"], functions, {r["signature"]: r["oid"] for r in resolved_rows}
         )
         stage = "CATALOG_NONFUNCTION"
-        digest = runner.compare_snapshot(expected["columns"], full, nonfunction, revision="0046")
+        digest = runner.compare_snapshot(expected["columns"], full, nonfunction, revision="0047")
         stage = "APPLICATION_FULL_CATALOG_PIN"
         if digest != NATIVE_CONTEXT_PROFILE_SHA256:
             raise ValueError
@@ -591,11 +591,11 @@ async def native_catalog_profile(
         stage = "CATALOG_DECLARED_PROFILE"
         declared = (
             await connection.execute(
-                text("SELECT platform.appointment_reminder_policy_schema_profile()")
+                text("SELECT platform.client_question_followup_schema_profile()")
             )
         ).scalar_one()
         if (
-            declared != {"schema_revision": "0046", "valid": True, "profile_sha256": digest}
+            declared != {"schema_revision": "0047", "valid": True, "profile_sha256": digest}
             or type(declared["valid"]) is not bool
         ):
             raise ValueError

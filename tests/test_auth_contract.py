@@ -37,8 +37,9 @@ def test_auth_machine_contract_and_generated_c5_api_have_no_drift():
         "PATCH /api/v1/workspaces/{workspace_id}/billing-account",
         "GET /api/v1/workspaces/{workspace_id}/audit-events",
     ]
-    # M2.3 adds exactly five owner routes; frozen auth.v1 stays seven endpoints.
+    # Messaging adds owner routes without changing the frozen auth.v1 endpoints.
     messaging_endpoints = [
+        "GET /api/v1/workspaces/{workspace_id}/businesses/{business_id}/reminder-tasks",
         "GET /api/v1/workspaces/{workspace_id}/channel-connections",
         "GET /api/v1/workspaces/{workspace_id}/conversations",
         "GET /api/v1/workspaces/{workspace_id}/conversations/{conversation_id}/messages",

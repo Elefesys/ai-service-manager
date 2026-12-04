@@ -65,6 +65,7 @@ from asm.messaging.results import (
 from asm.tenancy.database import _active as _owner_active
 
 if TYPE_CHECKING:
+    from asm.messaging.followups import ClientQuestionRoute
     from asm.telegram.database import TelegramProbe
 
 _active: ContextVar["WorkerUnitOfWork | None"] = ContextVar("asm_worker_unit", default=None)
@@ -669,6 +670,33 @@ class MessagingDatabase:
                 raise MessagingError(Code.STALE_CLAIM)
             raw = await unit._execute(
                 "SELECT platform.appointment_reminder_begin(:job,:token,:generation,:version,CAST(:observation AS jsonb))",
+                {
+                    "generation": probe.generation if probe else None,
+                    "version": probe.observation_version if probe else None,
+                    "observation": json.dumps(observation) if observation is not None else None,
+                },
+            )
+            if raw["code"] == "PERMITTED":
+                return SendPermit.model_validate(raw)
+            return TerminalRejection.model_validate(raw)
+
+    async def client_question_probe(self, claim: JobClaim) -> "ClientQuestionRoute | None":
+        from asm.messaging.followups import ClientQuestionRoute
+
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            if unit.claim != claim:
+                raise MessagingError(Code.STALE_CLAIM)
+            raw = await unit._execute("SELECT platform.client_question_probe(:job,:token)")
+            return ClientQuestionRoute.model_validate(raw) if raw is not None else None
+
+    async def begin_client_question(
+        self, claim: JobClaim, probe: "TelegramProbe | None", observation: dict[str, object] | None
+    ) -> SendPermit | TerminalRejection:
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            if unit.claim != claim:
+                raise MessagingError(Code.STALE_CLAIM)
+            raw = await unit._execute(
+                "SELECT platform.client_question_begin(:job,:token,:generation,:version,CAST(:observation AS jsonb))",
                 {
                     "generation": probe.generation if probe else None,
                     "version": probe.observation_version if probe else None,

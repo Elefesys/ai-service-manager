@@ -131,6 +131,8 @@ async def test_real_postgres_capabilities_and_roles(database):
             "channel_connections",
             "channel_routes",
             "client_identities",
+            "client_question_followup_policies",
+            "client_question_followups",
             "clients",
             "conversation_control_receipts",
             "conversation_turn_messages",
@@ -222,7 +224,7 @@ async def test_real_postgres_capabilities_and_roles(database):
             "workspace_service_modes",
             "workspace_subscriptions",
             "workspaces",
-        ], "The material tables must match schema 0046"
+        ], "The material tables must match schema 0047"
 
 
 async def test_rls_no_context_and_cross_workspace_reads(probe):
