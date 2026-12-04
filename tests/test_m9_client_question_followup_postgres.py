@@ -284,9 +284,8 @@ async def test_m9_stale_or_disabled_does_not_send(scheduling_pg, auth, case):
     elif case == "edited-source":
         from test_m3_1_provenance_postgres import shared_controlled_apply
 
-        await shared_controlled_apply(
-            h, question["source_message_id"], "EDIT", value="Уточняю дату"
-        )
+        async with shared_controlled_apply(h, question["source_message_id"]) as mutate:
+            await mutate()
     elif case == "withdrawn":
         await execute(
             h,
@@ -653,3 +652,31 @@ async def test_m9_upgrades_populated_0046_without_replaying_reminders(scheduling
         new_rights_calls=0,
         sends_after_restart=0,
     )
+
+
+@pytest.mark.parametrize("stale", ["unrelated-turn", "edited-origin"])
+async def test_m9_sent_followup_cannot_revive_old_date_question(scheduling_pg, auth, stale):
+    from test_m3_1_provenance_postgres import shared_controlled_apply
+
+    h = scheduling_pg
+    _, _, _, chat = await question_chat(h, auth)
+    await enable(h)
+    _, _, original = await chat.say(QUESTION)
+    target = await goal(h, original["outbox_id"])
+    async with reach(h, target):
+        await chat.worker.execute(await claim_job(h, target["id"]))
+    delivered = await goal(h, original["outbox_id"])
+    assert delivered["delivery"] == "SENT"
+    if stale == "unrelated-turn":
+        _, _, intervening = await chat.say("Спасибо")
+        assert intervening["result"]["preference"]["question"] == "WORK"
+    else:
+        async with shared_controlled_apply(h, original["source_message_id"]) as mutate:
+            await mutate()
+    _, _, answer = await chat.say("Завтра")
+    assert answer["result"]["preference"]["question"] == "WORK"
+    assert answer["selection"] is None
+    assert (await goal(h, original["outbox_id"]))["outbox_id"] == delivered["outbox_id"]
+    assert chat.wire.texts.count(FOLLOWUP) == 1
+    assert not (await business_facts(h))["allocations"]
+    proof(stale, followup=delivered["outbox_id"], answer=answer["text"], offered=0)
