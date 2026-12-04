@@ -18,7 +18,8 @@ test('M9.2A @narrow — задачи остаются на тех же диал�
   const checks: {phase: string; id: string; address: string; conversation: string}[] = [];
 
   async function check(phase: string) {
-    await page.getByLabel('Workspace', {exact: true}).selectOption(fixture.workspace);
+    const workspace = page.getByLabel('Workspace', {exact: true});
+    if (await workspace.inputValue() !== fixture.workspace) await workspace.selectOption(fixture.workspace);
     const response = page.waitForResponse(item => new URL(item.url()).pathname === path);
     await page.getByRole('button', {name: new RegExp(fixture.business)}).click();
     const loaded = await response;
