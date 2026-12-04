@@ -308,6 +308,119 @@ async def test_m9_crash_before_permit_can_recover_after_queue_retry_budget(sched
     )
 
 
+@pytest.mark.parametrize("restart_time", ["09:02", "09:17", "11:59"])
+async def test_m9_ready_after_stale_observation_survives_worker_stop(
+    scheduling_pg, auth, restart_time
+):
+    h = scheduling_pg
+    provider, wire = ProviderWire(), TelegramWire()
+    token, work = await new_agreement(h, auth)
+    await configure_calendar(auth, token, work, start_minute=585, step=30)
+    await enable_policy(h, interval=1, lead=180, late=179)
+    day = datetime.now(ZONE).date() + timedelta(days=1)
+    earlier = await book_time(h, work, day, "10:00", "m9-rights-earlier")
+    second_work = await accepted_work_for_reminder(h, work, h.intake_scope["chat"])
+    assert second_work.selection.conversation_id == work.selection.conversation_id
+    later = await book_time(h, second_work, day, "12:00", "m9-rights-later")
+    first = await reminder(h, UUID(earlier.appointment_id))
+    second = await reminder(h, UUID(later.appointment_id))
+    before = [await facts(h, goal["appointment_id"]) for goal in (first, second)]
+    instant = second["due_at"]
+    assert instant.astimezone(ZONE).strftime("%H:%M") == "09:00"
+    assert second["expires_at"].astimezone(ZONE).strftime("%H:%M") == "11:59"
+    await set_open_window(h, work, instant)
+
+    queue_clock = await scalar(h, "SELECT clock_timestamp()")
+    async with (
+        reach_due(h, second, at=instant, extra=(first,)),
+        fresh_worker(wire, provider) as waiting,
+        fresh_worker(wire, provider) as sender,
+    ):
+
+        async def send_earlier_during_probe():
+            await sender.execute(await claim_job(h, first["id"]))
+
+        wire.before_probe = send_earlier_during_probe
+        await waiting.execute(await claim_job(h, second["id"]))
+
+    assert wire.probes == 2 and len(wire.reminders) == 1
+    first_sent = await reminder(h, first["appointment_id"])
+    ready = await reminder(h, second["appointment_id"])
+    assert first_sent["delivery"] == "SENT"
+    assert ready["job_status"] == "READY" and ready["id"] == second["id"]
+    assert ready["outbox_id"] is None and ready["expires_at"] == second["expires_at"]
+    assert (await reminder_policy_state(h, ready))["dispatch_started_at"] is None
+    ready_by = await scalar(h, "SELECT clock_timestamp()+interval '1 second'")
+    assert queue_clock < ready["available_at"] <= ready_by
+
+    hour, minute = map(int, restart_time.split(":"))
+    restart_at = instant.astimezone(ZONE).replace(hour=hour, minute=minute)
+    # Age only the queue timestamps. Domain time and the Telegram window advance together.
+    assert (
+        await execute(
+            h,
+            """UPDATE platform.messaging_jobs SET first_started_at=first_started_at-:elapsed,
+              available_at=available_at-:elapsed WHERE id=:id AND status='READY'""",
+            elapsed=restart_at - instant,
+            id=ready["id"],
+        )
+        == 1
+    )
+    async with reach_due(h, second, at=restart_at, ready=False):
+        async with fresh_worker(wire, provider) as replacement:
+            await drain(replacement)
+        after = await reminder(h, second["appointment_id"])
+        after_sends = len(wire.reminders)
+        async with fresh_worker(wire, provider) as restarted:
+            await drain(restarted)
+        review = await owner_review(h, second["appointment_id"])
+
+    eligible = restart_at < second["expires_at"]
+    messages = [message["text"] for message in wire.reminders]
+    expected_count = 2 if eligible else 1
+    expected_messages = [
+        f"{PREFIX}{booking['visit_start'].astimezone(ZONE):%d.%m.%Y %H:%M} ({ZONE.key})."
+        for booking in before[:expected_count]
+    ]
+    proof(
+        "stale-rights-ready-restart",
+        date=day,
+        zone=ZONE.key,
+        restart_at=restart_at,
+        expires_at=second["expires_at"].astimezone(ZONE),
+        goal_before=ready["id"],
+        goal_after=after["id"],
+        attempts_when_ready=ready["attempt_count"],
+        first_outbox=first_sent["outbox_id"],
+        second_outbox=after["outbox_id"],
+        second_job_status=after["job_status"],
+        second_delivery=after["delivery"],
+        second_skip=after["skip_reason"],
+        second_error=await scalar(
+            h, "SELECT error_code FROM platform.messaging_jobs WHERE id=:id", id=after["id"]
+        ),
+        messages=messages,
+        rights_calls=wire.probes,
+        sends_after_next_restart=len(wire.reminders) - after_sends,
+        owner_task=review,
+    )
+    assert after["id"] == second["id"] and after["expires_at"] == second["expires_at"]
+    assert messages == expected_messages and len(messages) == after_sends
+    assert after["delivery"] == ("SENT" if eligible else None)
+    assert after["skip_reason"] == (None if eligible else "EXPIRED")
+    assert (
+        await scalar(
+            h, "SELECT count(*) FROM app.outbox_events WHERE kind='SEND_APPOINTMENT_REMINDER'"
+        )
+        == expected_count
+    )
+    assert await reminder(h, second["appointment_id"]) == after
+    assert await reminder(h, first["appointment_id"]) == first_sent
+    assert wire.probes == (3 if eligible else 2) and review is None
+    assert before == [await facts(h, goal["appointment_id"]) for goal in (first, second)]
+    assert provider.requests == []
+
+
 @pytest.mark.parametrize(
     "case", ["defer", "route-closed", "quiet-expires", "at-expiry", "long-overdue"]
 )

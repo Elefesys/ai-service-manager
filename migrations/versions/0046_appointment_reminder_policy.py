@@ -134,6 +134,20 @@ def changed_functions(prior, replace, recovery):
     )
     send = replace(
         send,
+        """            RETURN jsonb_build_object('code','UNAVAILABLE','status',
+              platform.messaging_reschedule(j.id,'DEPENDENCY_UNAVAILABLE',true)->>'status');""",
+        """            IF j.outbox_id IS NULL THEN
+              -- The probe became stale before the first send permit. A later
+              -- worker can probe again until the reminder's own deadline.
+              PERFORM platform.appointment_reminder_release(j,
+                least(r.expires_at,clock_timestamp()+interval '1 second'));
+              RETURN jsonb_build_object('code','UNAVAILABLE','status','PENDING');
+            END IF;
+            RETURN jsonb_build_object('code','UNAVAILABLE','status',
+              platform.messaging_reschedule(j.id,'DEPENDENCY_UNAVAILABLE',true)->>'status');""",
+    )
+    send = replace(
+        send,
         """        IF platform.appointment_reminder_now()>=r.expires_at THEN blocked:='EXPIRED'; END IF;
       END IF;
       IF blocked IS NOT NULL THEN
