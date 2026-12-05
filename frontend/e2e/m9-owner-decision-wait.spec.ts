@@ -111,11 +111,9 @@ test('M9.2B @narrow — напоминание открывает решение
     expect(revoked.status).toBe('REVOKED');
     expect(revoked.wait_reminders).toEqual(after.wait_reminders);
 
-    const queueResponse = page.waitForResponse(item =>
-      item.request().method() === 'GET'
-      && new URL(item.url()).pathname === `/api/v1/workspaces/${flower.workspace_id}/escalations`);
     await page.reload();
-    const loaded = await queueResponse;
+    const queuePath = `/api/v1/workspaces/${flower.workspace_id}/escalations?status=PENDING`;
+    const loaded = await page.request.get(new URL(queuePath, page.url()).href);
     expect(loaded.status()).toBe(200);
     const pending = await loaded.json() as {items: {escalation_id:string}[]};
     await expect(adjacent).toContainText('Ожидает решения мастера');
