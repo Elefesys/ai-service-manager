@@ -2,9 +2,15 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.2A IN_PROGRESS · переспрос клиенту и задача мастеру · 2026-12-04
+## CURRENT — M9.2B IN_PROGRESS · ожидание решения мастера · 2026-12-05
 
-Ведущий C3, исходный вопрос и ответ — C1, кабинет — C5, проверка миграции — C2. База `main` `0fa6c5db8cd231f7a6334df193c18715ac9f2bed`, ветка `c3/m9-2a-client-question-followup`, миграция `0047_client_question_followups.py` поверх `0046`. При молчании клиент получает один уместный переспрос о дате. Ответ до разрешения отправки гасит переспрос. При закрытом окне по актуальному визиту мастер видит одну задачу с причиной и переходом в связанную работу. [Поручение и критерии](tasks/M9_HANDOFF.md#m9-2a) · [Пути](tasks/M9_HANDOFF.md#m9-2a-paths).
+Ведущий C1, кабинет — C5, таймеры и управление — C3, проверка миграции и транзакции — C2. База `main` `b8be105d4ff112430d9792be36fed5216d74b9ee`, ветка `c1/m9-2b-owner-decision-wait`, миграция `0048_owner_decision_waits.py` поверх `0047`. Мастер видит причину, ответственного и срок на карточке нужной работы. Ожидание заканчивается при решении, отзыве, устаревании или истечении. [Поручение](tasks/M9_HANDOFF.md#m9-2b) · [Пути](tasks/M9_HANDOFF.md#m9-2b-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-2b-decision).
+
+## История — M9.2A INTEGRATED · переспрос клиенту и задача мастеру · 2026-12-05
+
+[#85](https://github.com/Elefesys/ai-service-manager/pull/85) вошёл в `main` на `b8be105d4ff112430d9792be36fed5216d74b9ee`. Родители — `0fa6c5db8cd231f7a6334df193c18715ac9f2bed` и принятый head `06ffc223df75b4db037bd514a006108aacbe06e9`, дерево `0355ff7cd1013493979c55e860a86094572f2c2b` совпало с проверенным кандидатом. Отдельный `push/main` прошёл 12/12 с первой попытки. В `m4-runtime-db` фазы `schema-0047`, `catalog-0047`, `readiness` завершились с кодом 0. В `foundation` прошли 1 473 интеграционные проверки. [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/85#pullrequestreview-6193260490) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/47383884954) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47383884954/artifacts/15868990676).
+
+После молчания клиент получил один переспрос. Входящий ответ до разрешения отправки дал ноль переспросов. При потере ответа транспорта остались `UNKNOWN` и один вызов. Для визита и вопроса мастер открывает нужное основание после перезагрузки. В кабинете различаются истёкшее окно, отозванное право ответа и окончательный отказ Telegram. [Сценарии M9.2A](tasks/M9_HANDOFF.md#m9-2a).
 
 ## История — M9.1B INTEGRATED · напоминание после переноса и отмены · 2026-12-04
 

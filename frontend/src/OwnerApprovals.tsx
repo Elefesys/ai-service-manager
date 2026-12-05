@@ -21,6 +21,18 @@ const failure=(error:unknown)=>{
 const factStatus={'client-stated':'Со слов клиента','owner-confirmed':'Подтверждено мастером','observed':'Указано в источнике'};
 const shortId=(card:ApprovalCard)=>card.request_id.slice(-6);
 const primaryFact=(card:ApprovalCard)=>card.basis.facts.find(item=>item.field==='idea')?.value;
+const sizeFact=(card:ApprovalCard)=>card.basis.facts.find(item=>item.field==='approximate_size')?.value;
+const waitTime=(value:string)=>new Date(value).toLocaleString('ru-RU');
+
+function waitReason(basis:ApprovalCard['basis']){
+  if(basis.question)return basis.question;
+  const price=basis.amount_minor===null&&basis.price_range===null;
+  const duration=basis.occupied_minutes===null;
+  if(price&&duration)return 'Нужно определить цену и длительность';
+  if(price)return 'Нужно определить цену';
+  if(duration)return 'Нужно определить длительность';
+  return 'Нужно подтвердить условия';
+}
 const depositText=(deposit:ApprovalCard['basis']['deposit'])=>{
   if(deposit.mode==='NONE')return 'Без предоплаты';
   if(deposit.mode==='FULL_PREPAYMENT')return 'Полная предоплата';
@@ -176,20 +188,23 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
     <ul className="escalation-list">{cards.map(card=><li key={card.approval_id}>
       <button type="button" className="secondary" data-testid={'approval-'+card.approval_id}
         aria-pressed={selection?.approval===card.approval_id} disabled={busy||retry} onClick={()=>void read(draftApprovalSelection(card))}>
-        <strong>{primaryFact(card)||card.basis.service_name} · #{shortId(card)}</strong>
+        <strong>{primaryFact(card)||card.basis.service_name}{sizeFact(card)&&' · '+sizeFact(card)} · #{shortId(card)}</strong>
         <span>{card.basis.service_name} · {statusText[card.status]}</span>
+        {card.can_resolve&&card.wait_reminders.length>0&&<span data-testid={`owner-wait-${card.approval_id}`}>
+          Напоминание мастеру · {waitReason(card.basis)}
+        </span>}
       </button>
     </li>)}</ul>
     {cursor&&<button type="button" className="secondary" disabled={busy||retry||listBusy} onClick={()=>void list(cursor)}>Ещё решения по заявкам</button>}
     {error&&<p role="alert">{error}</p>}
     {retry&&attempt.current&&<button type="button" disabled={busy} onClick={()=>{const retry=attempt.current;if(retry)void send(retry);}}>Повторить то же решение</button>}
-    {detail&&<SelectedApproval key={detail.approval_id+detail.version} card={detail} locked={busy||retry}
+    {detail&&<SelectedApproval key={detail.approval_id+detail.version} card={detail} actor={session.user_account_id} locked={busy||retry}
       submit={body=>void send({scope:draftApprovalSelection(detail),body})} reopen={()=>void reopen(detail)} onAccessError={sessionFailure}/>}
   </section>;
 }
 
-function SelectedApproval({card,locked,submit,reopen,onAccessError}:{
-  card:ApprovalCard;locked:boolean;submit:(body:ApprovalBody)=>void;reopen:()=>void;onAccessError:(cause:unknown)=>void;
+function SelectedApproval({card,actor,locked,submit,reopen,onAccessError}:{
+  card:ApprovalCard;actor:string;locked:boolean;submit:(body:ApprovalBody)=>void;reopen:()=>void;onAccessError:(cause:unknown)=>void;
 }){
   const {basis,decision}=card;
   const [price,setPrice]=useState(''), [minutes,setMinutes]=useState(''), [note,setNote]=useState('');
@@ -245,8 +260,14 @@ function SelectedApproval({card,locked,submit,reopen,onAccessError}:{
   return <article aria-label="Карточка решения по заявке" data-testid={'approval-detail-'+card.approval_id} className="detail">
     <h4>{basis.service_name} · заявка #{shortId(card)}</h4>
     <p role="status">{statusText[card.status]}</p>
-    <p>Ревизия {card.request_revision} · срок {new Date(card.expires_at).toLocaleString('ru-RU')}</p>
-    {basis.question&&<p>{basis.question}</p>}
+    <p>Ревизия {card.request_revision} · срок {waitTime(card.expires_at)}</p>
+    {card.status==='PENDING'?<p>{waitReason(basis)}</p>:basis.question&&<p>{basis.question}</p>}
+    <dl><dt>Ответственный мастер</dt><dd>{card.assignee_user_account_id===actor?'Вы':card.assignee_user_account_id}</dd></dl>
+    {card.wait_reminders.length>0&&<section aria-label="Внутренние напоминания" className="notice">
+      <ul>{card.wait_reminders.map(mark=><li key={mark.source+mark.ordinal}>
+        Напоминание записано {waitTime(mark.recorded_at)}{mark.source==='ESCALATION'&&' · по связанному обращению'}
+      </li>)}</ul>
+    </section>}
     <ul aria-label={inactive?'Сведения на момент запроса':'Проверенные сведения'}>
       {basis.facts.map(fact=><li key={fact.field}>{labels[fact.field]} · {fact.value} · {factStatus[fact.status]} ·  {sourceLink(fact.source,'Источник')}</li>)}
     </ul>
@@ -286,7 +307,6 @@ function SelectedApproval({card,locked,submit,reopen,onAccessError}:{
         <dt>Выпуск настроек услуги</dt><dd>{basis.release_id} · версия {basis.activation_version}</dd>
         <dt>Расчёт цены</dt><dd>{basis.price_calculation_id}</dd>
         <dt>Оценка длительности</dt><dd>{basis.assessment_id}</dd>
-        <dt>Ответственный мастер</dt><dd>{card.assignee_user_account_id}</dd>
         {decision&&<><dt>Сохранил</dt><dd>{decision.actor_user_account_id} · {decision.decided_at}</dd></>}
       </dl>
     </details>

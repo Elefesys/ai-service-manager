@@ -117,6 +117,13 @@ class OwnerDecision(ConfigurationModel):
     terms: ApprovedTerms | None
 
 
+class OwnerWaitReminder(ConfigurationModel):
+    source: Literal["APPROVAL", "ESCALATION"]
+    ordinal: Literal[1, 2]
+    due_at: Timestamp
+    recorded_at: Timestamp
+
+
 class ApprovalView(ConfigurationModel):
     approval_id: CanonicalUUID
     workspace_id: CanonicalUUID
@@ -138,6 +145,7 @@ class ApprovalView(ConfigurationModel):
     can_resolve: bool
     authorization_current: bool
     related_escalation_id: CanonicalUUID | None
+    wait_reminders: list[OwnerWaitReminder] = Field(default_factory=list, max_length=2)
 
     @model_validator(mode="after")
     def frozen_decision(self) -> Self:

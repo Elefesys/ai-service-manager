@@ -814,6 +814,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0045", "appointment_reminder_schema_profile"),
         ("0046", "appointment_reminder_policy_schema_profile"),
         ("0047", "client_question_followup_schema_profile"),
+        ("0048", "owner_decision_wait_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -878,6 +879,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0045", "appointment_reminder_schema_profile", 518, 517),
         ("0046", "appointment_reminder_policy_schema_profile", 522, 521),
         ("0047", "client_question_followup_schema_profile", 535, 534),
+        ("0048", "owner_decision_wait_schema_profile", 545, 544),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -912,7 +914,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.client_question_followup_schema_profile()"
+    profile_name = "platform.owner_decision_wait_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3867,6 +3869,13 @@ SCHEDULING_PROOF_PATHS = {
         "backend/src/asm/messaging/worker.py",
         "tests/test_m9_appointment_reminder_postgres.py",
     },
+    "owner_decision_wait": {
+        "backend/src/asm/messaging/worker.py",
+        "backend/src/asm/service_requests/approvals.py",
+        "frontend/src/OwnerApprovals.tsx",
+        "frontend/e2e/m9-owner-decision-wait.spec.ts",
+        "tests/test_m9_owner_decision_wait_postgres.py",
+    },
     "appointment_reminder_policy": {
         "backend/src/asm/messaging/worker.py",
         "tests/test_m9_appointment_reminder_policy_postgres.py",
@@ -3886,6 +3895,7 @@ def slice_prefix(feature):
         "appointment_reminder",
         "appointment_reminder_policy",
         "client_question_followup",
+        "owner_decision_wait",
     }:
         return "M9_" + feature.upper()
     if feature in {
@@ -3990,7 +4000,12 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     )
     if (
         feature
-        in {"appointment_reminder", "appointment_reminder_policy", "client_question_followup"}
+        in {
+            "appointment_reminder",
+            "appointment_reminder_policy",
+            "client_question_followup",
+            "owner_decision_wait",
+        }
         and route == "same-repository-pr-merge"
     ):
         number = 42 if damage == "pr_number" else getattr(carrier, prefix + "_PR")
@@ -4036,6 +4051,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("appointment_reminder", "0045"),
         ("appointment_reminder_policy", "0046"),
         ("client_question_followup", "0047"),
+        ("owner_decision_wait", "0048"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4242,7 +4258,12 @@ def test_m8_payment_slices_refuse_ineligible_source(
     ],
 )
 @pytest.mark.parametrize(
-    "feature,revision", [("appointment_reminder", "0045"), ("appointment_reminder_policy", "0046")]
+    "feature,revision",
+    [
+        ("appointment_reminder", "0045"),
+        ("appointment_reminder_policy", "0046"),
+        ("owner_decision_wait", "0048"),
+    ],
 )
 def test_m9_appointment_reminder_refuses_ineligible_source(
     r11_event, monkeypatch, route, damage, reason, feature, revision

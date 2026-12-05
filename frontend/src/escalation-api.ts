@@ -21,7 +21,7 @@ export type LegacyEscalationView = {
   closure: { reason: ClosureReason; actor_user_account_id: string | null; completed_at: string } | null;
   context_hold: ContextHold | null; can_resolve: boolean; can_cancel: boolean;
 };
-export type IntakeEscalationView = Omit<LegacyEscalationView,'policy'|'question'|'validity'> & {policy:'PRELIMINARY_INTAKE_OWNER_V1';question:string;summary:Intake|null;summary_current:boolean;validity:LegacyEscalationView['validity']|'SOURCE_CHANGED'};
+export type IntakeEscalationView = Omit<LegacyEscalationView,'policy'|'question'|'validity'> & {policy:'PRELIMINARY_INTAKE_OWNER_V1';question:string;summary:Intake|null;summary_current:boolean;validity:LegacyEscalationView['validity']|'SOURCE_CHANGED'|'APPROVAL_LINKED'};
 export type EscalationView = LegacyEscalationView | IntakeEscalationView;
 export type EscalationPage = { items: EscalationView[]; next_cursor: string | null; observed_at: string };
 export type EscalationReceipt = { outcome: 'ACCEPTED' | 'REPLAY'; result: {
@@ -80,9 +80,16 @@ export function parseEscalation(value:unknown,workspace:string,expected?:Partial
   const raw=value as Record<string,unknown>,{summary,summary_current,...rest}=raw;
   if(typeof summary_current!=='boolean'||typeof rest.question!=='string'||!rest.question.trim()||[...rest.question].length>300||(summary!==null)!==summary_current||(!summary_current&&rest.can_resolve))invalid();
   const sourceChanged=rest.validity==='SOURCE_CHANGED';if(sourceChanged&&(summary_current||rest.waiting!==null))invalid();
-  const legacy=parseLegacyEscalation({...rest,...(sourceChanged?{validity:'CURRENT',waiting:'WAITING_FOR_HUMAN'}:{}),policy:'LOCAL_TEST_OWNER_WAIT_V1',question:'CONTROLLED ESCALATION TEST: требуется решение владельца.'},workspace,expected);
+  const approvalLinked=rest.validity==='APPROVAL_LINKED';
+  const legacy=parseLegacyEscalation({
+    ...rest,
+    validity:sourceChanged?'CURRENT':approvalLinked?'CONTROL_CHANGED':rest.validity,
+    waiting:sourceChanged?'WAITING_FOR_HUMAN':rest.waiting,
+    policy:'LOCAL_TEST_OWNER_WAIT_V1',question:'CONTROLLED ESCALATION TEST: требуется решение владельца.',
+  },workspace,expected);
   const checked=summary===null?null:parseIntake(summary,{workspace,business:String((summary as Record<string,unknown>).business_id),conversation:legacy.conversation_id,client:legacy.client_id});
-  return {...legacy,...(sourceChanged?{validity:'SOURCE_CHANGED' as const,waiting:null}:{}),policy:'PRELIMINARY_INTAKE_OWNER_V1',question:rest.question as string,summary:checked,summary_current:summary_current as boolean};
+  return {...legacy,validity:sourceChanged?'SOURCE_CHANGED':approvalLinked?'APPROVAL_LINKED':legacy.validity,
+    waiting:sourceChanged?null:legacy.waiting,policy:'PRELIMINARY_INTAKE_OWNER_V1',question:rest.question as string,summary:checked,summary_current:summary_current as boolean};
  }
  return parseLegacyEscalation(value,workspace,expected);
 }
@@ -149,6 +156,7 @@ export type ApprovalCard = {
   assignee_user_account_id: string; created_at: string; expires_at: string;
   status: typeof approvalStatuses[number]; can_resolve: boolean; authorization_current: boolean;
   related_escalation_id: string|null;
+  wait_reminders: {source:'APPROVAL'|'ESCALATION';ordinal:1|2;due_at:string;recorded_at:string}[];
   basis: ApprovalPrice & {
     service_name: string; release_id: string; activation_version: string; facts: Fact[];
     intent_source: SourceBinding; intent_current: boolean; question: string|null;
@@ -195,7 +203,7 @@ function parseApprovalSource(value:unknown,scope:ApprovalSelection,source:Source
 
 function parseApproval(value: unknown, workspace: string, expect?: ApprovalScope & {approval?:string}): ApprovalCard {
   const card = object(value,['approval_id','workspace_id','business_id','conversation_id','client_id','request_id','request_revision',
-    'version','action','assignee_user_account_id','basis','created_at','expires_at','status','decision','can_resolve','authorization_current','related_escalation_id']);
+    'version','action','assignee_user_account_id','basis','created_at','expires_at','status','decision','can_resolve','authorization_current','related_escalation_id','wait_reminders']);
   if (!['approval_id','business_id','conversation_id','client_id','request_id','assignee_user_account_id'].every(key=>uuid(card[key]))
     || card.workspace_id!==workspace || !decimal(card.request_revision) || card.action!=='PREPARE_QUOTE'
     || !timestamp(card.created_at)||!timestamp(card.expires_at)||!oneOf(card.status,[...approvalStatuses])
@@ -204,6 +212,12 @@ function parseApproval(value: unknown, workspace: string, expect?: ApprovalScope
     || (card.version!==(card.decision===null?'1':'2'))
     || expect&&(card.business_id!==expect.business||card.conversation_id!==expect.conversation||card.client_id!==expect.client
       ||card.request_id!==expect.request||expect.approval!==undefined&&card.approval_id!==expect.approval)) invalid();
+  if(!Array.isArray(card.wait_reminders)||card.wait_reminders.length>2) return invalid();
+  for(const entry of card.wait_reminders){
+    const mark=object(entry,['source','ordinal','due_at','recorded_at']);
+    if(!oneOf(mark.source,['APPROVAL','ESCALATION'])||(mark.ordinal!==1&&(mark.source!=='ESCALATION'||mark.ordinal!==2))
+      ||!timestamp(mark.due_at)||!timestamp(mark.recorded_at)||String(mark.recorded_at)<String(mark.due_at)) invalid();
+  }
   const basis=object(card.basis,['service_name','release_id','activation_version','deposit','facts','unavailable_fields','intent_source',
     'intent_current','question','assessment_id','assessment_outcome','assessment_reason','complex_work','price_calculation_id',
     'price_reason','amount_minor','price_range','occupied_minutes','can_approve']);

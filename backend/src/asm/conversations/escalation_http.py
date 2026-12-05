@@ -107,7 +107,7 @@ def install_escalations(app: FastAPI, auth: AuthService, settings: AuthSettings)
                 },
             ]
         },
-        description="Live OWNER escalations:read. Stored status filter; one current projection and descending keyset pagination. No external I/O.",
+        description="Live OWNER escalations:read. PENDING excludes questions linked to an approval. ALL includes their history. Descending keyset pagination. No external I/O.",
     )
     async def listing(request: Request, workspace_id: CanonicalUUID) -> EscalationPage:
         limit, status, cursor = escalation_query(request, workspace_id)

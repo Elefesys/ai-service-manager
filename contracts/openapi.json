@@ -655,6 +655,14 @@
             "title": "Version",
             "type": "string"
           },
+          "wait_reminders": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerWaitReminder"
+            },
+            "maxItems": 2,
+            "title": "Wait Reminders",
+            "type": "array"
+          },
           "workspace_id": {
             "format": "uuid",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -6768,7 +6776,8 @@
               "ASSIGNEE_REVOKED",
               "EXPIRED",
               "TERMINAL",
-              "SOURCE_CHANGED"
+              "SOURCE_CHANGED",
+              "APPROVAL_LINKED"
             ],
             "title": "Validity",
             "type": "string"
@@ -9637,6 +9646,47 @@
           "embedding_mode"
         ],
         "title": "OwnerState",
+        "type": "object"
+      },
+      "OwnerWaitReminder": {
+        "additionalProperties": false,
+        "properties": {
+          "due_at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "title": "Due At",
+            "type": "string"
+          },
+          "ordinal": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "APPROVAL",
+              "ESCALATION"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "ordinal",
+          "due_at",
+          "recorded_at"
+        ],
+        "title": "OwnerWaitReminder",
         "type": "object"
       },
       "PaidHoldReview": {
@@ -29813,7 +29863,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/escalations": {
       "get": {
-        "description": "Live OWNER escalations:read. Stored status filter; one current projection and descending keyset pagination. No external I/O.",
+        "description": "Live OWNER escalations:read. PENDING excludes questions linked to an approval. ALL includes their history. Descending keyset pagination. No external I/O.",
         "operationId": "listing_api_v1_workspaces__workspace_id__escalations_get",
         "parameters": [
           {

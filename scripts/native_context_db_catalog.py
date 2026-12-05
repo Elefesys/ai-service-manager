@@ -77,7 +77,7 @@ M4_PG_MODULES = (
 # Preserve default merge/main checkout, unconditional same-commit reusable call, pinned
 # owned lane and exact generic command. No fallback/embedded workflow is used.
 CI_INPUT_SHA256 = {
-    ".github/workflows/ci.yml": "be3dea2b6584e5e384a8f5c0a0be691fb9bf4838aa76a5a557ee15410c413a66",
+    ".github/workflows/ci.yml": "39adba2fdb62802c56f43ac70cc38a22011654f0ed3b2141c0a463f0a2ebc998",
     ".github/workflows/native-context-db.yml": "ff43d2470b56d26cf9c616cad5bc570e31634a19d97bdec4f28e73a205e049fd",
     "scripts/check_backend.sh": "1473e64b8ed0819b046b764f281072583271acd5f7b0929b3f8aa959c5d69330",
 }
@@ -127,6 +127,9 @@ MANUAL_PAYMENTS_REFUNDS_NONFUNCTION_SHA256 = (
 )
 FISCAL_RECEIPTS_NONFUNCTION_SHA256 = (
     "ddb444ec56b76af1ed74b87f700c4b573c37b0e0a751f6a956225e3b81839ff6"
+)
+OWNER_DECISION_WAIT_NONFUNCTION_SHA256 = (
+    "e94ca58bcaad93a5a89caa7e64f6c6786af94c397058db7b3d8ce7a0e00ce953"
 )
 CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256 = (
     "3ffa54461ce3ae68ef4a9ada77dc4090a55973c634e5abe44b7e5505f126a559"
@@ -368,6 +371,7 @@ def capture_source(root, revision="0013"):
             "0045",
             "0046",
             "0047",
+            "0048",
         },
         "Unsupported catalog revision",
     )
@@ -585,6 +589,13 @@ def source_catalog(root, revision="0013"):
                 "AND b.attempt_id IS NOT NULL"
             ):
                 continue
+            elif (
+                revision == "0048"
+                and sha256(sql.encode())
+                == "db0a3609f667aa401dd6fcaea24a196e65806c003b07d00b68f916efdd762d07"
+            ):
+                # Only the approved M3 history backfill changes rows rather than the catalog.
+                continue
             elif revision == "0034" and sql == "DROP INDEX app.resource_allocation_active_session":
                 # 0034 replaces the hold-only key with one current allocation per session.
                 continue
@@ -649,6 +660,7 @@ def source_catalog(root, revision="0013"):
             "0045": 518,
             "0046": 522,
             "0047": 535,
+            "0048": 545,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -693,6 +705,7 @@ def source_catalog(root, revision="0013"):
             "0045": 116,
             "0046": 116,
             "0047": 118,
+            "0048": 120,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -849,6 +862,11 @@ def source_catalog(root, revision="0013"):
                 if revision >= "0047"
                 else set()
             )
+            | (
+                {"platform.owner_decision_wait_policies", "platform.owner_decision_waits"}
+                if revision >= "0048"
+                else set()
+            )
         ),
         "Independent source column replay differs",
     )
@@ -975,11 +993,14 @@ def compare_embedded_profile(expected):
             "0045",
             "0046",
             "0047",
+            "0048",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.client_question_followup_schema_profile()"
+        "platform.owner_decision_wait_schema_profile()"
+        if revision == "0048"
+        else "platform.client_question_followup_schema_profile()"
         if revision == "0047"
         else "platform.appointment_reminder_policy_schema_profile()"
         if revision == "0046"
@@ -1099,6 +1120,7 @@ def compare_embedded_profile(expected):
             "0045": 517,
             "0046": 521,
             "0047": 534,
+            "0048": 544,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1164,6 +1186,7 @@ def compare_embedded_profile(expected):
             "0045": 116,
             "0046": 116,
             "0047": 118,
+            "0048": 120,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1298,6 +1321,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0045",
             "0046",
             "0047",
+            "0048",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1336,6 +1360,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0045": APPOINTMENT_REMINDER_NONFUNCTION_SHA256,
                 "0046": APPOINTMENT_REMINDER_POLICY_NONFUNCTION_SHA256,
                 "0047": CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256,
+                "0048": OWNER_DECISION_WAIT_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3452,7 +3477,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0047"),
+            source_catalog(ROOT, "0048"),
         )
 
     def persist_partition(self, work):
@@ -3636,7 +3661,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0047"
+            and source["expected_revision"] == "0048"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

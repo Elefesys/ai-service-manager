@@ -183,6 +183,7 @@ class IntakeEscalationView(StrictModel):
         "EXPIRED",
         "TERMINAL",
         "SOURCE_CHANGED",
+        "APPROVAL_LINKED",
     ]
     waiting: Literal["WAITING_FOR_HUMAN"] | None
     created_at: Timestamp
