@@ -2,9 +2,15 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.2B IN_PROGRESS · ожидание решения мастера · 2026-12-05
+## CURRENT — M9.2C IN_PROGRESS · предупреждение о предоплате и сроке удержания · 2026-12-05
 
-Ведущий C1, кабинет — C5, таймеры и управление — C3, проверка миграции и транзакции — C2. База `main` `b8be105d4ff112430d9792be36fed5216d74b9ee`, ветка `c1/m9-2b-owner-decision-wait`, миграция `0048_owner_decision_waits.py` поверх `0047`. Мастер видит причину, ответственного и срок на карточке нужной работы. Ожидание заканчивается при решении, отзыве, устаревании или истечении. [Поручение](tasks/M9_HANDOFF.md#m9-2b) · [Пути](tasks/M9_HANDOFF.md#m9-2b-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-2b-decision).
+Ведущий C1, чтение состояния платежа — C7, миграция и транзакция — C2, доставка и восстановление — C3. База `main` `7db435c5aa4b05c75e1fee53cb45b697b2638ee7`, ветка `c1/m9-2c-payment-hold-warning`, миграция `0049_payment_hold_warnings.py` поверх `0048`. Первый показ — одно предупреждение при неоплаченных 500 ₽ и ноль, если деньги поступили до разрешения отправки. Отдельно проверяется ручное частичное поступление. [Поручение](tasks/M9_HANDOFF.md#m9-2c) · [Пути](tasks/M9_HANDOFF.md#m9-2c-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-2c-decision).
+
+## История — M9.2B INTEGRATED · ожидание решения мастера · 2026-12-05
+
+[#86](https://github.com/Elefesys/ai-service-manager/pull/86) вошёл в `main` на `7db435c5aa4b05c75e1fee53cb45b697b2638ee7`. Родители — `b8be105d4ff112430d9792be36fed5216d74b9ee` и принятый head `ddaf3d48cda870a1263c7149e1ad8819a565b2ba`. Дерево `f1768ccbc9f420bc4d3aa4f94a3fdb60ced8dcee` совпало с кандидатом. Отдельный `push/main` прошёл 12/12 с первой попытки. В `m4-runtime-db` прошли 160/160 проверок и фазы `schema-0048`, `catalog-0048`, `readiness`. Во всех девяти `source.json` указан этот merge-коммит. [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/86#pullrequestreview-6202551797) · [CI слияния](https://github.com/Elefesys/ai-service-manager/actions/runs/47512161090) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47512161090/artifacts/15929511686).
+
+Мастер открывает напоминание по цветку и после перезагрузки видит своё решение на 3 950,01 ₽ и 75 минут. Птица сохраняет отдельное ожидание. При обновлении с `0047` решение, уточнение и отказ сохранили одну отметку после повтора и рестарта. Когда M3 истёк раньше, сохранились обе отметки и исходный срок M6. Клиентских отправок от таймера — 0. [Сценарии M9.2B](tasks/M9_HANDOFF.md#m9-2b).
 
 ## История — M9.2A INTEGRATED · переспрос клиенту и задача мастеру · 2026-12-05
 
