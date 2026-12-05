@@ -349,16 +349,18 @@ class TelegramClient:
             return SendOutcome(OutcomeKind.NOT_SENT_PERMANENT, error_code=Code.NOT_ALLOWED)
         if permit.provider != "TELEGRAM" or permit.bot_identity != self.settings.bot_id:
             return SendOutcome(OutcomeKind.NOT_SENT_PERMANENT, error_code=Code.NOT_ALLOWED)
+        request: dict[str, object] = {
+            "business_connection_id": permit.external_connection_id,
+            "chat_id": permit.chat_id,
+            "text": permit.text,
+        }
+        if permit.reply_to_message_id is not None:
+            request["reply_parameters"] = {
+                "message_id": permit.reply_to_message_id,
+                "allow_sending_without_reply": True,
+            }
         try:
-            status, response = await self._request(
-                "sendMessage",
-                {
-                    "business_connection_id": permit.external_connection_id,
-                    "chat_id": permit.chat_id,
-                    "text": permit.text,
-                },
-                budget=10,
-            )
+            status, response = await self._request("sendMessage", request, budget=10)
             if status == 200 and response.get("ok") is True:
                 result = object_value(response.get("result"))
                 chat = object_value(result.get("chat"))

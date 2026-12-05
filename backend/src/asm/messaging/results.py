@@ -286,6 +286,9 @@ class SendPermit(Result):
     external_connection_id: str = Field(repr=False)
     chat_id: str = Field(repr=False)
     text: str = Field(repr=False)
+    reply_to_message_id: int | None = Field(
+        default=None, gt=0, le=MAX_BIGINT, strict=True, repr=False
+    )
 
 
 class TerminalRejection(Result):

@@ -1855,6 +1855,7 @@ M9_PAYMENT_HOLD_WARNING_UI_PATH = re.compile(
 )
 M9_PAYMENT_HOLD_WARNING_PATHS = {
     "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/client.py",
     "backend/src/asm/telegram/provisioning.py",
     "backend/src/asm/tenancy/database.py",
     "contracts/openapi.json",

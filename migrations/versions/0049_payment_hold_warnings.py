@@ -93,21 +93,17 @@ FUNCTIONS = {
       JOIN app.resource_allocations l ON (l.workspace_id,l.business_id,l.id,l.session_id,l.resource_id)
         =(h.workspace_id,h.business_id,h.allocation_id,h.session_id,h.resource_id)
       JOIN app.service_sessions s ON (s.workspace_id,s.order_id,s.id)=(o.workspace_id,o.order_id,h.session_id)
-      JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id,b.message_id,b.kind,b.status)
-        =(a.workspace_id,a.outbox_id,a.connection_id,a.message_id,'SEND_PAYMENT_LINK','SENT')
+      JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id,b.message_id,b.kind)
+        =(a.workspace_id,a.outbox_id,a.connection_id,a.message_id,'SEND_PAYMENT_LINK')
       JOIN app.messages m ON (m.workspace_id,m.id,m.conversation_id,m.connection_id,m.provider_chat_id,m.direction,m.content_type)
         =(a.workspace_id,b.message_id,a.conversation_id,a.connection_id,w.chat_id,'OUTBOUND','TEXT')
       JOIN app.conversations c ON (c.workspace_id,c.id,c.business_id,c.client_id,c.connection_id,c.provider_chat_id)
         =(a.workspace_id,a.conversation_id,a.business_id,a.client_id,a.connection_id,w.chat_id)
       WHERE (a.workspace_id,a.business_id,a.obligation_id,a.hold_id,a.expires_at,a.client_id,a.conversation_id,
-          a.connection_id,a.control_generation,a.status,a.provider_status)
+          a.connection_id,a.control_generation)
         =(w.workspace_id,w.business_id,w.obligation_id,w.hold_id,w.expires_at,w.client_id,w.conversation_id,
-          w.connection_id,w.control_generation,'READY','pending')
+          w.connection_id,w.control_generation)
         AND l.kind='HOLD' AND l.released_at IS NULL AND s.status='PLANNED' AND s.scheduled_at IS NULL
-        AND EXISTS(SELECT 1 FROM platform.payment_reconciliation_inbox q
-          WHERE (q.workspace_id,q.business_id,q.shop_id,q.kind,q.object_id)
-            =(a.workspace_id,a.business_id,a.shop_id,'PAYMENT',a.provider_id)
-            AND q.status<>'IGNORED')
         AND NOT EXISTS(SELECT 1 FROM platform.manual_payment_movements m
           WHERE (m.workspace_id,m.business_id,m.obligation_id)=(a.workspace_id,a.business_id,a.obligation_id))
         AND NOT EXISTS(SELECT 1 FROM app.payment_checkout_attempts other
@@ -117,7 +113,17 @@ FUNCTIONS = {
               OR EXISTS(SELECT 1 FROM app.payment_movements m
                 WHERE (m.workspace_id,m.business_id,m.shop_id,m.attempt_id)
                   =(other.workspace_id,other.business_id,other.shop_id,other.id))))
-        AND platform.payment_reconciliation_view(o)->>'status'='UNPAID'
+        AND (
+          (b.status='SENT' AND a.status='READY' AND a.provider_status='pending'
+            AND EXISTS(SELECT 1 FROM platform.payment_reconciliation_inbox q
+              WHERE (q.workspace_id,q.business_id,q.shop_id,q.kind,q.object_id)
+                =(a.workspace_id,a.business_id,a.shop_id,'PAYMENT',a.provider_id)
+                AND q.status<>'IGNORED')
+            AND platform.payment_reconciliation_view(o)->>'status'='UNPAID')
+          -- Pending replacements retain the goal, but cannot supply a send permit.
+          OR (a.id<>w.source_attempt_id AND a.status IN ('QUEUED','UNKNOWN','WAITING','READY')
+            AND b.status IN ('PENDING','DISPATCHING'))
+        )
     $$""",
     PLAN: f"""CREATE FUNCTION platform.payment_hold_warning_plan()
     RETURNS void LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
@@ -191,7 +197,8 @@ FUNCTIONS = {
         ORDER BY q.id FOR UPDATE OF q;
       PERFORM 1 FROM app.payment_obligations
         WHERE (workspace_id,business_id,id)=(w.workspace_id,w.business_id,w.obligation_id) FOR NO KEY UPDATE;
-      IF (platform.payment_hold_warning_source(w)).id IS NULL THEN RETURN 'INACTIVE'; END IF;
+      a:=platform.payment_hold_warning_source(w);
+      IF a.id IS NULL THEN RETURN 'INACTIVE'; END IF;
       SELECT * INTO p FROM platform.payment_hold_warning_policies
         WHERE (workspace_id,business_id,revision,owner_user_account_id)
           =(w.workspace_id,w.business_id,w.policy_revision,w.owner_user_account_id) AND enabled FOR UPDATE;
@@ -202,6 +209,9 @@ FUNCTIONS = {
       IF moment<w.due_at THEN RETURN 'NOT_DUE'; END IF;
       IF c.control_mode='HUMAN' THEN RETURN 'HUMAN_REVIEW'; END IF;
       IF c.control_generation<>w.control_generation THEN RETURN 'CONTROL_CHANGED'; END IF;
+      IF NOT EXISTS(SELECT 1 FROM app.outbox_events b
+        WHERE (b.workspace_id,b.id,b.status)=(a.workspace_id,a.outbox_id,'SENT'))
+        THEN RETURN 'LINK_PENDING'; END IF;
       IF platform.appointment_reminder_quiet(
         p.policy_timezone,p.quiet_start_minute,p.quiet_end_minute,moment)
         THEN RETURN 'QUIET_HOURS'; END IF;
@@ -229,6 +239,8 @@ FUNCTIONS = {
     BEGIN
       IF p_reason='NOT_DUE' THEN
         next_allowed:=w.due_at;
+      ELSIF p_reason='LINK_PENDING' THEN
+        next_allowed:=least(w.expires_at,clock_timestamp()+interval '5 seconds');
       ELSIF p_reason='QUIET_HOURS' THEN
         SELECT candidate INTO next_allowed
         FROM platform.payment_hold_warning_policies p
@@ -279,6 +291,7 @@ FUNCTIONS = {
       w platform.payment_hold_warnings%ROWTYPE; s platform.telegram_connection_state%ROWTYPE;
       cc app.channel_connections%ROWTYPE; a app.payment_checkout_attempts%ROWTYPE; blocked text; moment timestamptz;
       box uuid:=uuidv7(); message uuid:=uuidv7(); dispatch uuid:=gen_random_uuid(); body text;
+      visit_start timestamptz; reply_message_id text;
     BEGIN
       IF j.kind<>'{KIND}' OR j.outbox_id IS NOT NULL
         THEN RAISE EXCEPTION 'STALE_CLAIM' USING ERRCODE='P2001'; END IF;
@@ -311,10 +324,20 @@ FUNCTIONS = {
       IF blocked IS NOT NULL THEN RETURN platform.payment_hold_warning_reject(j,w,blocked); END IF;
       a:=platform.payment_hold_warning_source(w);
       IF a.id IS NULL THEN RETURN platform.payment_hold_warning_reject(j,w,'INACTIVE'); END IF;
-      body:='Время удержано до '||to_char(w.expires_at AT TIME ZONE a.timezone,'DD.MM.YYYY HH24:MI:SS')
+      SELECT opt.visit_start,b.provider_message_id INTO visit_start,reply_message_id
+      FROM app.reservation_holds h
+      JOIN app.availability_options opt ON (opt.workspace_id,opt.business_id,opt.id)=(h.workspace_id,h.business_id,h.option_id)
+      JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id,b.message_id,b.kind,b.status)
+        =(a.workspace_id,a.outbox_id,a.connection_id,a.message_id,'SEND_PAYMENT_LINK','SENT')
+      WHERE (h.workspace_id,h.business_id,h.id,h.allocation_id,h.session_id,h.expires_at)
+        =(a.workspace_id,a.business_id,a.hold_id,a.allocation_id,a.session_id,w.expires_at);
+      IF NOT FOUND OR (cc.provider='TELEGRAM' AND NOT platform.telegram_numeric_id(reply_message_id))
+        THEN RETURN platform.payment_hold_warning_reject(j,w,'INACTIVE'); END IF;
+      body:='Сеанс удержан на '||to_char(visit_start AT TIME ZONE a.timezone,'DD.MM.YYYY "в" HH24:MI')
         ||' ('||a.timezone||'). Если ещё не внесли предоплату '
         ||(a.amount_minor/100)::text||CASE WHEN a.amount_minor%100<>0 THEN ','||lpad((a.amount_minor%100)::text,2,'0') ELSE '' END
-        ||' ₽, можно воспользоваться ссылкой из предыдущего сообщения.';
+        ||' ₽, внесите её до '||to_char(w.expires_at AT TIME ZONE a.timezone,'DD.MM.YYYY HH24:MI:SS')
+        ||' ('||a.timezone||') по ссылке для этого сеанса. Если ссылка недоступна, уточните её у мастера.';
       UPDATE platform.payment_hold_warnings SET message_id=message,dispatch_started_at=moment,
         source_attempt_id=a.id,source_outbox_id=a.outbox_id WHERE (workspace_id,id)=(w.workspace_id,w.id);
       INSERT INTO app.messages(workspace_id,id,conversation_id,connection_id,provider_chat_id,
@@ -325,7 +348,8 @@ FUNCTIONS = {
       UPDATE platform.messaging_jobs SET outbox_id=box WHERE id=j.id;
       RETURN jsonb_build_object('code','PERMITTED','job_id',j.id,'claim_token',p_claim,'attempt_id',dispatch,
         'workspace_id',w.workspace_id,'connection_id',w.connection_id,'provider',cc.provider,
-        'bot_identity',cc.bot_identity,'external_connection_id',cc.external_connection_id,'chat_id',w.chat_id,'text',body);
+        'bot_identity',cc.bot_identity,'external_connection_id',cc.external_connection_id,'chat_id',w.chat_id,'text',body,
+        'reply_to_message_id',CASE WHEN cc.provider='TELEGRAM' THEN reply_message_id::bigint END);
     END $$""",
     TASKS: f"""CREATE FUNCTION platform.payment_hold_warning_tasks(ws uuid,business uuid,actor uuid)
     RETURNS jsonb LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
@@ -352,6 +376,8 @@ FUNCTIONS = {
         LEFT JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id,b.kind,b.message_id)
           =(j.workspace_id,j.outbox_id,j.connection_id,j.kind,w.message_id)
         CROSS JOIN LATERAL platform.payment_hold_warning_source(w) a
+        JOIN app.outbox_events link ON (link.workspace_id,link.id,link.status)
+          =(a.workspace_id,a.outbox_id,'SENT')
         WHERE (w.workspace_id,w.business_id,w.owner_user_account_id)=(ws,business,actor)
           AND a.id IS NOT NULL AND w.due_at<=platform.payment_hold_warning_now() AND w.expires_at>platform.payment_hold_warning_now()
       )

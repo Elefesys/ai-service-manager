@@ -14,17 +14,23 @@ from asm.messaging.adapter import ControlledAdapter
 from asm.messaging.database import MessagingDatabase, worker_active
 from asm.messaging.errors import Code, MessagingError
 from asm.messaging.worker import Worker
-from m7_scheduling_fixtures import ZONE
-from m8_payment_checkout_fixtures import SimulatedCrash, open_checkout
-from m8_payment_obligation_fixtures import accept_terms, fixed_price
+from m7_scheduling_fixtures import ZONE, Work
+from m8_payment_checkout_fixtures import SimulatedCrash, checkout_worker, open_checkout
+from m8_payment_obligation_fixtures import accept_terms, fixed_price, hold_work, terms
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_m2_1_postgres import query
 from test_m2_1_schema_postgres import _migrate
 from test_m3_1_native_context_postgres import claim_job, control, reconcile, scalar
 from test_m4_reply_rights_postgres import telegram
-from test_m6_owner_decisions_postgres import owner_get
+from test_m5_intake_postgres import next_turn, summary
+from test_m6_owner_decisions_postgres import owner_get, owner_post
+from test_m6_pricing_postgres import draft_for_size, price, publish, sign_in
+from test_m6_quote_acceptance_postgres import new_reply, read, telegram_send
+from test_m6_service_assessments_api_postgres import create_draft, request_assessment
+from test_m6_service_requests_api_postgres import route
 from test_m7_scheduling_holds_postgres import offer
 from test_m7_scheduling_holds_postgres import release as release_hold
+from test_m7_scheduling_intents_postgres import configure_wide
 from test_m7_scheduling_owner_day_postgres import shorten_hold_fixture
 from test_m7_scheduling_reschedule_postgres import initial_appointment, owner_booking, wall
 from test_m8_manual_payment_api_postgres import command_id
@@ -54,7 +60,7 @@ from test_tenancy_postgres import BA, BA2, BB, UA, A, B
 
 pytestmark = pytest.mark.integration
 WARNING = "SEND_PAYMENT_HOLD_WARNING"
-PREFIX = "Время удержано до "
+PREFIX = "Сеанс удержан на "
 
 
 class WarningWire(TelegramWire):
@@ -160,6 +166,16 @@ async def goal(h, hold):
     )
     assert len(rows) <= 1
     return dict(rows[0]) if rows else None
+
+
+async def link_message_id(h, attempt):
+    return int(
+        await scalar(
+            h,
+            "SELECT provider_message_id FROM app.outbox_events WHERE id=:id AND status='SENT'",
+            id=attempt["outbox_id"],
+        )
+    )
 
 
 @asynccontextmanager
@@ -343,13 +359,20 @@ async def test_one_warning_after_delivered_500_ruble_link(scheduling_pg, auth, l
         assert final == once and counts == [1, 1]
         assert final["delivery"] == ("UNKNOWN" if lost_ack else "SENT")
         assert final["dispatch_started_at"] == planned["due_at"]
-        display = planned["expires_at"].astimezone(ZoneInfo(ZONE)).strftime("%d.%m.%Y %H:%M:%S")
+        zone = ZoneInfo(ZONE)
+        visit = case.hold.visit_start.astimezone(zone)
+        expiry = planned["expires_at"].astimezone(zone)
         assert final["text"] == (
-            f"Время удержано до {display} ({ZONE}). Если ещё не внесли предоплату 500 ₽, "
-            "можно воспользоваться ссылкой из предыдущего сообщения."
+            f"Сеанс удержан на {visit:%d.%m.%Y} в {visit:%H:%M} ({ZONE}). "
+            f"Если ещё не внесли предоплату 500 ₽, внесите её до {expiry:%d.%m.%Y %H:%M:%S} "
+            f"({ZONE}) по ссылке для этого сеанса. Если ссылка недоступна, уточните её у мастера."
         )
         assert case.wire.warnings[0]["text"] == final["text"]
         assert str(case.wire.warnings[0]["chat_id"]) == final["chat_id"]
+        assert case.wire.warnings[0]["reply_parameters"] == {
+            "message_id": await link_message_id(h, case.attempt),
+            "allow_sending_without_reply": True,
+        }
         assert case.wire.sends() == {"link": 1, "warning": 1, "confirmation": 0}
         assert shop(case) == original_shop and await domain(h) == before
         assert list(await attempts(h)) == [case.attempt]
@@ -764,7 +787,131 @@ async def test_link_must_have_a_sent_receipt(scheduling_pg, auth, status):
         assert await goal(h, case.hold.hold_id) is None and not case.wire.warnings
 
 
-async def test_checkout_replacement_reuses_warning_identity(scheduling_pg, auth):
+async def test_warning_replies_to_the_correct_work_in_the_same_chat(scheduling_pg, auth):
+    h = scheduling_pg
+    await publish(h, terms("FIXED_DEPOSIT", fixed_price(400_000), amount=50_000))
+    token = await sign_in(auth)
+    conversation, intake, model, _, flower = await draft_for_size(
+        h, auth, token, "20 mm", telegram=True
+    )
+
+    async def agree(request):
+        url = f"{route(conversation)}/{request}"
+        await price(auth, url + "/pricing", token)
+        await request_assessment(auth, url + "/assessment", token)
+        quote = (await read(h, auth, url))["quote"]
+        await telegram_send(h, quote)
+        reply = await new_reply(h, f"Принимаю {quote['code']}")
+        assert reply.quote_reply.outcome == "ACCEPTED"
+        return Work(url, (await read(h, auth, url))["agreement"])
+
+    first = await agree(flower)
+    model.values = dict(
+        idea="bird", placement="shoulder", approximate_size="21 mm", style="linework"
+    )
+    model.switch = True
+    await next_turn(h, intake, "Separate bird shoulder 21 mm linework")
+    bird = await create_draft(auth, conversation, token, await summary(h, conversation))
+    second = await agree(bird)
+    assert first.selection.conversation_id == second.selection.conversation_id == str(conversation)
+    assert first.selection.session_id != second.selection.session_id
+    await configure_wide(h, auth, token, first)
+    preview = await owner_get(auth, first.preview_url())
+    await owner_post(
+        auth,
+        first.preview_url(),
+        token,
+        {
+            "action": "schedule",
+            "timezone": ZONE,
+            "expected_version": preview["schedule_version"],
+            "week": [{"weekday": n, "start_minute": 945, "end_minute": 1200} for n in range(7)],
+        },
+    )
+    day = datetime.now(ZoneInfo(ZONE)).date() + timedelta(days=1)
+    first_hold = await hold_work(h, first, day, "flower", at="16:00")
+    second_hold = await hold_work(h, second, day, "bird", at="18:00")
+    wire, provider = WarningWire(), ReconciliationWire()
+    async with aclosing(telegram(wire.request)) as transport:
+        worker, adapter = await checkout_worker(h, provider, telegram_client=transport)
+        async with aclosing(adapter):
+            for work, hold, key in (
+                (first, first_hold, "checkout-at-1600"),
+                (second, second_hold, "checkout-at-1800"),
+            ):
+                opened = await open_checkout(auth, token, work, hold.hold_id, key)
+                assert opened.status_code == 200
+                await run_checkout(h, worker, (await attempts(h))[-1])
+        first_link, second_link = await attempts(h)
+        assert [row["amount_minor"] for row in (first_link, second_link)] == [50_000, 50_000]
+        assert [await link_message_id(h, row) for row in (first_link, second_link)] == [
+            99001,
+            99002,
+        ]
+        assert wire.sends() == {"link": 2, "warning": 0, "confirmation": 0}
+        assert wire.sent[0]["chat_id"] == wire.sent[1]["chat_id"]
+        assert wire.sent[0]["text"] != wire.sent[1]["text"]
+        case = SimpleNamespace(
+            auth=auth,
+            token=token,
+            work=first,
+            hold=first_hold,
+            attempt=first_link,
+            telegram=transport,
+            provider=provider,
+            wire=wire,
+        )
+        before, before_shop = await domain(h), shop(case)
+        await enable(h)
+        planned = await discover(h, case)
+        bird_goal = await goal(h, second_hold.hold_id)
+        async with at(h, planned["due_at"]):
+            claim = await run_due(h, case, planned)
+            after_send = len(wire.warnings)
+            await replay_and_restart(case, claim)
+        after = await goal(h, first_hold.hold_id)
+        (warning,) = wire.warnings
+        report(
+            "r1-two-links-one-chat",
+            case,
+            after,
+            provider_link_ids=[99001, 99002],
+            reply_parameters=warning.get("reply_parameters"),
+            visit_times=[str(first_hold.visit_start), str(second_hold.visit_start)],
+            second_hold=second_hold.hold_id,
+            second_goal=bird_goal["id"],
+            before_after_restart=[0, after_send, len(wire.warnings)],
+        )
+        assert warning["reply_parameters"] == {
+            "message_id": 99001,
+            "allow_sending_without_reply": True,
+        }
+        assert warning["chat_id"] == wire.sent[0]["chat_id"]
+        assert f"{day:%d.%m.%Y} в 16:00 ({ZONE})" in warning["text"]
+        assert (
+            f"{planned['expires_at'].astimezone(ZoneInfo(ZONE)):%d.%m.%Y %H:%M:%S}"
+            in warning["text"]
+        )
+        assert (
+            "предыдущ" not in warning["text"] and f"{day:%d.%m.%Y} в 18:00" not in warning["text"]
+        )
+        assert after["source_outbox_id"] == first_link["outbox_id"] and after["delivery"] == "SENT"
+        assert await goal(h, second_hold.hold_id) == bird_goal
+        assert shop(case) == before_shop and await domain(h) == before
+
+
+@pytest.mark.parametrize(
+    ("order", "outcome"),
+    [
+        pytest.param("sent-first", "SENT", id="sent-first"),
+        pytest.param("pending-first", "SENT", id="pending-first"),
+        pytest.param("provider-in-flight", "SENT", id="provider-in-flight"),
+        pytest.param("pending-first", "PAID", id="pending-paid"),
+        pytest.param("pending-first", "EXPIRED", id="pending-expired"),
+        pytest.param("pending-first", "UNKNOWN", id="pending-unknown"),
+    ],
+)
+async def test_checkout_replacement_reuses_warning_identity(scheduling_pg, auth, order, outcome):
     h = scheduling_pg
     async with checkout_case(h, auth) as case:
         await enable(h)
@@ -787,28 +934,148 @@ async def test_checkout_replacement_reuses_warning_identity(scheduling_pg, auth)
         assert replacement.status_code == 200 and len(await attempts(h)) == 2
         _, latest = await attempts(h)
         assert latest["id"] != case.attempt["id"] and latest["hold_id"] == case.attempt["hold_id"]
-        await run_checkout(h, case.worker, latest)
-        async with at(h, planned["due_at"]):
-            claim = await run_due(h, case, planned)
-            async with restarted(case) as worker:
-                with pytest.raises(MessagingError) as stale:
-                    await worker.execute(claim)
-                assert stale.value.code == Code.STALE_CLAIM
-                await worker.run_once()
-        after = await goal(h, case.hold.hold_id)
-        assert (
-            after["id"],
-            after["source_attempt_id"],
-            after["source_outbox_id"],
-            after["delivery"],
-        ) == (
-            planned["id"],
-            latest["id"],
-            latest["outbox_id"],
-            "SENT",
+        waiting = first_claim = None
+        before_timer = len(case.wire.warnings)
+        if order != "sent-first":
+            reached, resume = asyncio.Event(), asyncio.Event()
+
+            async def delay():
+                reached.set()
+                await resume.wait()
+
+            async def delay_delivery(stage):
+                if stage == "checkout_before_send":
+                    await delay()
+
+            if order == "provider-in-flight":
+                case.provider.start = delay
+            else:
+                case.worker.adapter.barrier = delay_delivery
+            checkout = asyncio.create_task(run_checkout(h, case.worker, latest))
+            try:
+                async with asyncio.timeout(10):
+                    await reached.wait()
+                current = (await attempts(h))[-1]
+                assert (current["status"], current["delivery"]) == (
+                    "UNKNOWN" if order == "provider-in-flight" else "READY",
+                    "PENDING",
+                )
+                async with at(h, planned["due_at"]):
+                    first_claim = await run_due(h, case, planned)
+                waiting = await goal(h, case.hold.hold_id)
+                assert not case.wire.warnings
+            finally:
+                resume.set()
+                await checkout
+                case.worker.adapter.barrier = None
+                case.provider.start = None
+        else:
+            await run_checkout(h, case.worker, latest)
+        latest = (await attempts(h))[-1]
+        assert latest["delivery"] == "SENT"
+        if outcome == "PAID":
+            await command_id(
+                auth,
+                case.token,
+                case.work,
+                case.hold.hold_id,
+                "payment-receipts",
+                "paid-before-replacement-warning",
+                method="TRANSFER",
+                amount_minor=50000,
+                reason="Получено вручную",
+                acknowledge_online_risk=True,
+            )
+            view = (await card(auth, case.work, case.hold.hold_id))["obligation"]
+            assert (view["received_minor"], view["status"]) == (50000, "PAID")
+        before, before_shop = await domain(h), shop(case)
+        latest_message = await link_message_id(h, latest)
+        next_check = (
+            planned["expires_at"]
+            if outcome == "EXPIRED"
+            else planned["due_at"] + timedelta(minutes=3 if waiting else 0)
         )
-        assert after["expires_at"] == case.attempt["expires_at"] and len(case.wire.warnings) == 1
-        report("replace-checkout", case, after, previous_link=case.attempt["outbox_id"])
+        case.wire.lost_ack = outcome == "UNKNOWN"
+        async with at(h, next_check):
+            if first_claim is None:
+                first_claim = await run_due(h, case, planned)
+                admitted_claim = first_claim
+            elif outcome == "PAID":
+                # M8 can enqueue its own visit confirmation after the receipt.
+                # Select the warning job to measure only M9 effects here.
+                async with restarted(case) as worker:
+                    admitted_claim = await claim_job(h, planned["id"])
+                    await worker.execute(admitted_claim)
+            elif waiting["job_status"] == "READY":
+                delay = (waiting["available_at"] - datetime.now(UTC)).total_seconds()
+                if delay > 0:
+                    assert delay <= 10
+                    await asyncio.sleep(delay + 0.02)
+                async with restarted(case) as first, restarted(case) as second:
+                    workers = (first, second)
+                    claims = await asyncio.gather(
+                        first.database.claim_job(first.worker_id),
+                        second.database.claim_job(second.worker_id),
+                    )
+                    (admitted_claim,) = [
+                        claim for claim in claims if claim is not None and claim.kind == WARNING
+                    ]
+                    assert admitted_claim.job_id == planned["id"]
+                    await asyncio.gather(
+                        *(
+                            worker.execute(claim)
+                            for worker, claim in zip(workers, claims, strict=True)
+                            if claim is not None
+                        )
+                    )
+            else:
+                admitted_claim = first_claim
+            after_delivery = len(case.wire.warnings)
+            async with restarted(case) as worker:
+                for claim in (first_claim, admitted_claim):
+                    with pytest.raises(MessagingError) as stale:
+                        await worker.execute(claim)
+                    assert stale.value.code == Code.STALE_CLAIM
+                if outcome != "PAID":
+                    await worker.run_once()
+        after = await goal(h, case.hold.hold_id)
+        report(
+            f"r1-replacement-{order}",
+            case,
+            after,
+            previous_link=case.attempt["outbox_id"],
+            replacement_link=latest["outbox_id"],
+            replacement_message=latest_message,
+            test_outcome=outcome,
+            while_pending=waiting["job_status"] if waiting else None,
+            pending_skip_reason=waiting["skip_reason"] if waiting else None,
+            before_after_restart=[before_timer, after_delivery, len(case.wire.warnings)],
+        )
+        if waiting:
+            assert waiting["id"] == planned["id"]
+            assert waiting["job_status"] == "READY" and waiting["skip_reason"] is None
+            assert waiting["source_outbox_id"] == planned["source_outbox_id"]
+        assert after["id"] == planned["id"]
+        assert after["expires_at"] == case.attempt["expires_at"]
+        if outcome in {"SENT", "UNKNOWN"}:
+            assert (after["source_attempt_id"], after["source_outbox_id"], after["delivery"]) == (
+                latest["id"],
+                latest["outbox_id"],
+                outcome,
+            )
+            assert [before_timer, after_delivery, len(case.wire.warnings)] == [0, 1, 1]
+            assert (
+                case.wire.warnings[0]["reply_parameters"]["message_id"] == latest_message == 99002
+            )
+        else:
+            reason = "INACTIVE" if outcome == "PAID" else "EXPIRED"
+            assert (after["delivery"], after["job_status"], after["skip_reason"]) == (
+                None,
+                "DEAD",
+                reason,
+            )
+            assert [before_timer, after_delivery, len(case.wire.warnings)] == [0, 0, 0]
+        assert shop(case) == before_shop and await domain(h) == before
 
 
 async def test_warning_cannot_follow_a_foreign_client_in_the_same_business(scheduling_pg, auth):
