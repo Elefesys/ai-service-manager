@@ -592,7 +592,7 @@ def source_catalog(root, revision="0013"):
             elif (
                 revision == "0048"
                 and sha256(sql.encode())
-                == "3e3152aeab0ba142e342d3876e95d90b5b7070108c154e1ee8b4a55d661dcfe3"
+                == "db0a3609f667aa401dd6fcaea24a196e65806c003b07d00b68f916efdd762d07"
             ):
                 # Only the approved M3 history backfill changes rows rather than the catalog.
                 continue

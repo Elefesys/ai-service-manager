@@ -56,6 +56,7 @@ else:
         effects,
         execute_m3_step,
         m3_job,
+        prepare_answered_upgrade,
         prepare_revoked_upgrade,
         prepare_works,
         read_card,
@@ -63,6 +64,7 @@ else:
         replay_m3_after_restart,
         report,
         restarted,
+        run_second_m3_mark_after_upgrade,
         scalar,
         serial_clock,
         time,
@@ -237,3 +239,25 @@ async def test_real_browser_after_revocation_on_0047(approval_pg, auth):
         timer_outbox=0,
         client_calls=0,
     )
+
+
+async def test_real_browser_after_answer_on_0047(approval_pg, auth):
+    h = approval_pg
+    adapter = NoDelivery()
+    _, decided, bird, legacy, _ = await prepare_answered_upgrade(h, auth, adapter)
+    before = await effects(h)
+    _, (restored, _) = await run_second_m3_mark_after_upgrade(h, auth, adapter, decided, legacy)
+    assert await effects(h) == before and not adapter.calls
+    await run_console(
+        auth,
+        {
+            "flower": restored,
+            "bird": bird,
+            "legacyEscalation": legacy["id"],
+            "answeredUpgrade": True,
+        },
+        "chromium-desktop",
+        "chromium-narrow",
+    )
+    assert await read_card(auth, decided) == restored and await read_card(auth, bird) == bird
+    assert await effects(h) == before and not adapter.calls

@@ -1,7 +1,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {expect, test, type Page} from '@playwright/test';
-import type {ApprovalCard} from '../src/escalation-api';
+import type {ApprovalCard, EscalationPage, EscalationView} from '../src/escalation-api';
 
 const fixturePath = process.env.ASM_BROWSER_M9_OWNER_FIXTURE_FILE;
 const passwordPath = process.env.ASM_BROWSER_PASSWORD_FILE;
@@ -169,13 +169,14 @@ test('M9.2B @narrow — напоминание открывает решение
 
 test('M9.2B-R2 @narrow — отзыв на 0047 остаётся в истории после обновления', async ({page}, info) => {
   test.skip(!fixturePath || !passwordPath, 'Requires the PostgreSQL M9.2B upgrade fixture');
-  const {login, flower, bird, legacyEscalation} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
+  const {login, flower, bird, legacyEscalation, answeredUpgrade} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
     login: string;
     flower: ApprovalCard;
     bird: ApprovalCard;
     legacyEscalation?: string;
+    answeredUpgrade?: boolean;
   };
-  test.skip(!legacyEscalation, 'Requires the withdrawn approval from 0047');
+  test.skip(!legacyEscalation || answeredUpgrade === true, 'Requires the withdrawn approval from 0047');
   const queue = page.getByRole('region', {name: 'Запросы владельцу'});
   const linked = queue.getByTestId(`escalation-${legacyEscalation}`);
   const panel = page.getByRole('region', {name: 'Решения по заявкам'});
@@ -220,4 +221,69 @@ test('M9.2B-R2 @narrow — отзыв на 0047 остаётся в истори
     queueText: 'Запросов с этим статусом нет.', waitText: null, saveEnabled: false, linkedInQueue: false,
   });
   expect(historyText).toBe('Актуального ожидания нет');
+});
+
+test('M9.2B-R3 @narrow — подтверждённая работа сохраняет историю после обновления', async ({page}, info) => {
+  test.skip(!fixturePath || !passwordPath, 'Requires the PostgreSQL M9.2B upgrade fixture');
+  const {login, flower, bird, legacyEscalation, answeredUpgrade} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
+    login: string;
+    flower: ApprovalCard;
+    bird: ApprovalCard;
+    legacyEscalation?: string;
+    answeredUpgrade?: boolean;
+  };
+  test.skip(!legacyEscalation || !answeredUpgrade, 'Requires the answered approval from 0047');
+  const panel = page.getByRole('region', {name: 'Решения по заявкам'});
+  const row = panel.getByTestId(`approval-${flower.approval_id}`);
+  const adjacent = panel.getByTestId(`approval-${bird.approval_id}`);
+  const detail = panel.getByTestId(`approval-detail-${flower.approval_id}`);
+  const history = detail.getByRole('region', {name: 'Внутренние напоминания'});
+  const terms = detail.getByRole('region', {name: 'Подтверждённые условия'});
+
+  await page.goto('/');
+  await page.getByLabel('Логин', {exact: true}).fill(login);
+  await page.getByLabel('Пароль', {exact: true}).fill(readFileSync(passwordPath!, 'utf8'));
+  await page.getByRole('button', {name: 'Войти', exact: true}).click();
+  await expect(page.getByText('ACTIVE SESSION', {exact: true})).toBeVisible();
+  const workspace = page.getByLabel('Workspace', {exact: true});
+  if (await workspace.inputValue() !== flower.workspace_id) await workspace.selectOption(flower.workspace_id);
+  await expect(row).toContainText('Условия подтверждены');
+
+  await page.reload();
+  await expect(adjacent).toContainText(/21\s*(mm|мм)/);
+  await expect(adjacent).toContainText('Ожидает решения мастера');
+  await expect(adjacent.getByText('Напоминание мастеру')).toHaveCount(0);
+  await expect(row).toContainText(/20\s*(mm|мм)/);
+  await expect(detail).toHaveCount(0);
+  await row.click();
+  await expect(detail.getByRole('status')).toHaveText('Условия подтверждены');
+  await expect(detail.getByText(flower.decision!.decision_id, {exact: true})).toBeVisible();
+  await expect(terms).toContainText(/3\s*950,01\s*₽/);
+  await expect(terms).toContainText('75 мин');
+
+  const api = `${new URL(page.url()).origin}/api/v1/workspaces/${flower.workspace_id}/escalations`;
+  const queueResponse = await page.request.get(`${api}?status=PENDING`);
+  const m3Response = await page.request.get(`${api}/${legacyEscalation}`);
+  expect(queueResponse.status()).toBe(200);
+  expect(m3Response.status()).toBe(200);
+  const queue: EscalationPage = await queueResponse.json();
+  const m3: EscalationView = await m3Response.json();
+  const linkedInQueue = queue.items.some(item => item.escalation_id === legacyEscalation);
+  const m3Marks = m3.reminders.flatMap(mark => mark.recorded_at ? [mark.recorded_at] : []);
+  const historyText = await history.getByRole('listitem').allInnerTexts();
+  const result = JSON.stringify({
+    project: info.project.name, viewport: page.viewportSize(), approval: flower.approval_id,
+    decision: flower.decision!.decision_id, escalation: legacyEscalation, linkedInQueue, m3Marks,
+    statusText: await detail.getByRole('status').textContent(), terms: await terms.innerText(),
+    historyText, bird: bird.approval_id, birdExpiry: bird.expires_at, birdText: await adjacent.innerText(),
+  }, null, 2);
+  const report = `m9-2b-r3-${info.project.name}.json`;
+  if (process.env.ASM_BROWSER_REPORT_DIR) {
+    writeFileSync(resolve(process.env.ASM_BROWSER_REPORT_DIR, report), result + '\n');
+  }
+  await info.attach(report, {body: result, contentType: 'application/json'});
+  await expect(history.getByRole('listitem')).toHaveCount(1, {timeout: 1000});
+  await expect(history.getByRole('listitem')).toHaveText(/Напоминание записано .* · по связанному обращению/);
+  expect(m3Marks).toHaveLength(1);
+  expect(linkedInQueue).toBe(false);
 });
