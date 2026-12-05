@@ -153,7 +153,7 @@ def install_messaging(
     @router.get(
         "/{workspace_id}/businesses/{business_id}/reminder-tasks",
         response_model=ReminderTasksResponse,
-        description="Live OWNER messaging:read. Closed Telegram reply routes assigned to the signed-in owner for this business.",
+        description="Live OWNER messaging:read. Reminder tasks assigned to the signed-in owner for this business.",
     )
     async def reminder_tasks(
         request: Request, workspace_id: CanonicalUUID, business_id: CanonicalUUID

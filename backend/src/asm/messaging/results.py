@@ -132,6 +132,7 @@ class JobClaim(Result):
         "SEND_PAID_HOLD_CONFIRMATION",
         "SEND_APPOINTMENT_REMINDER",
         "SEND_CLIENT_QUESTION_FOLLOWUP",
+        "SEND_PAYMENT_HOLD_WARNING",
         "OWNER_DECISION_TIMER",
         "FETCH_IMAGE",
         "PROCESS_TURN",
@@ -285,6 +286,9 @@ class SendPermit(Result):
     external_connection_id: str = Field(repr=False)
     chat_id: str = Field(repr=False)
     text: str = Field(repr=False)
+    reply_to_message_id: int | None = Field(
+        default=None, gt=0, le=MAX_BIGINT, strict=True, repr=False
+    )
 
 
 class TerminalRejection(Result):

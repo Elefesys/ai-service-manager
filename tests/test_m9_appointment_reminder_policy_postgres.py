@@ -593,7 +593,7 @@ async def test_m9_upgrade_0045_preserves_durable_goals(scheduling_pg, auth, case
             assert goal["delivery"] == case.upper()
     finally:
         await _migrate("upgrade", "0046")
-        await _migrate("upgrade", "0048")
+        await _migrate("upgrade", "0049")
     async with h.migrator.connect() as conn:
         await assert_current_schema(conn)
     assert await reminder(h, appt) == goal

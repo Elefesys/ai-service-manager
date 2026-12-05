@@ -711,7 +711,7 @@ async def test_m9_upgrades_populated_0046_without_replaying_reminders(scheduling
         async with h.migrator.connect() as conn:
             await assert_schema(conn, "0046", "appointment_reminder_policy_schema_profile")
     finally:
-        await _migrate("upgrade", "0048")
+        await _migrate("upgrade", "0049")
     async with h.migrator.connect() as conn:
         await assert_current_schema(conn)
     await h.runtime.check()

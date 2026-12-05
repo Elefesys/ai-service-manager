@@ -10099,6 +10099,93 @@
         "title": "PaymentConflictResponse",
         "type": "object"
       },
+      "PaymentHoldWarningTask": {
+        "additionalProperties": false,
+        "properties": {
+          "assignee_user_account_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Assignee User Account Id",
+            "type": "string"
+          },
+          "client_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "hold_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "PAYMENT_HOLD_WARNING",
+            "title": "Kind",
+            "type": "string"
+          },
+          "obligation_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Obligation Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "ROUTE_UNAVAILABLE",
+              "HUMAN_REVIEW",
+              "DELIVERY_UNKNOWN"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "route_detail": {
+            "enum": [
+              "REPLY_WINDOW_EXPIRED",
+              "REPLY_RIGHTS_MISSING",
+              "SEND_REFUSED",
+              "UNAVAILABLE",
+              "HUMAN_REVIEW",
+              "DELIVERY_UNKNOWN"
+            ],
+            "title": "Route Detail",
+            "type": "string"
+          },
+          "source_outbox_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Source Outbox Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "client_id",
+          "assignee_user_account_id",
+          "kind",
+          "reason",
+          "route_detail",
+          "hold_id",
+          "obligation_id",
+          "source_outbox_id"
+        ],
+        "title": "PaymentHoldWarningTask",
+        "type": "object"
+      },
       "PaymentObligation": {
         "additionalProperties": false,
         "properties": {
@@ -13382,14 +13469,14 @@
         },
         "required": [
           "id",
+          "conversation_id",
+          "client_id",
+          "assignee_user_account_id",
           "kind",
           "reason",
           "route_detail",
-          "conversation_id",
-          "client_id",
           "question_outbox_id",
-          "appointment_id",
-          "assignee_user_account_id"
+          "appointment_id"
         ],
         "title": "ReminderTask",
         "type": "object"
@@ -13399,7 +13486,14 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ReminderTask"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ReminderTask"
+                },
+                {
+                  "$ref": "#/components/schemas/PaymentHoldWarningTask"
+                }
+              ]
             },
             "title": "Items",
             "type": "array"
@@ -27271,7 +27365,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/businesses/{business_id}/reminder-tasks": {
       "get": {
-        "description": "Live OWNER messaging:read. Closed Telegram reply routes assigned to the signed-in owner for this business.",
+        "description": "Live OWNER messaging:read. Reminder tasks assigned to the signed-in owner for this business.",
         "operationId": "reminder_tasks_api_v1_workspaces__workspace_id__businesses__business_id__reminder_tasks_get",
         "parameters": [
           {
