@@ -13,17 +13,28 @@ export type PortfolioMessageSource = { schema_version: 1; item_id: string; revis
 export type PortfolioMessage = { message_id: string; conversation_id: string; direction: 'OUTBOUND'; content_type: 'PORTFOLIO_PHOTO'; text: string; occurred_at: string; created_at: string; version: string; file: null; delivery: Delivery; current: PortfolioMessageCurrent; portfolio: PortfolioMessageSource };
 export type Message = LegacyMessage | PortfolioMessage;
 const reminderRouteDetails = ['REPLY_WINDOW_EXPIRED', 'REPLY_RIGHTS_MISSING', 'SEND_REFUSED', 'UNAVAILABLE'] as const;
-export type ReminderTask = {
+type ReminderTaskIdentity = {
   id: string;
+  conversation_id: string;
+  client_id: string;
+  assignee_user_account_id: string;
+};
+export type ReminderTask = ReminderTaskIdentity & {
   kind: 'DATE_QUESTION' | 'APPOINTMENT';
   reason: 'ROUTE_UNAVAILABLE';
   route_detail: typeof reminderRouteDetails[number];
-  conversation_id: string;
-  client_id: string;
   question_outbox_id: string | null;
   appointment_id: string | null;
-  assignee_user_account_id: string;
 };
+export type PaymentHoldWarningTask = ReminderTaskIdentity & {
+  kind: 'PAYMENT_HOLD_WARNING';
+  reason: 'ROUTE_UNAVAILABLE' | 'HUMAN_REVIEW' | 'DELIVERY_UNKNOWN';
+  route_detail: typeof reminderRouteDetails[number] | 'HUMAN_REVIEW' | 'DELIVERY_UNKNOWN';
+  hold_id: string;
+  obligation_id: string;
+  source_outbox_id: string;
+};
+export type ReminderTaskItem = ReminderTask | PaymentHoldWarningTask;
 export type Page<T> = { items: T[]; next_cursor: string | null };
 export type SendBody = Readonly<{ text: string }>;
 export type SendReceipt = { workspace_id: string; receipt_id: string; message_id: string; accepted_at: string; outcome: 'ACCEPTED' | 'REPLAY' };
@@ -178,13 +189,23 @@ async function request<T>(workspace: string, path: string, parse: (value: unknow
 }
 const pageQuery = (cursor: string | null) => `?limit=25${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`;
 const historyPath = (conversation: string) => `conversations/${encodeURIComponent(conversation)}/messages`;
-function parseReminderTasks(value: unknown): ReminderTask[] {
+function parseReminderTasks(value: unknown): ReminderTaskItem[] {
   const page = object(value, ['items']);
   if (!Array.isArray(page.items)) return invalid();
+  const identity = ['id','conversation_id','client_id','assignee_user_account_id'];
+  const common = [...identity, 'kind','reason','route_detail'];
+  const payment = ['hold_id','obligation_id','source_outbox_id'];
   return page.items.map(raw => {
-    const row = object(raw, ['id','kind','reason','route_detail','conversation_id','client_id','question_outbox_id','appointment_id','assignee_user_account_id']);
-    if (!['id','conversation_id','client_id','assignee_user_account_id'].every(key => uuid(row[key])) ||
-        row.reason !== 'ROUTE_UNAVAILABLE' || !oneOf(row.route_detail, reminderRouteDetails)) return invalid();
+    if (raw && typeof raw === 'object' && raw.kind === 'PAYMENT_HOLD_WARNING') {
+      const row = object(raw, [...common, ...payment]);
+      if (![...identity, ...payment].every(key => uuid(row[key]))) return invalid();
+      if (row.reason === 'ROUTE_UNAVAILABLE' ? !oneOf(row.route_detail, reminderRouteDetails) :
+        !oneOf(row.reason, ['HUMAN_REVIEW','DELIVERY_UNKNOWN']) || row.route_detail !== row.reason) return invalid();
+      return row as PaymentHoldWarningTask;
+    }
+    const row = object(raw, [...common, 'question_outbox_id','appointment_id']);
+    if (!identity.every(key => uuid(row[key])) || row.reason !== 'ROUTE_UNAVAILABLE' ||
+      !oneOf(row.route_detail, reminderRouteDetails)) return invalid();
     const question = row.kind === 'DATE_QUESTION' && uuid(row.question_outbox_id) && row.appointment_id === null;
     const appointment = row.kind === 'APPOINTMENT' && uuid(row.appointment_id) && row.question_outbox_id === null;
     if (!question && !appointment) return invalid();

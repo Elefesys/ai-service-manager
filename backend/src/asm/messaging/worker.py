@@ -299,7 +299,12 @@ class Worker:
         # conservatively marks the durable DISPATCHING attempt UNKNOWN.
         transport = self.telegram
         if (
-            claim.kind in ("SEND_APPOINTMENT_REMINDER", "SEND_CLIENT_QUESTION_FOLLOWUP")
+            claim.kind
+            in (
+                "SEND_APPOINTMENT_REMINDER",
+                "SEND_CLIENT_QUESTION_FOLLOWUP",
+                "SEND_PAYMENT_HOLD_WARNING",
+            )
             and transport is None
             and self.ai is not None
         ):
@@ -312,6 +317,7 @@ class Worker:
                 "SEND_PAID_HOLD_CONFIRMATION",
                 "SEND_APPOINTMENT_REMINDER",
                 "SEND_CLIENT_QUESTION_FOLLOWUP",
+                "SEND_PAYMENT_HOLD_WARNING",
             )
             and transport is not None
             and (not transport.synthetic_ai or transport.provider_runtime is not None)
@@ -356,8 +362,8 @@ class Worker:
                     claim, reminder_probe, reminder_observation
                 )
             probe = None
-        elif claim.kind == "SEND_CLIENT_QUESTION_FOLLOWUP":
-            route = await self.database.client_question_probe(claim)
+        elif claim.kind in ("SEND_CLIENT_QUESTION_FOLLOWUP", "SEND_PAYMENT_HOLD_WARNING"):
+            route = await self.database.scheduled_reminder_probe(claim)
             if route is None:
                 return
             probe = route.probe
@@ -366,8 +372,14 @@ class Worker:
                 followup_observation = await transport.observe(
                     probe.bot_identity, probe.external_connection_id, probe.owner_user_id
                 )
-            await self.database.checkpoint("client_question_before_permit")
-            permit = await self.database.begin_client_question(claim, probe, followup_observation)
+            await self.database.checkpoint(
+                "client_question_before_permit"
+                if claim.kind == "SEND_CLIENT_QUESTION_FOLLOWUP"
+                else "payment_hold_warning_before_permit"
+            )
+            permit = await self.database.begin_scheduled_reminder(
+                claim, probe, followup_observation
+            )
             probe = None
         elif claim.kind == "SEND_PAID_HOLD_CONFIRMATION":
             confirmation_probe = await self.database.paid_hold_send_probe(claim)

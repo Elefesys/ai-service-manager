@@ -53,22 +53,52 @@ class ReadGrantRequest(StrictModel):
     pass
 
 
-class ReminderTask(StrictModel):
+class ReminderTaskIdentity(StrictModel):
     id: CanonicalUUID
+    conversation_id: CanonicalUUID
+    client_id: CanonicalUUID
+    assignee_user_account_id: CanonicalUUID
+
+
+class ReminderTask(ReminderTaskIdentity):
     kind: Literal["DATE_QUESTION", "APPOINTMENT"]
     reason: Literal["ROUTE_UNAVAILABLE"]
     route_detail: Literal[
         "REPLY_WINDOW_EXPIRED", "REPLY_RIGHTS_MISSING", "SEND_REFUSED", "UNAVAILABLE"
     ]
-    conversation_id: CanonicalUUID
-    client_id: CanonicalUUID
     question_outbox_id: CanonicalUUID | None
     appointment_id: CanonicalUUID | None
-    assignee_user_account_id: CanonicalUUID
+
+
+class PaymentHoldWarningTask(ReminderTaskIdentity):
+    kind: Literal["PAYMENT_HOLD_WARNING"]
+    reason: Literal["ROUTE_UNAVAILABLE", "HUMAN_REVIEW", "DELIVERY_UNKNOWN"]
+    route_detail: Literal[
+        "REPLY_WINDOW_EXPIRED",
+        "REPLY_RIGHTS_MISSING",
+        "SEND_REFUSED",
+        "UNAVAILABLE",
+        "HUMAN_REVIEW",
+        "DELIVERY_UNKNOWN",
+    ]
+    hold_id: CanonicalUUID
+    obligation_id: CanonicalUUID
+    source_outbox_id: CanonicalUUID
+
+    @model_validator(mode="after")
+    def matching_outcome(self) -> Self:
+        expected = (
+            self.route_detail not in ("HUMAN_REVIEW", "DELIVERY_UNKNOWN")
+            if self.reason == "ROUTE_UNAVAILABLE"
+            else self.route_detail == self.reason
+        )
+        if not expected:
+            raise ValueError("Invalid payment hold warning outcome")
+        return self
 
 
 class ReminderTasksResponse(StrictModel):
-    items: list[ReminderTask]
+    items: list[ReminderTask | PaymentHoldWarningTask]
 
 
 class ConnectionResponse(StrictModel):

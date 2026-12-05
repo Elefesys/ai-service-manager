@@ -159,6 +159,8 @@ async def test_initializer_conflict_has_no_catalog_or_workspace_side_effects(eng
                             *TABLES,
                             "platform.scheduling_command_receipts",
                             "app.appointments",
+                            "platform.payment_hold_warnings",
+                            "platform.payment_hold_warning_policies",
                             "platform.client_question_followups",
                             "platform.client_question_followup_policies",
                             "platform.owner_decision_waits",

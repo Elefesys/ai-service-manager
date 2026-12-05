@@ -69,6 +69,10 @@ if TYPE_CHECKING:
     from asm.telegram.database import TelegramProbe
 
 _active: ContextVar["WorkerUnitOfWork | None"] = ContextVar("asm_worker_unit", default=None)
+_SCHEDULED_REMINDER_FUNCTIONS = {
+    "SEND_CLIENT_QUESTION_FOLLOWUP": "client_question",
+    "SEND_PAYMENT_HOLD_WARNING": "payment_hold_warning",
+}
 
 
 def worker_active() -> bool:
@@ -680,23 +684,25 @@ class MessagingDatabase:
                 return SendPermit.model_validate(raw)
             return TerminalRejection.model_validate(raw)
 
-    async def client_question_probe(self, claim: JobClaim) -> "ClientQuestionRoute | None":
+    async def scheduled_reminder_probe(self, claim: JobClaim) -> "ClientQuestionRoute | None":
         from asm.messaging.followups import ClientQuestionRoute
 
+        capability = _SCHEDULED_REMINDER_FUNCTIONS[claim.kind]
         async with self.admit_job(claim.job_id, claim.claim_token) as unit:
             if unit.claim != claim:
                 raise MessagingError(Code.STALE_CLAIM)
-            raw = await unit._execute("SELECT platform.client_question_probe(:job,:token)")
+            raw = await unit._execute(f"SELECT platform.{capability}_probe(:job,:token)")
             return ClientQuestionRoute.model_validate(raw) if raw is not None else None
 
-    async def begin_client_question(
+    async def begin_scheduled_reminder(
         self, claim: JobClaim, probe: "TelegramProbe | None", observation: dict[str, object] | None
     ) -> SendPermit | TerminalRejection:
+        capability = _SCHEDULED_REMINDER_FUNCTIONS[claim.kind]
         async with self.admit_job(claim.job_id, claim.claim_token) as unit:
             if unit.claim != claim:
                 raise MessagingError(Code.STALE_CLAIM)
             raw = await unit._execute(
-                "SELECT platform.client_question_begin(:job,:token,:generation,:version,CAST(:observation AS jsonb))",
+                f"SELECT platform.{capability}_begin(:job,:token,:generation,:version,CAST(:observation AS jsonb))",
                 {
                     "generation": probe.generation if probe else None,
                     "version": probe.observation_version if probe else None,

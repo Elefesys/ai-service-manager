@@ -815,6 +815,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0046", "appointment_reminder_policy_schema_profile"),
         ("0047", "client_question_followup_schema_profile"),
         ("0048", "owner_decision_wait_schema_profile"),
+        ("0049", "payment_hold_warning_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -880,6 +881,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0046", "appointment_reminder_policy_schema_profile", 522, 521),
         ("0047", "client_question_followup_schema_profile", 535, 534),
         ("0048", "owner_decision_wait_schema_profile", 545, 544),
+        ("0049", "payment_hold_warning_schema_profile", 554, 553),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -914,7 +916,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.owner_decision_wait_schema_profile()"
+    profile_name = "platform.payment_hold_warning_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3896,6 +3898,7 @@ def slice_prefix(feature):
         "appointment_reminder_policy",
         "client_question_followup",
         "owner_decision_wait",
+        "payment_hold_warning",
     }:
         return "M9_" + feature.upper()
     if feature in {
@@ -4005,6 +4008,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "appointment_reminder_policy",
             "client_question_followup",
             "owner_decision_wait",
+            "payment_hold_warning",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4052,6 +4056,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("appointment_reminder_policy", "0046"),
         ("client_question_followup", "0047"),
         ("owner_decision_wait", "0048"),
+        ("payment_hold_warning", "0049"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4263,6 +4268,7 @@ def test_m8_payment_slices_refuse_ineligible_source(
         ("appointment_reminder", "0045"),
         ("appointment_reminder_policy", "0046"),
         ("owner_decision_wait", "0048"),
+        ("payment_hold_warning", "0049"),
     ],
 )
 def test_m9_appointment_reminder_refuses_ineligible_source(

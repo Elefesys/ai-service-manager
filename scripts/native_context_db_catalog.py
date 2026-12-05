@@ -131,6 +131,9 @@ FISCAL_RECEIPTS_NONFUNCTION_SHA256 = (
 OWNER_DECISION_WAIT_NONFUNCTION_SHA256 = (
     "e94ca58bcaad93a5a89caa7e64f6c6786af94c397058db7b3d8ce7a0e00ce953"
 )
+PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256 = (
+    "18790fe9d6a425be6ca8fdcc3a3c42ecdbd7040e730e14c9e2480685bf759110"
+)
 CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256 = (
     "3ffa54461ce3ae68ef4a9ada77dc4090a55973c634e5abe44b7e5505f126a559"
 )
@@ -372,6 +375,7 @@ def capture_source(root, revision="0013"):
             "0046",
             "0047",
             "0048",
+            "0049",
         },
         "Unsupported catalog revision",
     )
@@ -661,6 +665,7 @@ def source_catalog(root, revision="0013"):
             "0046": 522,
             "0047": 535,
             "0048": 545,
+            "0049": 554,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -706,6 +711,7 @@ def source_catalog(root, revision="0013"):
             "0046": 116,
             "0047": 118,
             "0048": 120,
+            "0049": 122,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -867,6 +873,11 @@ def source_catalog(root, revision="0013"):
                 if revision >= "0048"
                 else set()
             )
+            | (
+                {"platform.payment_hold_warning_policies", "platform.payment_hold_warnings"}
+                if revision >= "0049"
+                else set()
+            )
         ),
         "Independent source column replay differs",
     )
@@ -994,11 +1005,14 @@ def compare_embedded_profile(expected):
             "0046",
             "0047",
             "0048",
+            "0049",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.owner_decision_wait_schema_profile()"
+        "platform.payment_hold_warning_schema_profile()"
+        if revision == "0049"
+        else "platform.owner_decision_wait_schema_profile()"
         if revision == "0048"
         else "platform.client_question_followup_schema_profile()"
         if revision == "0047"
@@ -1121,6 +1135,7 @@ def compare_embedded_profile(expected):
             "0046": 521,
             "0047": 534,
             "0048": 544,
+            "0049": 553,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1187,6 +1202,7 @@ def compare_embedded_profile(expected):
             "0046": 116,
             "0047": 118,
             "0048": 120,
+            "0049": 122,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1322,6 +1338,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0046",
             "0047",
             "0048",
+            "0049",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1361,6 +1378,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0046": APPOINTMENT_REMINDER_POLICY_NONFUNCTION_SHA256,
                 "0047": CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256,
                 "0048": OWNER_DECISION_WAIT_NONFUNCTION_SHA256,
+                "0049": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3477,7 +3495,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0048"),
+            source_catalog(ROOT, "0049"),
         )
 
     def persist_partition(self, work):
@@ -3661,7 +3679,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0048"
+            and source["expected_revision"] == "0049"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

@@ -1,14 +1,21 @@
 import {useEffect, useState} from 'react';
 import {MessagingError, messagingApi} from './messaging-api';
-import type {ReminderTask} from './messaging-api';
+import type {ReminderTaskItem} from './messaging-api';
 import type {BusinessScope} from './owner-calendar-api';
 
-type Reading = {items: ReminderTask[]} | {error: string} | null;
-const routeMessages: Record<ReminderTask['route_detail'], string> = {
+type Reading = {items: ReminderTaskItem[]} | {error: string} | null;
+const routeMessages: Record<ReminderTaskItem['route_detail'], string> = {
   REPLY_WINDOW_EXPIRED: 'Окно ответа в Telegram закрыто. Дождитесь нового сообщения клиента.',
   REPLY_RIGHTS_MISSING: 'У бизнес-подключения Telegram нет права ответа. Проверьте разрешение на ответы в настройках подключения.',
   SEND_REFUSED: 'Telegram отклонил отправку. Причина отказа неизвестна.',
   UNAVAILABLE: 'Отправка недоступна. Проверьте бизнес-подключение Telegram.',
+  HUMAN_REVIEW: 'Диалог ведёт мастер. Проверьте предоплату и срок удержания в диалоге.',
+  DELIVERY_UNKNOWN: 'Доставка предупреждения не подтверждена.',
+};
+const titles: Record<ReminderTaskItem['kind'], string> = {
+  APPOINTMENT: 'Напоминание о визите',
+  DATE_QUESTION: 'Уточнение даты',
+  PAYMENT_HOLD_WARNING: 'Предупреждение о предоплате',
 };
 
 export function ReminderTasks({scope, actor, expired, open}: {
@@ -45,7 +52,7 @@ export function ReminderTasks({scope, actor, expired, open}: {
     {reading && 'items' in reading && (reading.items.length ? <ul className="calendar-entries">
       {reading.items.map(task => <li className="calendar-row" key={task.id} data-testid={`reminder-task-${task.id}`}>
         <div>
-          <strong>{task.kind === 'APPOINTMENT' ? 'Напоминание о визите' : 'Уточнение даты'}</strong>
+          <strong>{titles[task.kind]}</strong>
           <p>{routeMessages[task.route_detail]}</p>
         </div>
         <a href={`#conversation-${task.conversation_id}`}

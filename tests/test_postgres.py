@@ -178,6 +178,8 @@ async def test_real_postgres_capabilities_and_roles(database):
             "payment_checkout_attempts",
             "payment_checkout_receipts",
             "payment_checkout_test_shops",
+            "payment_hold_warning_policies",
+            "payment_hold_warnings",
             "payment_movements",
             "payment_obligation_receipts",
             "payment_obligations",
@@ -226,7 +228,7 @@ async def test_real_postgres_capabilities_and_roles(database):
             "workspace_service_modes",
             "workspace_subscriptions",
             "workspaces",
-        ], "The material tables must match schema 0048"
+        ], "The material tables must match schema 0049"
 
 
 async def test_rls_no_context_and_cross_workspace_reads(probe):
