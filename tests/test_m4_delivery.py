@@ -507,7 +507,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         416,
         430,
         434,
-        544,
+        545,
     )
     assert (
         len(old["columns"]),
@@ -586,7 +586,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     body = current["functions"]["platform.owner_decision_wait_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": 543,
+        "other_functions": 544,
         "tables": 120,
         "result": "PASS",
     }
