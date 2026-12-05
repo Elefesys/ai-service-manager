@@ -172,7 +172,8 @@ async def test_real_browser(project, linked, approval_pg, auth):
                     assert await asyncio.wait_for(browser.wait(), 40) == 0, log.read_text()
 
     after = await read_card(auth, flower)
-    assert after["status"] == "APPROVED" and after["wait_reminders"] == flower["wait_reminders"]
+    assert after["status"] == ("REVOKED" if linked else "APPROVED")
+    assert after["wait_reminders"] == flower["wait_reminders"]
     assert await read_card(auth, bird) == bird
     # The existing console flow prepares the quote only after the explicit M6
     # decision. Match its pending message separately from the timer above.

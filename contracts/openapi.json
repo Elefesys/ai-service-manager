@@ -6776,7 +6776,8 @@
               "ASSIGNEE_REVOKED",
               "EXPIRED",
               "TERMINAL",
-              "SOURCE_CHANGED"
+              "SOURCE_CHANGED",
+              "APPROVAL_LINKED"
             ],
             "title": "Validity",
             "type": "string"
@@ -29862,7 +29863,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/escalations": {
       "get": {
-        "description": "Live OWNER escalations:read. Stored status filter; one current projection and descending keyset pagination. No external I/O.",
+        "description": "Live OWNER escalations:read. PENDING excludes questions linked to an approval. ALL includes their history. Descending keyset pagination. No external I/O.",
         "operationId": "listing_api_v1_workspaces__workspace_id__escalations_get",
         "parameters": [
           {

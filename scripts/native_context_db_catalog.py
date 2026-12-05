@@ -129,7 +129,7 @@ FISCAL_RECEIPTS_NONFUNCTION_SHA256 = (
     "ddb444ec56b76af1ed74b87f700c4b573c37b0e0a751f6a956225e3b81839ff6"
 )
 OWNER_DECISION_WAIT_NONFUNCTION_SHA256 = (
-    "3ea4175dcf1cba2c9624fc30ceac17054040366789662c61b9387d68cf4d3c97"
+    "e94ca58bcaad93a5a89caa7e64f6c6786af94c397058db7b3d8ce7a0e00ce953"
 )
 CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256 = (
     "3ffa54461ce3ae68ef4a9ada77dc4090a55973c634e5abe44b7e5505f126a559"
@@ -590,12 +590,14 @@ def source_catalog(root, revision="0013"):
             ):
                 continue
             elif revision == "0048" and " ".join(sql.split()) == (
-                "INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id) "
-                "SELECT a.workspace_id,a.id,related.id FROM app.approval_requests a "
+                "INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id, "
+                "m3_first_reminded_at,m3_second_reminded_at) "
+                "SELECT a.workspace_id,a.id,e.id,e.first_reminded_at,e.second_reminded_at FROM app.approval_requests a "
                 "JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id) "
                 "=(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id) "
-                "CROSS JOIN LATERAL (SELECT platform.owner_decision_wait_escalation(a,d,clock_timestamp()) AS id) related "
-                "WHERE related.id IS NOT NULL AND current_database() IN ('asm_test','asm_local') "
+                "JOIN app.escalations e ON (e.workspace_id,e.id) "
+                "=(a.workspace_id,platform.owner_decision_wait_escalation(a,d,clock_timestamp())) "
+                "WHERE current_database() IN ('asm_test','asm_local') "
                 "AND platform.approval_validity(a,d,clock_timestamp())='CURRENT' "
                 "AND NOT EXISTS(SELECT 1 FROM app.owner_decisions r WHERE (r.workspace_id,r.approval_id)=(a.workspace_id,a.id))"
             ):
@@ -664,7 +666,7 @@ def source_catalog(root, revision="0013"):
             "0045": 518,
             "0046": 522,
             "0047": 535,
-            "0048": 544,
+            "0048": 545,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -1124,7 +1126,7 @@ def compare_embedded_profile(expected):
             "0045": 517,
             "0046": 521,
             "0047": 534,
-            "0048": 543,
+            "0048": 544,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",

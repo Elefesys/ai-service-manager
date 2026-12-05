@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from asm.messaging.adapter import ControlledAdapter
 from asm.messaging.database import MessagingDatabase
+from asm.messaging.errors import Code, MessagingError
 from asm.messaging.models import OutcomeKind
 from asm.messaging.results import parse_claim
 from asm.messaging.worker import Worker
@@ -480,14 +481,160 @@ async def execute_m3_step(h, worker, job):
             )
         ).scalar_one()
     assert result["id"] == str(job)
+    claim = None
     if result["step"] == "CLAIMED":
-        await worker.execute(parse_claim(result["claim"]))
+        claim = parse_claim(result["claim"])
+        await worker.execute(claim)
     else:
         assert result["step"] == "TERMINALIZED"
     assert (
         await scalar(h, "SELECT status FROM platform.messaging_jobs WHERE id=:id", id=job)
         == "SUCCEEDED"
     )
+    return claim
+
+
+async def test_revoked_approval_does_not_restore_linked_m3_action(approval_pg, auth):
+    h = approval_pg
+    _, token, flower, bird, *_ = await prepare_works(h, auth, linked=True)
+    escalation = flower["related_escalation_id"]
+    other, *_ = await application(h, {}, category="COVER_UP", message_text="Cover an old tattoo")
+    independent = await scalar(
+        h, "SELECT id FROM app.escalations WHERE conversation_id=:id", id=other
+    )
+    base = f"/api/v1/workspaces/{A}/escalations"
+    separate = await owner_get(auth, f"{base}/{independent}")
+    assert separate["can_resolve"] and separate["can_cancel"]
+
+    decided = await owner_post(auth, approval_path(flower), token, CONFIRM)
+    revoked = await owner_post(
+        auth, approval_path(flower), token, WITHDRAW | {"expected_version": decided["version"]}
+    )
+    assert revoked["status"] == "REVOKED"
+    before = await effects(h)
+    adapter = NoDelivery()
+    async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+        job = await m3_job(h, escalation, "REMIND_2")
+        due = await scalar(
+            h, "SELECT second_reminder_at FROM app.escalations WHERE id=:id", id=escalation
+        )
+        await set_clock(due.astimezone(UTC))
+        await execute_m3_step(h, worker, job)
+        current = await owner_get(auth, f"{base}/{escalation}")
+        pending = await owner_get(auth, base)
+        limited = await owner_get(auth, f"{base}?limit=1")
+        archive = await owner_get(auth, f"{base}?status=ALL")
+        second = await owner_get(auth, f"{base}/{independent}")
+        flags = ("status", "validity", "waiting", "can_resolve", "can_cancel")
+        assert await read_card(auth, flower) == revoked
+        assert await read_card(auth, bird) == bird
+        assert await effects(h) == before and not adapter.calls
+        report(
+            "R1-01-queue",
+            approval=flower["approval_id"],
+            escalation=escalation,
+            linked={key: current[key] for key in flags},
+            open_ids=[item["escalation_id"] for item in pending["items"]],
+            independent=second["escalation_id"],
+            independent_actions=[second["can_resolve"], second["can_cancel"]],
+            bird=bird["approval_id"],
+            bird_expiry=bird["expires_at"],
+            bird_can_resolve=bird["can_resolve"],
+            client_calls=adapter.calls,
+        )
+        assert [current[key] for key in flags] == ["PENDING", "APPROVAL_LINKED", None, False, False]
+        assert pending["items"] == limited["items"] == [second] and limited["next_cursor"] is None
+        assert (
+            next(item for item in archive["items"] if item["escalation_id"] == escalation)
+            == current
+        )
+        assert {key: second[key] for key in (*flags, "reminders")} == {
+            key: separate[key] for key in (*flags, "reminders")
+        }
+        request = {
+            "expected_conversation_id": current["conversation_id"],
+            "expected_client_id": current["client_id"],
+            "expected_escalation_version": current["version"],
+            "expected_control_generation": current["current_context"]["control_generation"],
+            "expected_context_version": current["current_context"]["context_version"],
+        }
+        for operation, body in (
+            ("resolve", request | {"answer_text": "Внутренний ответ"}),
+            ("cancel", request),
+        ):
+            await assert_denial(
+                auth,
+                f"{base}/{escalation}/{operation}",
+                token | {"Idempotency-Key": str(uuid4())},
+                body,
+                409,
+                "STALE_STATE",
+            )
+        assert await effects(h) == before
+
+
+@pytest.mark.parametrize("first_mark", [False, True])
+async def test_reopened_approval_owns_only_its_m3_marks(approval_pg, auth, first_mark):
+    h = approval_pg
+    cid, token, flower, bird, *_ = await prepare_works(h, auth, linked=True)
+    escalation = flower["related_escalation_id"]
+    adapter = NoDelivery()
+    if first_mark:
+        async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+            due = await scalar(h, "SELECT due_at FROM app.escalations WHERE id=:id", id=escalation)
+            await set_clock(due.astimezone(UTC))
+            await execute_m3_step(h, worker, await m3_job(h, escalation, "REMIND_1"))
+    revoked = await owner_post(auth, approval_path(flower), token, WITHDRAW)
+    assert revoked["status"] == "REVOKED"
+    assert len(revoked["wait_reminders"]) == int(first_mark)
+    before = await effects(h)
+    path = endpoint(cid, flower["request_id"])
+    new = await owner_open(auth, path, token, flower["request_revision"])
+    assert new["approval_id"] != revoked["approval_id"]
+    assert new["related_escalation_id"] == escalation and new["can_resolve"]
+    job = await m3_job(h, escalation, "REMIND_2")
+    due = await scalar(
+        h, "SELECT second_reminder_at FROM app.escalations WHERE id=:id", id=escalation
+    )
+    async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+        await set_clock(due.astimezone(UTC))
+        claim = await execute_m3_step(h, worker, job)
+    assert claim is not None
+    after = [await read_card(auth, card) for card in (revoked, new)]
+    async with restarted(adapter) as fresh:
+        with pytest.raises(MessagingError) as replay:
+            await fresh.execute(claim)
+        assert replay.value.code == Code.STALE_CLAIM
+        assert not await fresh.run_once()
+    assert await owner_open(auth, path, token, flower["request_revision"]) == after[1]
+    persisted = [await read_card(auth, card) for card in (revoked, new)]
+    assert persisted == after and await read_card(auth, bird) == bird
+    assert await effects(h) == before and not adapter.calls
+    report(
+        "R1-02-history",
+        escalation=escalation,
+        old=revoked["approval_id"],
+        new=new["approval_id"],
+        old_before=revoked["wait_reminders"],
+        new_before=new["wait_reminders"],
+        old_after=after[0]["wait_reminders"],
+        new_after=after[1]["wait_reminders"],
+        after_replay_restart=[len(card["wait_reminders"]) for card in persisted],
+        retired_at=await scalar(
+            h,
+            "SELECT retired_at FROM app.approval_requests WHERE id=:id",
+            id=revoked["approval_id"],
+        ),
+        bird=bird["approval_id"],
+        bird_expiry=bird["expires_at"],
+        timer_messages=0,
+        timer_outbox=0,
+        client_calls=adapter.calls,
+    )
+    assert new["wait_reminders"] == []
+    assert after[0] == revoked
+    (mark,) = after[1]["wait_reminders"]
+    assert (mark["source"], mark["ordinal"], time(mark["recorded_at"])) == ("ESCALATION", 2, due)
 
 
 @pytest.mark.parametrize("takeover_before_mark", [False, True])

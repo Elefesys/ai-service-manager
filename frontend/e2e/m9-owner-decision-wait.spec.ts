@@ -21,6 +21,8 @@ test('M9.2B @narrow — напоминание открывает решение
   const adjacent = panel.getByTestId(`approval-${bird.approval_id}`);
   const detail = panel.getByTestId(`approval-detail-${flower.approval_id}`);
   const history = detail.getByRole('region', {name: 'Внутренние напоминания'});
+  const escalationQueue = page.getByRole('region', {name: 'Запросы владельцу'});
+  const linkedRow = escalationQueue.getByTestId(`escalation-${flower.related_escalation_id}`);
 
   async function queue() {
     await expect(page.getByText('ACTIVE SESSION', {exact: true})).toBeVisible();
@@ -98,17 +100,64 @@ test('M9.2B @narrow — напоминание открывает решение
   await expect(terms.getByText(/75 мин/)).toBeVisible();
   await expect(panel.getByTestId(/^owner-wait-/)).toHaveCount(0);
 
+  let withdrawal = null;
+  if (flower.related_escalation_id) {
+    const withdraw = page.waitForResponse(item =>
+      item.request().method() === 'POST' && new URL(item.url()).pathname === flowerPath);
+    await detail.getByRole('button', {name: 'Отозвать подтверждение'}).click();
+    const revokedResponse = await withdraw;
+    expect(revokedResponse.status()).toBe(200);
+    const revoked: ApprovalCard = await revokedResponse.json();
+    expect(revoked.status).toBe('REVOKED');
+    expect(revoked.wait_reminders).toEqual(after.wait_reminders);
+
+    const queueResponse = page.waitForResponse(item =>
+      item.request().method() === 'GET'
+      && new URL(item.url()).pathname === `/api/v1/workspaces/${flower.workspace_id}/escalations`);
+    await page.reload();
+    const loaded = await queueResponse;
+    expect(loaded.status()).toBe(200);
+    const pending = await loaded.json() as {items: {escalation_id:string}[]};
+    await expect(adjacent).toContainText('Ожидает решения мастера');
+    await expect(row).toHaveCount(0);
+    const birdText = await adjacent.innerText();
+    let queueText, waitText = null, saveEnabled = false;
+    const linkedInQueue = pending.items.some(item => item.escalation_id === flower.related_escalation_id);
+    if (linkedInQueue) {
+      queueText = await linkedRow.getByText('Требуется решение владельца').textContent();
+      await linkedRow.click();
+      const m3 = escalationQueue.getByRole('region', {name: 'Карточка запроса'});
+      waitText = await m3.getByText('Ожидается решение владельца', {exact: true}).textContent();
+      saveEnabled = await m3.getByRole('button', {name: 'Сохранить внутренний ответ'}).isEnabled();
+    } else {
+      queueText = await escalationQueue.getByText('Запросов с этим статусом нет.').textContent();
+    }
+    withdrawal = {status: revoked.status, queueText, waitText, saveEnabled, linkedInQueue, birdText};
+  }
+
   const result = JSON.stringify({
     project: info.project.name, viewport: page.viewportSize(), reminderText, reason,
     openedPath: flowerPath, approval: flower.approval_id, bird: bird.approval_id,
     relatedEscalation: flower.related_escalation_id, source: flower.basis.intent_source.message_id,
     assignee: flower.assignee_user_account_id, expiresAt: flower.expires_at,
     marks: after.wait_reminders.length, decision: after.decision?.decision_id,
-    terms: after.decision?.terms,
+    terms: after.decision?.terms, withdrawal,
   }, null, 2);
   const report = `m9-2b-${flower.related_escalation_id ? 'm3' : 'm6'}-${info.project.name}.json`;
   if (process.env.ASM_BROWSER_REPORT_DIR) {
     writeFileSync(resolve(process.env.ASM_BROWSER_REPORT_DIR, report), result + '\n');
   }
   await info.attach(report, {body: result, contentType: 'application/json'});
+  if (withdrawal) {
+    expect(withdrawal).toMatchObject({
+      queueText: 'Запросов с этим статусом нет.', waitText: null, saveEnabled: false, linkedInQueue: false,
+    });
+    await expect(linkedRow).toHaveCount(0);
+    await escalationQueue.getByLabel('Сохранённый статус').selectOption('ALL');
+    await expect(linkedRow).toContainText('Решение по заявке');
+    await linkedRow.click();
+    const archived = escalationQueue.getByRole('region', {name: 'Карточка запроса'});
+    await expect(archived.getByText('Актуального ожидания нет')).toBeVisible();
+    await expect(archived.getByRole('button', {name: 'Сохранить внутренний ответ'})).toHaveCount(0);
+  }
 });

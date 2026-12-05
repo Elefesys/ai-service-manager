@@ -21,7 +21,7 @@ export type LegacyEscalationView = {
   closure: { reason: ClosureReason; actor_user_account_id: string | null; completed_at: string } | null;
   context_hold: ContextHold | null; can_resolve: boolean; can_cancel: boolean;
 };
-export type IntakeEscalationView = Omit<LegacyEscalationView,'policy'|'question'|'validity'> & {policy:'PRELIMINARY_INTAKE_OWNER_V1';question:string;summary:Intake|null;summary_current:boolean;validity:LegacyEscalationView['validity']|'SOURCE_CHANGED'};
+export type IntakeEscalationView = Omit<LegacyEscalationView,'policy'|'question'|'validity'> & {policy:'PRELIMINARY_INTAKE_OWNER_V1';question:string;summary:Intake|null;summary_current:boolean;validity:LegacyEscalationView['validity']|'SOURCE_CHANGED'|'APPROVAL_LINKED'};
 export type EscalationView = LegacyEscalationView | IntakeEscalationView;
 export type EscalationPage = { items: EscalationView[]; next_cursor: string | null; observed_at: string };
 export type EscalationReceipt = { outcome: 'ACCEPTED' | 'REPLAY'; result: {
@@ -80,9 +80,16 @@ export function parseEscalation(value:unknown,workspace:string,expected?:Partial
   const raw=value as Record<string,unknown>,{summary,summary_current,...rest}=raw;
   if(typeof summary_current!=='boolean'||typeof rest.question!=='string'||!rest.question.trim()||[...rest.question].length>300||(summary!==null)!==summary_current||(!summary_current&&rest.can_resolve))invalid();
   const sourceChanged=rest.validity==='SOURCE_CHANGED';if(sourceChanged&&(summary_current||rest.waiting!==null))invalid();
-  const legacy=parseLegacyEscalation({...rest,...(sourceChanged?{validity:'CURRENT',waiting:'WAITING_FOR_HUMAN'}:{}),policy:'LOCAL_TEST_OWNER_WAIT_V1',question:'CONTROLLED ESCALATION TEST: требуется решение владельца.'},workspace,expected);
+  const approvalLinked=rest.validity==='APPROVAL_LINKED';
+  const legacy=parseLegacyEscalation({
+    ...rest,
+    validity:sourceChanged?'CURRENT':approvalLinked?'CONTROL_CHANGED':rest.validity,
+    waiting:sourceChanged?'WAITING_FOR_HUMAN':rest.waiting,
+    policy:'LOCAL_TEST_OWNER_WAIT_V1',question:'CONTROLLED ESCALATION TEST: требуется решение владельца.',
+  },workspace,expected);
   const checked=summary===null?null:parseIntake(summary,{workspace,business:String((summary as Record<string,unknown>).business_id),conversation:legacy.conversation_id,client:legacy.client_id});
-  return {...legacy,...(sourceChanged?{validity:'SOURCE_CHANGED' as const,waiting:null}:{}),policy:'PRELIMINARY_INTAKE_OWNER_V1',question:rest.question as string,summary:checked,summary_current:summary_current as boolean};
+  return {...legacy,validity:sourceChanged?'SOURCE_CHANGED':approvalLinked?'APPROVAL_LINKED':legacy.validity,
+    waiting:sourceChanged?null:legacy.waiting,policy:'PRELIMINARY_INTAKE_OWNER_V1',question:rest.question as string,summary:checked,summary_current:summary_current as boolean};
  }
  return parseLegacyEscalation(value,workspace,expected);
 }

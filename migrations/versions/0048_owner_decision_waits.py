@@ -14,7 +14,7 @@ KIND = "OWNER_DECISION_TIMER"
 POLICIES = "platform.owner_decision_wait_policies"
 WAITS = "platform.owner_decision_waits"
 PROFILE = "platform.owner_decision_wait_schema_profile()"
-NONFUNCTION = "3ea4175dcf1cba2c9624fc30ceac17054040366789662c61b9387d68cf4d3c97"
+NONFUNCTION = "e94ca58bcaad93a5a89caa7e64f6c6786af94c397058db7b3d8ce7a0e00ce953"
 
 NOW = "platform.owner_decision_wait_now()"
 M3_LINK = "platform.owner_decision_wait_escalation(app.approval_requests,app.service_requests,timestamptz)"
@@ -22,11 +22,15 @@ SCHEDULE = "platform.owner_decision_wait_schedule(app.approval_requests,uuid)"
 QUEUE = "platform.owner_decision_wait_queue()"
 WAKE = "platform.owner_decision_wait_wake()"
 MARKS = "platform.owner_decision_wait_marks(app.approval_requests)"
-M3_ALLOWED = "platform.owner_decision_wait_m3_allowed(uuid,uuid,timestamptz)"
+M3_LINKED = "platform.owner_decision_wait_m3_linked(uuid,uuid)"
+M3_APPROVAL = "platform.owner_decision_wait_m3_approval(uuid,uuid,timestamptz)"
 EXECUTE = "platform.owner_decision_wait_execute(uuid,uuid)"
 PREFLIGHT = "platform.turn_preflight(platform.messaging_jobs,boolean,boolean)"
 TIMER = "platform.escalation_timer_execute(uuid,uuid)"
 VIEW = "platform.approval_view(app.approval_requests,app.service_requests,timestamptz)"
+DECORATE = "platform.intake_escalation_decorate(jsonb)"
+LIST = "platform.escalation_list(integer,text,timestamptz,uuid)"
+COMMAND = "platform.escalation_command(uuid,uuid,uuid,text,text,bigint,bigint,bigint,text)"
 RUNTIME = (EXECUTE,)
 
 TABLES = {
@@ -41,6 +45,10 @@ TABLES = {
       workspace_id uuid NOT NULL, approval_id uuid NOT NULL, escalation_id uuid,
       policy_revision integer CHECK(policy_revision>0), due_at timestamptz CHECK(isfinite(due_at)),
       job_id uuid, reminded_at timestamptz CHECK(isfinite(reminded_at) AND reminded_at>=due_at),
+      m3_first_reminded_at timestamptz CHECK(m3_first_reminded_at IS NULL
+        OR (isfinite(m3_first_reminded_at) AND escalation_id IS NOT NULL)),
+      m3_second_reminded_at timestamptz CHECK(m3_second_reminded_at IS NULL
+        OR (isfinite(m3_second_reminded_at) AND escalation_id IS NOT NULL)),
       PRIMARY KEY(workspace_id,approval_id), UNIQUE(workspace_id,job_id),
       FOREIGN KEY(workspace_id,approval_id) REFERENCES app.approval_requests(workspace_id,id),
       FOREIGN KEY(workspace_id,escalation_id) REFERENCES app.escalations(workspace_id,id),
@@ -67,6 +75,11 @@ FUNCTIONS = {
         AND e.id=platform.approval_related_escalation(d)
         AND platform.escalation_validity(e.workspace_id,e.id,moment)='CURRENT'
     $$""",
+    M3_LINKED: """CREATE FUNCTION platform.owner_decision_wait_m3_linked(ws uuid,escalation uuid)
+    RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+      SELECT EXISTS(SELECT 1 FROM platform.owner_decision_waits w
+        WHERE (w.workspace_id,w.escalation_id)=(ws,escalation))
+    $$""",
     SCHEDULE: f"""CREATE FUNCTION platform.owner_decision_wait_schedule(p app.approval_requests,connection uuid)
     RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
     DECLARE goal uuid; due timestamptz;
@@ -90,6 +103,7 @@ FUNCTIONS = {
     RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     DECLARE d app.service_requests%ROWTYPE; related uuid; connection uuid;
       policy platform.owner_decision_wait_policies%ROWTYPE; due timestamptz;
+      first_mark timestamptz; second_mark timestamptz;
     BEGIN
       IF current_database() NOT IN ('asm_test','asm_local') THEN RETURN NEW; END IF;
       SELECT * INTO STRICT d FROM app.service_requests WHERE (workspace_id,id)=(NEW.workspace_id,NEW.request_id);
@@ -98,8 +112,13 @@ FUNCTIONS = {
         WHERE (workspace_id,business_id)=(NEW.workspace_id,NEW.business_id) AND enabled FOR SHARE;
       IF FOUND THEN due:=NEW.created_at+make_interval(mins=>policy.delay_minutes); END IF;
       IF related IS NULL AND due IS NULL THEN RETURN NEW; END IF;
-      INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id,policy_revision,due_at)
-        VALUES(NEW.workspace_id,NEW.id,related,policy.revision,due);
+      -- Only the first approval inherits earlier marks from the same M3 question.
+      SELECT e.first_reminded_at,e.second_reminded_at INTO first_mark,second_mark
+        FROM app.escalations e WHERE (e.workspace_id,e.id)=(NEW.workspace_id,related)
+          AND NOT platform.owner_decision_wait_m3_linked(NEW.workspace_id,related);
+      INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id,policy_revision,due_at,
+        m3_first_reminded_at,m3_second_reminded_at)
+        VALUES(NEW.workspace_id,NEW.id,related,policy.revision,due,first_mark,second_mark);
       IF related IS NULL THEN
         SELECT connection_id INTO STRICT connection FROM app.conversations
           WHERE (workspace_id,id,business_id,client_id)=(NEW.workspace_id,NEW.conversation_id,NEW.business_id,NEW.client_id);
@@ -138,21 +157,21 @@ FUNCTIONS = {
       LEFT JOIN app.escalations e ON (e.workspace_id,e.id,e.conversation_id,e.client_id,e.assignee_user_account_id)
         =(w.workspace_id,w.escalation_id,p.conversation_id,p.client_id,p.assignee_user_account_id)
       CROSS JOIN LATERAL (VALUES ('APPROVAL',1,w.due_at,w.reminded_at),
-        ('ESCALATION',1,e.due_at,e.first_reminded_at),
-        ('ESCALATION',2,e.second_reminder_at,e.second_reminded_at)) marks(source,ordinal,due,recorded)
+        ('ESCALATION',1,e.due_at,w.m3_first_reminded_at),
+        ('ESCALATION',2,e.second_reminder_at,w.m3_second_reminded_at)) marks(source,ordinal,due,recorded)
       WHERE (w.workspace_id,w.approval_id)=(p.workspace_id,p.id) AND marks.recorded IS NOT NULL
     $$""",
-    M3_ALLOWED: """CREATE FUNCTION platform.owner_decision_wait_m3_allowed(ws uuid,escalation uuid,moment timestamptz)
-    RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
-      SELECT NOT EXISTS(SELECT 1 FROM platform.owner_decision_waits w WHERE (w.workspace_id,w.escalation_id)=(ws,escalation))
-        OR EXISTS(SELECT 1 FROM platform.owner_decision_waits w JOIN app.approval_requests a
-          ON (a.workspace_id,a.id)=(w.workspace_id,w.approval_id)
-          JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id)
-            =(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id)
-          WHERE (w.workspace_id,w.escalation_id)=(ws,escalation)
-            AND platform.approval_validity(a,d,moment)='CURRENT'
-            AND NOT EXISTS(SELECT 1 FROM app.owner_decisions r
-              WHERE (r.workspace_id,r.approval_id)=(a.workspace_id,a.id)))
+    M3_APPROVAL: """CREATE FUNCTION platform.owner_decision_wait_m3_approval(ws uuid,escalation uuid,moment timestamptz)
+    RETURNS uuid LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+      SELECT a.id FROM platform.owner_decision_waits w JOIN app.approval_requests a
+        ON (a.workspace_id,a.id)=(w.workspace_id,w.approval_id)
+        JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id)
+          =(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id)
+        WHERE (w.workspace_id,w.escalation_id)=(ws,escalation)
+          AND platform.approval_validity(a,d,moment)='CURRENT'
+          AND NOT EXISTS(SELECT 1 FROM app.owner_decisions r
+            WHERE (r.workspace_id,r.approval_id)=(a.workspace_id,a.id))
+        ORDER BY a.id DESC LIMIT 1
     $$""",
     EXECUTE: f"""CREATE FUNCTION platform.owner_decision_wait_execute(p_job uuid,p_claim uuid)
     RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -237,17 +256,31 @@ def dependencies():
     )
     changed = prior.changed_functions(policy, reminder, kernel, replace)
     profile, callers = prior.schema_sql(policy, profile, callers, changed)
+    intake = scripts.get_revision("0024").module.REPLACEMENTS
+    scheduling = scripts.get_revision("0037").module
+    conversation = scheduling.conversation_functions(
+        scripts.get_revision("0031").module, scripts.get_revision("0021").module
+    )
     previous = {
         PREFLIGHT: changed[PREFLIGHT],
         TIMER: escalation_timer_sql(scripts.get_revision("0011").module),
         VIEW: scripts.get_revision("0028").module.FUNCTIONS[VIEW],
+        DECORATE: conversation[DECORATE.removesuffix("(jsonb)")],
+        LIST: scripts.get_revision("0023").module.REPLACEMENTS[LIST],
+        COMMAND: intake[COMMAND],
     }
-    actual = hashlib.sha256(previous[TIMER].split("$$")[1].encode()).hexdigest()
-    assert f"('{TIMER}','{actual}'" in profile
+    for signature in (TIMER, DECORATE, LIST, COMMAND):
+        actual = hashlib.sha256(previous[signature].split("$$")[1].encode()).hexdigest()
+        assert f"('{signature}','{actual}'" in profile, signature
     return prior, reminder, profile, callers, previous, checkout, delivery, paid
 
 
-def changed_functions(prior, reminder, previous, replace):
+def changed_functions(previous, replace):
+    timer = replace(
+        previous[TIMER],
+        "DECLARE j platform.messaging_jobs%ROWTYPE;",
+        "DECLARE j platform.messaging_jobs%ROWTYPE; waiting_approval uuid;",
+    )
     return {
         PREFLIGHT: replace(
             previous[PREFLIGHT],
@@ -255,20 +288,67 @@ def changed_functions(prior, reminder, previous, replace):
             f"IF j.kind IN ('APPLY_PAID_HOLD','{KIND}')",
         ),
         TIMER: replace(
-            previous[TIMER],
+            timer,
             """ELSIF j.step IN ('REMIND_1','REMIND_2') THEN
-            timer_outcome:='REMINDED';""",
-            """ELSIF j.step IN ('REMIND_1','REMIND_2')
-            AND NOT platform.owner_decision_wait_m3_allowed(j.workspace_id,timer_e.id,timer_moment) THEN
-            timer_outcome:='NOOP_TERMINAL'; timer_recorded:=timer_moment;
-          ELSIF j.step IN ('REMIND_1','REMIND_2') THEN
-            timer_outcome:='REMINDED';""",
+            timer_outcome:='REMINDED';
+            IF j.step='REMIND_1' THEN
+              UPDATE app.escalations SET first_reminded_at=coalesce(first_reminded_at,timer_moment)
+                WHERE workspace_id=j.workspace_id AND id=timer_e.id RETURNING first_reminded_at INTO timer_recorded;
+            ELSE
+              UPDATE app.escalations SET second_reminded_at=coalesce(second_reminded_at,timer_moment)
+                WHERE workspace_id=j.workspace_id AND id=timer_e.id RETURNING second_reminded_at INTO timer_recorded;
+            END IF;""",
+            """ELSIF j.step IN ('REMIND_1','REMIND_2') THEN
+            -- Preflight holds the conversation lock shared with M6 owner commands.
+            waiting_approval:=platform.owner_decision_wait_m3_approval(j.workspace_id,timer_e.id,timer_moment);
+            IF waiting_approval IS NULL AND platform.owner_decision_wait_m3_linked(j.workspace_id,timer_e.id) THEN
+              timer_outcome:='NOOP_TERMINAL'; timer_recorded:=timer_moment;
+            ELSE
+              timer_outcome:='REMINDED';
+              IF j.step='REMIND_1' THEN
+                UPDATE app.escalations SET first_reminded_at=coalesce(first_reminded_at,timer_moment)
+                  WHERE workspace_id=j.workspace_id AND id=timer_e.id RETURNING first_reminded_at INTO timer_recorded;
+              ELSE
+                UPDATE app.escalations SET second_reminded_at=coalesce(second_reminded_at,timer_moment)
+                  WHERE workspace_id=j.workspace_id AND id=timer_e.id RETURNING second_reminded_at INTO timer_recorded;
+              END IF;
+              IF waiting_approval IS NOT NULL THEN
+                UPDATE platform.owner_decision_waits SET
+                  m3_first_reminded_at=CASE WHEN j.step='REMIND_1' AND timer_e.first_reminded_at IS NULL
+                    THEN timer_recorded ELSE m3_first_reminded_at END,
+                  m3_second_reminded_at=CASE WHEN j.step='REMIND_2' AND timer_e.second_reminded_at IS NULL
+                    THEN timer_recorded ELSE m3_second_reminded_at END
+                WHERE (workspace_id,approval_id,escalation_id)=(j.workspace_id,waiting_approval,timer_e.id);
+              END IF;
+            END IF;""",
         ).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1),
         VIEW: replace(
             previous[VIEW],
             "'status',status,'decision',decision,",
             "'status',status,'decision',decision,'wait_reminders',platform.owner_decision_wait_marks(p),",
         ).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1),
+        DECORATE: replace(
+            previous[DECORATE],
+            " IF NOT FOUND THEN RETURN p; END IF;",
+            """ IF NOT FOUND THEN RETURN p; END IF;
+ IF p->>'status'='PENDING' AND platform.owner_decision_wait_m3_linked(link.workspace_id,link.escalation_id) THEN
+  p:=p||jsonb_build_object('validity','APPROVAL_LINKED','waiting',NULL,'context_hold',NULL,'can_resolve',false,'can_cancel',false);
+ END IF;""",
+        ).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1),
+        LIST: replace(
+            previous[LIST],
+            "AND (p_status='ALL' OR e.status=p_status) AND (p_at IS NULL",
+            """AND (p_status='ALL' OR e.status=p_status)
+            AND (p_status<>'PENDING' OR NOT platform.owner_decision_wait_m3_linked(e.workspace_id,e.id))
+            AND (p_at IS NULL""",
+        ),
+        COMMAND: replace(
+            previous[COMMAND],
+            "IF p_operation='RESOLVE' AND (e.assignee_user_account_id<>actor OR validity<>'CURRENT')",
+            """IF platform.owner_decision_wait_m3_linked(ws,e.id) THEN
+          RAISE EXCEPTION 'STALE_STATE' USING ERRCODE='P2501'; END IF;
+        IF p_operation='RESOLVE' AND (e.assignee_user_account_id<>actor OR validity<>'CURRENT')""",
+        ),
     }
 
 
@@ -328,7 +408,8 @@ def schema_sql(prior, profile, callers, changed):
         )
     columns = {
         POLICIES: "workspace_id,business_id,revision,enabled,delay_minutes",
-        WAITS: "workspace_id,approval_id,escalation_id,policy_revision,due_at,job_id,reminded_at",
+        WAITS: "workspace_id,approval_id,escalation_id,policy_revision,due_at,job_id,reminded_at,"
+        "m3_first_reminded_at,m3_second_reminded_at",
     }
     rows = "".join(
         f"('{table}',ARRAY[{','.join(map(repr, names.split(',')))}]::text[]),\n"
@@ -358,7 +439,7 @@ def schema_sql(prior, profile, callers, changed):
 
 def upgrade():
     prior, reminder, profile, callers, previous, checkout, delivery, paid = dependencies()
-    changed = changed_functions(prior, reminder, previous, checkout.replace)
+    changed = changed_functions(previous, checkout.replace)
     for name, ddl in TABLES.items():
         op.execute(ddl)
         op.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
@@ -381,12 +462,14 @@ def upgrade():
         op.execute(sql)
     # Preserve the shared M3 history for open approvals from 0047, without
     # enrolling old records in a policy that did not exist when they were opened.
-    op.execute("""INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id)
-      SELECT a.workspace_id,a.id,related.id FROM app.approval_requests a
+    op.execute("""INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id,
+      m3_first_reminded_at,m3_second_reminded_at)
+      SELECT a.workspace_id,a.id,e.id,e.first_reminded_at,e.second_reminded_at FROM app.approval_requests a
       JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id)
         =(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id)
-      CROSS JOIN LATERAL (SELECT platform.owner_decision_wait_escalation(a,d,clock_timestamp()) AS id) related
-      WHERE related.id IS NOT NULL AND current_database() IN ('asm_test','asm_local')
+      JOIN app.escalations e ON (e.workspace_id,e.id)
+        =(a.workspace_id,platform.owner_decision_wait_escalation(a,d,clock_timestamp()))
+      WHERE current_database() IN ('asm_test','asm_local')
         AND platform.approval_validity(a,d,clock_timestamp())='CURRENT'
         AND NOT EXISTS(SELECT 1 FROM app.owner_decisions r WHERE (r.workspace_id,r.approval_id)=(a.workspace_id,a.id))""")
     new_profile, new_callers = schema_sql(prior, profile, callers, changed)
@@ -402,7 +485,7 @@ def downgrade():
         f"LOCK TABLE app.approval_requests,app.escalations,platform.messaging_jobs,{POLICIES},{WAITS} IN ACCESS EXCLUSIVE MODE"
     )
     op.execute(f"""DO $$ BEGIN
-      IF EXISTS(SELECT 1 FROM {POLICIES}) OR EXISTS(SELECT 1 FROM {WAITS} WHERE job_id IS NOT NULL)
+      IF EXISTS(SELECT 1 FROM {POLICIES}) OR EXISTS(SELECT 1 FROM {WAITS})
         OR EXISTS(SELECT 1 FROM platform.messaging_jobs WHERE kind='{KIND}')
       THEN RAISE EXCEPTION 'OWNER_DECISION_WAIT_DURABLE_DATA' USING ERRCODE='55000'; END IF;
     END $$""")
