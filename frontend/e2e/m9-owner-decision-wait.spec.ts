@@ -1,18 +1,40 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {expect, test} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
 import type {ApprovalCard} from '../src/escalation-api';
 
 const fixturePath = process.env.ASM_BROWSER_M9_OWNER_FIXTURE_FILE;
 const passwordPath = process.env.ASM_BROWSER_PASSWORD_FILE;
 
+async function observeQueue(page: Page, workspace: string, escalation: string) {
+  const queuePath = `/api/v1/workspaces/${workspace}/escalations?status=PENDING`;
+  const loaded = await page.request.get(new URL(queuePath, page.url()).href);
+  expect(loaded.status()).toBe(200);
+  const pending = await loaded.json() as {items: {escalation_id: string}[]};
+  const queue = page.getByRole('region', {name: 'Запросы владельцу'});
+  const linkedInQueue = pending.items.some(item => item.escalation_id === escalation);
+  if (!linkedInQueue) {
+    const queueText = await queue.getByText('Запросов с этим статусом нет.').textContent();
+    return {queueText, waitText: null, saveEnabled: false, linkedInQueue};
+  }
+  const row = queue.getByTestId(`escalation-${escalation}`);
+  const queueText = await row.getByText('Требуется решение владельца').textContent();
+  await row.click();
+  const detail = queue.getByRole('region', {name: 'Карточка запроса'});
+  const waitText = await detail.getByText('Ожидается решение владельца', {exact: true}).textContent();
+  const saveEnabled = await detail.getByRole('button', {name: 'Сохранить внутренний ответ'}).isEnabled();
+  return {queueText, waitText, saveEnabled, linkedInQueue};
+}
+
 test('M9.2B @narrow — напоминание открывает решение по нужной работе', async ({page}, info) => {
   test.skip(!fixturePath || !passwordPath, 'Requires the PostgreSQL M9.2B owner decision fixture');
-  const {login, flower, bird} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
+  const {login, flower, bird, legacyEscalation} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
     login: string;
     flower: ApprovalCard;
     bird: ApprovalCard;
+    legacyEscalation?: string;
   };
+  test.skip(Boolean(legacyEscalation), 'Requires the live approval fixture');
   const scope = `/api/v1/workspaces/${flower.workspace_id}/businesses/${flower.business_id}`;
   const flowerPath = `${scope}/intake/conversations/${flower.conversation_id}`
     + `/service-requests/${flower.request_id}/approvals/${flower.approval_id}`;
@@ -112,25 +134,10 @@ test('M9.2B @narrow — напоминание открывает решение
     expect(revoked.wait_reminders).toEqual(after.wait_reminders);
 
     await page.reload();
-    const queuePath = `/api/v1/workspaces/${flower.workspace_id}/escalations?status=PENDING`;
-    const loaded = await page.request.get(new URL(queuePath, page.url()).href);
-    expect(loaded.status()).toBe(200);
-    const pending = await loaded.json() as {items: {escalation_id:string}[]};
     await expect(adjacent).toContainText('Ожидает решения мастера');
     await expect(row).toHaveCount(0);
     const birdText = await adjacent.innerText();
-    let queueText, waitText = null, saveEnabled = false;
-    const linkedInQueue = pending.items.some(item => item.escalation_id === flower.related_escalation_id);
-    if (linkedInQueue) {
-      queueText = await linkedRow.getByText('Требуется решение владельца').textContent();
-      await linkedRow.click();
-      const m3 = escalationQueue.getByRole('region', {name: 'Карточка запроса'});
-      waitText = await m3.getByText('Ожидается решение владельца', {exact: true}).textContent();
-      saveEnabled = await m3.getByRole('button', {name: 'Сохранить внутренний ответ'}).isEnabled();
-    } else {
-      queueText = await escalationQueue.getByText('Запросов с этим статусом нет.').textContent();
-    }
-    withdrawal = {status: revoked.status, queueText, waitText, saveEnabled, linkedInQueue, birdText};
+    withdrawal = {status: revoked.status, ...await observeQueue(page, flower.workspace_id, flower.related_escalation_id), birdText};
   }
 
   const result = JSON.stringify({
@@ -158,4 +165,59 @@ test('M9.2B @narrow — напоминание открывает решение
     await expect(archived.getByText('Актуального ожидания нет')).toBeVisible();
     await expect(archived.getByRole('button', {name: 'Сохранить внутренний ответ'})).toHaveCount(0);
   }
+});
+
+test('M9.2B-R2 @narrow — отзыв на 0047 остаётся в истории после обновления', async ({page}, info) => {
+  test.skip(!fixturePath || !passwordPath, 'Requires the PostgreSQL M9.2B upgrade fixture');
+  const {login, flower, bird, legacyEscalation} = JSON.parse(readFileSync(fixturePath!, 'utf8')) as {
+    login: string;
+    flower: ApprovalCard;
+    bird: ApprovalCard;
+    legacyEscalation?: string;
+  };
+  test.skip(!legacyEscalation, 'Requires the withdrawn approval from 0047');
+  const queue = page.getByRole('region', {name: 'Запросы владельцу'});
+  const linked = queue.getByTestId(`escalation-${legacyEscalation}`);
+  const panel = page.getByRole('region', {name: 'Решения по заявкам'});
+  const adjacent = panel.getByTestId(`approval-${bird.approval_id}`);
+
+  await page.goto('/');
+  await page.getByLabel('Логин', {exact: true}).fill(login);
+  await page.getByLabel('Пароль', {exact: true}).fill(readFileSync(passwordPath!, 'utf8'));
+  await page.getByRole('button', {name: 'Войти', exact: true}).click();
+  await expect(page.getByText('ACTIVE SESSION', {exact: true})).toBeVisible();
+  const workspace = page.getByLabel('Workspace', {exact: true});
+  if (await workspace.inputValue() !== flower.workspace_id) await workspace.selectOption(flower.workspace_id);
+  await expect(adjacent).toContainText('Ожидает решения мастера');
+
+  await page.reload();
+  await expect(adjacent).toContainText(/21\s*(mm|мм)/);
+  await expect(adjacent).toContainText('Ожидает решения мастера');
+  await expect(panel.getByTestId(`approval-${flower.approval_id}`)).toHaveCount(0);
+  const birdText = await adjacent.innerText();
+  const observed = await observeQueue(page, flower.workspace_id, legacyEscalation!);
+  let historyText = null;
+  if (!observed.linkedInQueue) {
+    await expect(linked).toHaveCount(0);
+    await queue.getByLabel('Сохранённый статус').selectOption('ALL');
+    await expect(linked).toContainText('Решение по заявке');
+    await linked.click();
+    const archive = queue.getByRole('region', {name: 'Карточка запроса'});
+    historyText = await archive.getByText('Актуального ожидания нет').textContent();
+    await expect(archive.getByRole('button', {name: 'Сохранить внутренний ответ'})).toHaveCount(0);
+  }
+  const result = JSON.stringify({
+    project: info.project.name, viewport: page.viewportSize(), approval: flower.approval_id,
+    escalation: legacyEscalation, bird: bird.approval_id, birdExpiry: bird.expires_at,
+    ...observed, birdText, historyText,
+  }, null, 2);
+  const report = `m9-2b-upgrade-${info.project.name}.json`;
+  if (process.env.ASM_BROWSER_REPORT_DIR) {
+    writeFileSync(resolve(process.env.ASM_BROWSER_REPORT_DIR, report), result + '\n');
+  }
+  await info.attach(report, {body: result, contentType: 'application/json'});
+  expect(observed).toEqual({
+    queueText: 'Запросов с этим статусом нет.', waitText: null, saveEnabled: false, linkedInQueue: false,
+  });
+  expect(historyText).toBe('Актуального ожидания нет');
 });

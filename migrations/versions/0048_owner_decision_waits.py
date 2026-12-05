@@ -33,6 +33,56 @@ LIST = "platform.escalation_list(integer,text,timestamptz,uuid)"
 COMMAND = "platform.escalation_command(uuid,uuid,uuid,text,text,bigint,bigint,bigint,text)"
 RUNTIME = (EXECUTE,)
 
+# The assessment and the source run keep the service and the version that
+# belonged to a withdrawn approval, even after the draft is edited.
+BACKFILL = """WITH linked AS (
+  SELECT a.workspace_id,a.id,a.created_at,least(a.expires_at,a.retired_at,r.decided_at) AS wait_end,
+    CASE WHEN a.retired_reason='REVOKED' THEN previous.id
+      ELSE platform.owner_decision_wait_escalation(a,d,statement_timestamp()) END AS escalation_id
+  FROM app.approval_requests a
+  JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id)
+    =(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id)
+  LEFT JOIN app.owner_decisions r ON (r.workspace_id,r.approval_id)=(a.workspace_id,a.id)
+  LEFT JOIN LATERAL (
+    SELECT (array_agg(e.id))[1] AS id
+    FROM platform.intake_escalation_links l
+    JOIN app.escalations e ON (e.workspace_id,e.id,e.conversation_id,e.client_id)
+      =(l.workspace_id,l.escalation_id,l.conversation_id,l.client_id)
+    JOIN platform.ai_runs run ON (run.workspace_id,run.job_id,run.business_id,run.conversation_id,run.client_id)
+      =(e.workspace_id,e.source_job_id,l.business_id,l.conversation_id,l.client_id)
+    JOIN app.service_assessments s ON (s.workspace_id,s.id,s.business_id,s.request_id,s.request_revision)
+      =(a.workspace_id,(a.basis->>'assessment_id')::uuid,a.business_id,a.request_id,a.request_revision)
+    CROSS JOIN LATERAL (VALUES (coalesce(a.basis->'complex_work'->'source',a.basis->'intent_source'))) saved(source)
+    WHERE a.retired_reason='REVOKED' AND a.retired_by=a.assignee_user_account_id
+      AND (l.workspace_id,l.business_id,l.conversation_id,l.client_id)
+        =(a.workspace_id,a.business_id,a.conversation_id,a.client_id)
+      AND e.assignee_user_account_id=a.assignee_user_account_id
+      AND e.created_at<=a.created_at AND a.created_at<least(e.completed_at,e.expires_at)
+      AND l.summary->>'question'=a.basis->>'question' AND l.summary->>'service_id'=s.service_id
+      AND EXISTS(SELECT 1 FROM jsonb_array_elements(run.snapshot->'members') member
+        JOIN app.conversation_turn_messages t ON (t.workspace_id,t.turn_id,t.message_id)
+          =(run.workspace_id,run.turn_id,(saved.source->>'message_id')::uuid)
+        WHERE member->>'message_id'=saved.source->>'message_id' AND member->'current'->>'state'='VISIBLE'
+          AND saved.source->>'source_version'=encode(sha256(convert_to(
+            jsonb_build_array(member->'message_version',member->'current')::text,'UTF8')),'hex'))
+      AND NOT EXISTS(SELECT 1 FROM app.service_requests other
+        JOIN app.conversation_turn_messages t ON (t.workspace_id,t.turn_id)=(e.workspace_id,e.turn_id)
+        WHERE (other.workspace_id,other.business_id,other.conversation_id,other.client_id)
+          =(a.workspace_id,a.business_id,a.conversation_id,a.client_id) AND other.id<>a.request_id
+          AND t.message_id IN (other.intent_message_id,(other.complex_work->'source'->>'message_id')::uuid))
+    HAVING count(*)=1
+  ) previous ON true
+  WHERE current_database() IN ('asm_test','asm_local') AND (
+    a.retired_reason='REVOKED' OR (
+      r.id IS NULL AND platform.approval_validity(a,d,statement_timestamp())='CURRENT'))
+)
+INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id,
+  m3_first_reminded_at,m3_second_reminded_at)
+SELECT a.workspace_id,a.id,e.id,
+  CASE WHEN e.first_reminded_at>=a.created_at AND e.first_reminded_at<a.wait_end THEN e.first_reminded_at END,
+  CASE WHEN e.second_reminded_at>=a.created_at AND e.second_reminded_at<a.wait_end THEN e.second_reminded_at END
+FROM linked a JOIN app.escalations e ON (e.workspace_id,e.id)=(a.workspace_id,a.escalation_id)"""
+
 TABLES = {
     POLICIES: """CREATE TABLE platform.owner_decision_wait_policies (
       workspace_id uuid NOT NULL, business_id uuid NOT NULL,
@@ -460,18 +510,8 @@ def upgrade():
     job_constraints(prior, reminder, checkout, delivery, paid, True)
     for sql in TRIGGERS.values():
         op.execute(sql)
-    # Preserve the shared M3 history for open approvals from 0047, without
-    # enrolling old records in a policy that did not exist when they were opened.
-    op.execute("""INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id,
-      m3_first_reminded_at,m3_second_reminded_at)
-      SELECT a.workspace_id,a.id,e.id,e.first_reminded_at,e.second_reminded_at FROM app.approval_requests a
-      JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id)
-        =(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id)
-      JOIN app.escalations e ON (e.workspace_id,e.id)
-        =(a.workspace_id,platform.owner_decision_wait_escalation(a,d,clock_timestamp()))
-      WHERE current_database() IN ('asm_test','asm_local')
-        AND platform.approval_validity(a,d,clock_timestamp())='CURRENT'
-        AND NOT EXISTS(SELECT 1 FROM app.owner_decisions r WHERE (r.workspace_id,r.approval_id)=(a.workspace_id,a.id))""")
+    # Transfer old links and history. These approvals predate the reminder policy.
+    op.execute(BACKFILL)
     new_profile, new_callers = schema_sql(prior, profile, callers, changed)
     for sql in new_callers.values():
         op.execute(sql)

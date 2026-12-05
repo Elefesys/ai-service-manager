@@ -1757,6 +1757,7 @@ M9_OWNER_DECISION_WAIT_UI_PATH = re.compile(
     r")"
 )
 M9_OWNER_DECISION_WAIT_PATHS = {
+    ".github/workflows/ci.yml",
     "backend/src/asm/foundation.py",
     "backend/src/asm/telegram/provisioning.py",
     "backend/src/asm/tenancy/database.py",
@@ -4131,6 +4132,17 @@ def admit_m6_slice_source(
         and (scheduling.permits(implementation) if scheduling else implementation <= allowed),
         f"{prefix.upper()}_WRITE_SET",
     )
+    workflow = ".github/workflows/ci.yml"
+    if scheduling and scheduling.revision == "0048" and workflow in implementation:
+        before = capture(["git", "show", f"{base}:{workflow}"])
+        after = capture(["git", "show", f"{candidate['sha']}:{workflow}"])
+        foundation = "  foundation:\n    needs: [foundation-durable]\n    runs-on: ubuntu-24.04\n"
+        old_budget = foundation + "    timeout-minutes: 150\n"
+        require(
+            before.count(old_budget) == 1
+            and after == before.replace(old_budget, foundation + "    timeout-minutes: 180\n", 1),
+            "M9_OWNER_DECISION_WAIT_FOUNDATION_BUDGET",
+        )
     paths = capture([*diff, base, "HEAD"]).splitlines()
     require(set(paths) == docs | implementation, f"{prefix.upper()}_MERGE_WRITE_SET")
     write(

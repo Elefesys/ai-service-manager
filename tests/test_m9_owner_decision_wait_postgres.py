@@ -61,7 +61,9 @@ async def sql(h, query_text, **params):
         return (await conn.execute(text(query_text), params)).rowcount
 
 
-async def prepare_works(h, auth, *, linked=False, enable=True, unknown=False, token=None):
+async def prepare_works(
+    h, auth, *, linked=False, enable=True, unknown=False, token=None, defer_m3_timers=False
+):
     await publish(h, contract())
     if token is None:
         token = await sign_in(auth)
@@ -103,6 +105,22 @@ async def prepare_works(h, auth, *, linked=False, enable=True, unknown=False, to
         )
         assert (edited.status_code, edited.json()) == (200, {"request_id": flower})
         revision = "2"
+        if defer_m3_timers:
+            # Keep backdated M3 timers out of the turn drain until the test claims them.
+            assert (
+                await sql(
+                    h,
+                    """UPDATE platform.messaging_jobs j
+                       SET available_at=greatest(j.available_at,clock_timestamp()+interval '10 minutes')
+                       FROM app.escalations e
+                       WHERE (j.workspace_id,j.escalation_id)=(e.workspace_id,e.id)
+                         AND e.workspace_id=:ws AND e.conversation_id=:cid
+                         AND j.kind='ESCALATION_TIMER' AND j.status='READY'""",
+                    ws=A,
+                    cid=cid,
+                )
+                == 3
+            )
     # Finish existing turn work before measuring the effects of the owner timer.
     dialogue = Worker(h.kernel, h.adapter)
     async with asyncio.timeout(12):
@@ -758,6 +776,200 @@ async def test_upgrade_preserves_existing_approvals_without_enrolling_old_waits(
         m3_marks=[1, 1],
         new_marks=0,
         client_calls=adapter.calls,
+    )
+
+
+async def prepare_revoked_upgrade(h, auth, adapter, *, first_mark=False):
+    """Create and withdraw a linked approval using the installed 0047 commands."""
+    await _migrate("downgrade", "0047")
+    try:
+        if first_mark:
+            async with serial_clock(h) as (_, set_clock):
+                now = await scalar(h, "SELECT clock_timestamp()")
+                await set_clock(now.astimezone(UTC) - timedelta(minutes=3))
+                cid, token, flower, bird, *_ = await prepare_works(
+                    h, auth, linked=True, enable=False, defer_m3_timers=True
+                )
+        else:
+            cid, token, flower, bird, *_ = await prepare_works(h, auth, linked=True, enable=False)
+        escalation = UUID(flower["related_escalation_id"])
+        command = WITHDRAW
+        if first_mark:
+            async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+                now = await scalar(h, "SELECT clock_timestamp()")
+                await set_clock(now.astimezone(UTC))
+                await execute_m3_step(h, worker, await m3_job(h, escalation, "REMIND_1"))
+        else:
+            approved = await owner_post(auth, approval_path(flower), token, CONFIRM)
+            assert approved["status"] == "APPROVED"
+            command = WITHDRAW | {"expected_version": approved["version"]}
+        revoked = await owner_post(auth, approval_path(flower), token, command)
+        legacy = await scalar(
+            h, "SELECT to_jsonb(e) FROM app.escalations e WHERE id=:id", id=escalation
+        )
+        retired = await scalar(
+            h, "SELECT retired_at FROM app.approval_requests WHERE id=:id", id=flower["approval_id"]
+        )
+        assert revoked["status"] == "REVOKED" and not revoked["wait_reminders"]
+        assert legacy["status"] == "PENDING" and legacy["second_reminded_at"] is None
+        if first_mark:
+            assert time(flower["created_at"]) <= time(legacy["first_reminded_at"]) < retired
+        else:
+            assert legacy["first_reminded_at"] is None
+        before = await effects(h)
+    finally:
+        await _migrate("upgrade", "0048")
+    assert (
+        await scalar(h, "SELECT to_jsonb(e) FROM app.escalations e WHERE id=:id", id=escalation)
+        == legacy
+    )
+    assert await read_card(auth, bird) == bird and await effects(h) == before
+    assert not adapter.calls
+    return cid, token, revoked, bird, legacy, retired
+
+
+async def replay_m3_after_restart(adapter, claim):
+    assert claim is not None
+    async with restarted(adapter) as fresh:
+        assert await fresh.database.recover_expired() == 0
+        with pytest.raises(MessagingError) as replay:
+            await fresh.execute(claim)
+        assert replay.value.code == Code.STALE_CLAIM
+
+
+async def test_upgrade_archives_revoked_flower_before_its_first_mark(approval_pg, auth):
+    h = approval_pg
+    adapter = NoDelivery()
+    _, token, revoked, bird, legacy, retired = await prepare_revoked_upgrade(h, auth, adapter)
+    escalation = legacy["id"]
+    # A different basis still belongs to the normal M3 queue.
+    other, *_ = await application(h, {}, category="COVER_UP", message_text="Cover an old tattoo")
+    independent = await scalar(
+        h, "SELECT id FROM app.escalations WHERE conversation_id=:id", id=other
+    )
+    base = f"/api/v1/workspaces/{A}/escalations"
+    separate = await owner_get(auth, f"{base}/{independent}")
+    worker = Worker(h.kernel, h.adapter)
+    async with asyncio.timeout(12):
+        while await worker.run_once():
+            pass
+    before = await effects(h)
+    scheduled = await m3_job(h, escalation, "REMIND_1")
+    async with serial_clock(h) as (_, set_clock):
+        await set_clock(time(legacy["due_at"]))
+        async with restarted(adapter) as worker:
+            claim = await execute_m3_step(h, worker, scheduled)
+        await replay_m3_after_restart(adapter, claim)
+        card = await owner_get(auth, f"{base}/{escalation}")
+        queue = await owner_get(auth, base)
+        archive = await owner_get(auth, f"{base}?status=ALL")
+        separate_after = await owner_get(auth, f"{base}/{independent}")
+        marks = [
+            reminder["recorded_at"] for reminder in card["reminders"] if reminder["recorded_at"]
+        ]
+        flags = ("status", "validity", "waiting", "can_resolve", "can_cancel")
+        assert await read_card(auth, bird) == bird and await effects(h) == before
+        assert not adapter.calls
+        report(
+            "R2-upgrade-revoked-before-mark",
+            approval=revoked["approval_id"],
+            escalation=escalation,
+            retired_at=retired,
+            m3={key: card[key] for key in flags},
+            open_ids=[item["escalation_id"] for item in queue["items"]],
+            m3_marks_before=0,
+            m3_marks_after_restart=marks,
+            independent=separate["escalation_id"],
+            independent_actions=[separate_after["can_resolve"], separate_after["can_cancel"]],
+            bird=bird["approval_id"],
+            bird_expiry=bird["expires_at"],
+            timer_messages=0,
+            timer_outbox=0,
+            client_calls=adapter.calls,
+        )
+        assert [card[key] for key in flags] == ["PENDING", "APPROVAL_LINKED", None, False, False]
+        assert marks == [] and await read_card(auth, revoked) == revoked
+        assert queue["items"] == [separate_after]
+        assert separate_after["can_resolve"] and separate_after["can_cancel"]
+        assert separate_after["reminders"] == separate["reminders"]
+        assert (
+            next(item for item in archive["items"] if item["escalation_id"] == escalation) == card
+        )
+        command = {
+            "expected_conversation_id": card["conversation_id"],
+            "expected_client_id": card["client_id"],
+            "expected_escalation_version": card["version"],
+            "expected_control_generation": card["current_context"]["control_generation"],
+            "expected_context_version": card["current_context"]["context_version"],
+        }
+        for operation, body in (
+            ("resolve", command | {"answer_text": "Внутренний ответ"}),
+            ("cancel", command),
+        ):
+            await assert_denial(
+                auth,
+                f"{base}/{escalation}/{operation}",
+                token | {"Idempotency-Key": str(uuid4())},
+                body,
+                409,
+                "STALE_STATE",
+            )
+        assert await effects(h) == before
+
+
+async def test_upgrade_keeps_legacy_mark_with_revoked_flower_when_reopened(approval_pg, auth):
+    h = approval_pg
+    adapter = NoDelivery()
+    cid, token, revoked, bird, legacy, retired = await prepare_revoked_upgrade(
+        h, auth, adapter, first_mark=True
+    )
+    escalation = legacy["id"]
+    path = endpoint(cid, revoked["request_id"])
+    old = await read_card(auth, revoked)
+    current = await owner_open(auth, path, token, revoked["request_revision"])
+    assert current["approval_id"] != old["approval_id"] and current["can_resolve"]
+    assert current["related_escalation_id"] == escalation
+    before = await effects(h)
+    second = time(legacy["second_reminder_at"])
+    async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+        await set_clock(second)
+        claim = await execute_m3_step(h, worker, await m3_job(h, escalation, "REMIND_2"))
+    recorded = [await read_card(auth, card) for card in (old, current)]
+    await replay_m3_after_restart(adapter, claim)
+    assert await owner_open(auth, path, token, revoked["request_revision"]) == recorded[1]
+    restored = [await read_card(auth, card) for card in (old, current)]
+    assert restored == recorded and await read_card(auth, bird) == bird
+    assert await effects(h) == before and not adapter.calls
+    report(
+        "R2-upgrade-revoked-with-mark",
+        escalation=escalation,
+        old=old["approval_id"],
+        new=current["approval_id"],
+        retired_at=retired,
+        reopened_at=current["created_at"],
+        legacy_first=legacy["first_reminded_at"],
+        after_open=[card["wait_reminders"] for card in (old, current)],
+        after_timer=[card["wait_reminders"] for card in recorded],
+        after_replay_restart=[len(card["wait_reminders"]) for card in restored],
+        bird=bird["approval_id"],
+        bird_expiry=bird["expires_at"],
+        timer_messages=0,
+        timer_outbox=0,
+        client_calls=adapter.calls,
+    )
+    assert old["status"] == "REVOKED" and current["status"] == "PENDING"
+    assert not current["wait_reminders"] and recorded[0] == old
+    (first,) = old["wait_reminders"]
+    (second_mark,) = recorded[1]["wait_reminders"]
+    assert (first["source"], first["ordinal"], time(first["recorded_at"])) == (
+        "ESCALATION",
+        1,
+        time(legacy["first_reminded_at"]),
+    )
+    assert (second_mark["source"], second_mark["ordinal"], time(second_mark["recorded_at"])) == (
+        "ESCALATION",
+        2,
+        second,
     )
 
 

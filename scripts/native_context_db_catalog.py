@@ -77,7 +77,7 @@ M4_PG_MODULES = (
 # Preserve default merge/main checkout, unconditional same-commit reusable call, pinned
 # owned lane and exact generic command. No fallback/embedded workflow is used.
 CI_INPUT_SHA256 = {
-    ".github/workflows/ci.yml": "be3dea2b6584e5e384a8f5c0a0be691fb9bf4838aa76a5a557ee15410c413a66",
+    ".github/workflows/ci.yml": "39adba2fdb62802c56f43ac70cc38a22011654f0ed3b2141c0a463f0a2ebc998",
     ".github/workflows/native-context-db.yml": "ff43d2470b56d26cf9c616cad5bc570e31634a19d97bdec4f28e73a205e049fd",
     "scripts/check_backend.sh": "1473e64b8ed0819b046b764f281072583271acd5f7b0929b3f8aa959c5d69330",
 }
@@ -589,18 +589,12 @@ def source_catalog(root, revision="0013"):
                 "AND b.attempt_id IS NOT NULL"
             ):
                 continue
-            elif revision == "0048" and " ".join(sql.split()) == (
-                "INSERT INTO platform.owner_decision_waits(workspace_id,approval_id,escalation_id, "
-                "m3_first_reminded_at,m3_second_reminded_at) "
-                "SELECT a.workspace_id,a.id,e.id,e.first_reminded_at,e.second_reminded_at FROM app.approval_requests a "
-                "JOIN app.service_requests d ON (d.workspace_id,d.id,d.business_id,d.conversation_id,d.client_id) "
-                "=(a.workspace_id,a.request_id,a.business_id,a.conversation_id,a.client_id) "
-                "JOIN app.escalations e ON (e.workspace_id,e.id) "
-                "=(a.workspace_id,platform.owner_decision_wait_escalation(a,d,clock_timestamp())) "
-                "WHERE current_database() IN ('asm_test','asm_local') "
-                "AND platform.approval_validity(a,d,clock_timestamp())='CURRENT' "
-                "AND NOT EXISTS(SELECT 1 FROM app.owner_decisions r WHERE (r.workspace_id,r.approval_id)=(a.workspace_id,a.id))"
+            elif (
+                revision == "0048"
+                and sha256(sql.encode())
+                == "3e3152aeab0ba142e342d3876e95d90b5b7070108c154e1ee8b4a55d661dcfe3"
             ):
+                # Only the approved M3 history backfill changes rows rather than the catalog.
                 continue
             elif revision == "0034" and sql == "DROP INDEX app.resource_allocation_active_session":
                 # 0034 replaces the hold-only key with one current allocation per session.

@@ -56,13 +56,16 @@ else:
         effects,
         execute_m3_step,
         m3_job,
+        prepare_revoked_upgrade,
         prepare_works,
         read_card,
         ready,
+        replay_m3_after_restart,
         report,
         restarted,
         scalar,
         serial_clock,
+        time,
         wait,
     )
     from test_m9_owner_decision_wait_postgres import approval_pg as approval_pg
@@ -107,6 +110,46 @@ async def ready_http(child, url):
     pytest.fail(f"Server stopped before responding at {url}")
 
 
+async def run_console(auth, fixture, *projects):
+    with TemporaryDirectory() as directory:
+        path = Path(directory)
+        data = path / "fixture.json"
+        data.write_text(json.dumps({"login": LOGIN, **fixture}), encoding="utf-8")
+        password = path / "password"
+        password.touch(mode=0o600)
+        password.write_text(auth.password.get_secret_value(), encoding="utf-8")
+        env = os.environ | {
+            "ASM_BROWSER_BASE_URL": "http://127.0.0.1:8080",
+            "ASM_BROWSER_M9_OWNER_FIXTURE_FILE": str(data),
+            "ASM_BROWSER_PASSWORD_FILE": str(password),
+        }
+        api = (
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "asm.foundation:create_app",
+            "--factory",
+            "--port",
+            "8000",
+        )
+        vite = ("node", "node_modules/vite/bin/vite.js")
+        e2e = (
+            "node",
+            "node_modules/@playwright/test/cli.js",
+            "test",
+            "m9-owner-decision-wait",
+            *(arg for project in projects for arg in ("--project", project)),
+            "--workers=1",
+        )
+        async with process(api, cwd=ROOT, log=path / "api.log") as app:
+            await ready_http(app, "http://127.0.0.1:8000/health/ready")
+            async with process(vite, cwd=ROOT / "frontend", log=path / "vite.log") as web:
+                await ready_http(web, "http://127.0.0.1:8080/")
+                log = path / "playwright.log"
+                async with process(e2e, cwd=ROOT / "frontend", log=log, env=env) as browser:
+                    assert await asyncio.wait_for(browser.wait(), 40) == 0, log.read_text()
+
+
 @pytest.mark.parametrize("linked", [False, True], ids=["m6", "m3"])
 @pytest.mark.parametrize("project", ["chromium-desktop", "chromium-narrow"])
 async def test_real_browser(project, linked, approval_pg, auth):
@@ -131,45 +174,7 @@ async def test_real_browser(project, linked, approval_pg, auth):
     assert len(flower["wait_reminders"]) == 1
     assert await effects(h) == baseline and adapter.calls == 0
 
-    with TemporaryDirectory() as directory:
-        path = Path(directory)
-        data = path / "fixture.json"
-        data.write_text(
-            json.dumps({"login": LOGIN, "flower": flower, "bird": bird}), encoding="utf-8"
-        )
-        password = path / "password"
-        password.touch(mode=0o600)
-        password.write_text(auth.password.get_secret_value(), encoding="utf-8")
-        env = os.environ | {
-            "ASM_BROWSER_BASE_URL": "http://127.0.0.1:8080",
-            "ASM_BROWSER_M9_OWNER_FIXTURE_FILE": str(data),
-            "ASM_BROWSER_PASSWORD_FILE": str(password),
-        }
-        api = (
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "asm.foundation:create_app",
-            "--factory",
-            "--port",
-            "8000",
-        )
-        vite = ("node", "node_modules/vite/bin/vite.js")
-        e2e = (
-            "node",
-            "node_modules/@playwright/test/cli.js",
-            "test",
-            "m9-owner-decision-wait",
-            "--project",
-            project,
-        )
-        async with process(api, cwd=ROOT, log=path / "api.log") as app:
-            await ready_http(app, "http://127.0.0.1:8000/health/ready")
-            async with process(vite, cwd=ROOT / "frontend", log=path / "vite.log") as web:
-                await ready_http(web, "http://127.0.0.1:8080/")
-                log = path / "playwright.log"
-                async with process(e2e, cwd=ROOT / "frontend", log=log, env=env) as browser:
-                    assert await asyncio.wait_for(browser.wait(), 40) == 0, log.read_text()
+    await run_console(auth, {"flower": flower, "bird": bird}, project)
 
     after = await read_card(auth, flower)
     assert after["status"] == ("REVOKED" if linked else "APPROVED")
@@ -201,4 +206,34 @@ async def test_real_browser(project, linked, approval_pg, auth):
         timer_outbox=0,
         decision_quote_outbox=quote["id"],
         client_calls=adapter.calls,
+    )
+
+
+async def test_real_browser_after_revocation_on_0047(approval_pg, auth):
+    h = approval_pg
+    adapter = NoDelivery()
+    _, _, revoked, bird, legacy, _ = await prepare_revoked_upgrade(h, auth, adapter)
+    escalation = legacy["id"]
+    before = await effects(h)
+    async with serial_clock(h) as (_, set_clock), restarted(adapter) as worker:
+        await set_clock(time(legacy["due_at"]))
+        claim = await execute_m3_step(h, worker, await m3_job(h, escalation, "REMIND_1"))
+    await replay_m3_after_restart(adapter, claim)
+    await run_console(
+        auth,
+        {"flower": revoked, "bird": bird, "legacyEscalation": escalation},
+        "chromium-desktop",
+        "chromium-narrow",
+    )
+    assert await read_card(auth, revoked) == revoked and await read_card(auth, bird) == bird
+    assert await effects(h) == before and not adapter.calls
+    report(
+        "R2-browser-upgrade",
+        approval=revoked["approval_id"],
+        escalation=escalation,
+        bird=bird["approval_id"],
+        bird_expiry=bird["expires_at"],
+        timer_messages=0,
+        timer_outbox=0,
+        client_calls=0,
     )
