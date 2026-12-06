@@ -12,6 +12,7 @@ depends_on = None
 
 PROFILE = "platform.scheduling_reminder_routes_schema_profile()"
 RUNTIME = "platform.ai_runtime_command"
+SEND = "platform.ai_delivery_begin(uuid,uuid,bigint,bigint,jsonb)"
 
 
 def previous_sql():
@@ -30,12 +31,14 @@ def previous_sql():
     intents = scripts.get_revision("0031").module
     portfolio = scripts.get_revision("0021").module
     obligation = scripts.get_revision("0038").module
+    delivery_base = scripts.get_revision("0016").module
     _, payment_commands = checkout.command_changes(obligation, scheduling, delivery)
     functions = {
         f"{RUNTIME}(uuid,uuid,text,jsonb)": scheduling.conversation_functions(intents, portfolio)[
             RUNTIME
         ],
         scheduling.COMMAND: payment_commands[scheduling.COMMAND],
+        SEND: delivery_base.REPLACEMENTS[SEND],
         followup.TASKS: changed[followup.TASKS],
     }
     for signature, sql in functions.items():
@@ -85,6 +88,7 @@ def scheduling_command(sql, replace):
         "      checkout app.payment_checkout_attempts%ROWTYPE;",
         """      checkout app.payment_checkout_attempts%ROWTYPE;
       conn app.channel_connections%ROWTYPE; job platform.messaging_jobs%ROWTYPE;
+      rights platform.telegram_connection_state%ROWTYPE;
       generation bigint; version bigint; observed jsonb;""",
     )
     sql = replace(
@@ -120,6 +124,11 @@ def scheduling_command(sql, replace):
             IS DISTINCT FROM (p_claim,generation,version) THEN
             RAISE EXCEPTION 'STALE_CLAIM' USING ERRCODE='P2001';
           END IF;
+          SELECT * INTO STRICT rights FROM platform.telegram_connection_state
+            WHERE (workspace_id,connection_id)=(r.workspace_id,r.connection_id) FOR UPDATE;
+          IF (rights.generation,rights.observation_version) IS DISTINCT FROM (generation,version) THEN
+            RETURN '{"code":"RIGHTS_REFRESH_REQUIRED"}'::jsonb;
+          END IF;
           observed:=platform.telegram_save_observation(r.workspace_id,r.connection_id,generation,version,p->'observation');
           IF observed->>'code' IS DISTINCT FROM 'OBSERVED'
             OR platform.telegram_can_send(r.workspace_id,r.connection_id,r.conversation_id,true) IS NOT TRUE THEN
@@ -142,6 +151,30 @@ def scheduling_command(sql, replace):
             ||jsonb_build_object('commit_reply',reply) WHERE (workspace_id,run_id)=(r.workspace_id,r.id);
         END IF;
         response:=platform.ai_delivery_command(p_job,p_claim,'COMMIT'""",
+    )
+
+
+def begin_delivery(sql, replace):
+    sql = replace(
+        sql,
+        "allowed boolean; attempt uuid;",
+        """allowed boolean; attempt uuid;
+        rights platform.telegram_connection_state%ROWTYPE;""",
+    )
+    return replace(
+        sql,
+        "          observation:=platform.telegram_save_observation",
+        """          IF r.config->>'prompt_revision'='conversation_v9' AND current_database()='asm_test'
+            AND p_generation IS NOT NULL AND p_version IS NOT NULL THEN
+            SELECT * INTO STRICT rights FROM platform.telegram_connection_state
+              WHERE (workspace_id,connection_id)=(j.workspace_id,j.connection_id) FOR UPDATE;
+            IF (rights.generation,rights.observation_version) IS DISTINCT FROM (p_generation,p_version) THEN
+              -- The original Outbox is still PENDING. A fresh claim probes again.
+              RETURN jsonb_build_object('code','UNAVAILABLE','status',
+                platform.messaging_reschedule(j.id,'DEPENDENCY_UNAVAILABLE',true,NULL,false)->>'status');
+            END IF;
+          END IF;
+          observation:=platform.telegram_save_observation""",
     )
 
 
@@ -204,7 +237,9 @@ def upgrade():
     changed = {
         signature: change(sql, replace)
         for (signature, sql), change in zip(
-            functions.items(), (ai_runtime, scheduling_command, reminder_tasks), strict=True
+            functions.items(),
+            (ai_runtime, scheduling_command, begin_delivery, reminder_tasks),
+            strict=True,
         )
     }
     new_profile, new_callers = schema_sql(prior, profile, callers, changed)

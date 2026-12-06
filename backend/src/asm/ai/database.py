@@ -357,37 +357,41 @@ class AIDatabase:
     ) -> AnyRuntimeReceipt | RuntimeStop:
         from asm.scheduling.conversation import finish_scheduling_intent
 
-        probe = None
-        if telegram is not None:
-            async with asyncio.timeout((run.deadline - datetime.now(UTC)).total_seconds()):
-                probe = await self.messaging.ai_reply_probe(claim, run.run_id)
+        while True:
+            probe = None
+            if telegram is not None:
+                async with asyncio.timeout((run.deadline - datetime.now(UTC)).total_seconds()):
+                    probe = await self.messaging.ai_reply_probe(claim, run.run_id)
+                    if probe is not None:
+                        observation = await telegram.observe(
+                            probe.bot_identity, probe.external_connection_id, probe.owner_user_id
+                        )
+
+            async with self.messaging.admit_job(claim.job_id, claim.claim_token) as unit:
+
+                async def command(stage: str, payload: dict[str, object]) -> Any:
+                    return await unit.scheduling_intent(run.run_id, stage, payload)
+
                 if probe is not None:
-                    observation = await telegram.observe(
-                        probe.bot_identity, probe.external_connection_id, probe.owner_user_id
+                    status = await command(
+                        "OBSERVE",
+                        {
+                            "generation": probe.generation,
+                            "version": probe.observation_version,
+                            "observation": observation,
+                        },
                     )
+                    if status == {"code": "RIGHTS_REFRESH_REQUIRED"}:
+                        # Recheck the same choice within its original run deadline.
+                        continue
+                    if status == {"code": "RIGHTS_REJECTED"}:
+                        return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
 
-        async with self.messaging.admit_job(claim.job_id, claim.claim_token) as unit:
-
-            async def command(stage: str, payload: dict[str, object]) -> Any:
-                return await unit.scheduling_intent(run.run_id, stage, payload)
-
-            if probe is not None:
-                status = await command(
-                    "OBSERVE",
-                    {
-                        "generation": probe.generation,
-                        "version": probe.observation_version,
-                        "observation": observation,
-                    },
-                )
-                if status == {"code": "RIGHTS_REJECTED"}:
-                    return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
-
-            raw = await finish_scheduling_intent(result, command)
-            receipt = self.receipt(run.config, raw)
-            await self.messaging.checkpoint("scheduling_intent_before_commit")
-        await self.messaging.checkpoint("scheduling_intent_after_commit")
-        return receipt
+                raw = await finish_scheduling_intent(result, command)
+                receipt = self.receipt(run.config, raw)
+                await self.messaging.checkpoint("scheduling_intent_before_commit")
+            await self.messaging.checkpoint("scheduling_intent_after_commit")
+            return receipt
 
     async def _commit_service_intents(
         self, claim: JobClaim, run: AnyPreparedRun, result: ServiceIntentResult

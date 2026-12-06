@@ -69,6 +69,7 @@ class TelegramWire:
         self.sent = []
         self.probes = 0
         self.lost_ack = False
+        self.lost_ack_texts = set()
         self.before_probe = None
         self.can_reply = True
         self.connections = {EXTERNAL}
@@ -93,7 +94,9 @@ class TelegramWire:
             return httpx.Response(200, json=observation)
         assert method == "sendMessage"
         self.sent.append(body)
-        if self.lost_ack and body["text"].startswith(PREFIX):
+        if body["text"] in self.lost_ack_texts or (
+            self.lost_ack and body["text"].startswith(PREFIX)
+        ):
             raise httpx.ReadTimeout(
                 "Lost response after the test transport accepted the message", request=request
             )

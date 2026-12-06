@@ -56,8 +56,8 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
 DATABASE_SCHEMA_REVISION = "0050"
-NATIVE_CONTEXT_PROFILE_SHA256 = "95e6c54b35dcd89e47437b2216d939ed164a42e08701bc574ac39e0d40cd486d"
-NATIVE_PROFILE_BODY_SHA256 = "8bcfc22826d234808ef25b27b829498e667e2002032efbe44ea12ae9eab3c158"
+NATIVE_CONTEXT_PROFILE_SHA256 = "d071f12cddf0a7293c8ca80b8cf1b5df96c8fb9a0f7b8be3115b60c82d805146"
+NATIVE_PROFILE_BODY_SHA256 = "d9c8cb01aba417e4dba91ec2f6e9fcb21d5f1bf3f9e647f7a66756ecaecdc5d2"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
