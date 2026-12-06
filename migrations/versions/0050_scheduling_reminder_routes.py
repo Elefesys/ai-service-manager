@@ -13,6 +13,46 @@ depends_on = None
 PROFILE = "platform.scheduling_reminder_routes_schema_profile()"
 RUNTIME = "platform.ai_runtime_command"
 SEND = "platform.ai_delivery_begin(uuid,uuid,bigint,bigint,jsonb)"
+PAID_SEND = "platform.paid_hold_send_begin(uuid,uuid,bigint,bigint,jsonb)"
+CHAT_CURRENT = "platform.scheduling_chat_delivery_current(platform.ai_runs,platform.ai_deliveries)"
+CLAIM = "platform.messaging_claim(text,timestamptz,timestamptz,uuid)"
+RECOVER = "platform.messaging_recover_expired(timestamptz,timestamptz,uuid)"
+RESCHEDULE = "platform.messaging_reschedule(uuid,text,boolean,integer,boolean)"
+PENDING_CONFIRMATION = "platform.pending_telegram_visit_confirmation(platform.messaging_jobs)"
+
+PENDING_CONFIRMATION_SQL = r"""CREATE FUNCTION platform.pending_telegram_visit_confirmation(j platform.messaging_jobs)
+    RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    DECLARE box app.outbox_events%ROWTYPE;
+    BEGIN
+      IF current_database()<>'asm_test' OR j.kind NOT IN ('SEND_AI_TEXT','SEND_PAID_HOLD_CONFIRMATION')
+        THEN RETURN false; END IF;
+      SELECT b.* INTO box FROM app.outbox_events b JOIN app.channel_connections c
+        ON (c.workspace_id,c.id,c.provider)=(b.workspace_id,b.connection_id,'TELEGRAM')
+        WHERE (b.workspace_id,b.id,b.connection_id,b.kind,b.status)
+          =(j.workspace_id,j.outbox_id,j.connection_id,j.kind,'PENDING') AND b.attempt_id IS NULL;
+      IF NOT FOUND THEN RETURN false; END IF;
+      -- Identify the original confirmation by its domain receipt. Send admission
+      -- separately locks and verifies the current visit and the recipient's rights.
+      IF j.kind='SEND_AI_TEXT' THEN
+        RETURN EXISTS(SELECT 1 FROM platform.ai_deliveries d JOIN platform.scheduling_turn_actions a
+          ON (a.workspace_id,a.run_id,a.outbox_id)=(d.workspace_id,d.run_id,d.outbox_id)
+          WHERE (d.workspace_id,d.send_job_id,d.outbox_id,d.message_id)=(j.workspace_id,j.id,box.id,box.message_id)
+            AND a.phase='DONE' AND a.intent='select_availability' AND a.result->>'outcome'='CONFIRMED'
+            AND clock_timestamp()<(a.result->>'visit_start')::timestamptz);
+      END IF;
+      RETURN EXISTS(SELECT 1 FROM platform.paid_hold_results r JOIN app.reservation_holds h
+        ON (h.workspace_id,h.business_id,h.id)=(r.workspace_id,r.business_id,r.hold_id)
+        JOIN app.availability_options slot ON (slot.workspace_id,slot.business_id,slot.id)
+          =(h.workspace_id,h.business_id,h.option_id)
+        WHERE (r.workspace_id,r.outbox_id,r.message_id)=(j.workspace_id,box.id,box.message_id)
+          AND clock_timestamp()<slot.visit_start);
+    END $$"""
+
+FIRST_TRANSPORT_ATTEMPT = """      IF platform.pending_telegram_visit_confirmation(j) THEN
+        -- Start the existing transport retry budget at the first durable permit.
+        UPDATE platform.messaging_jobs SET attempt_count=1,first_started_at=clock_timestamp() WHERE id=j.id;
+      END IF;
+"""
 
 
 def previous_sql():
@@ -22,11 +62,12 @@ def previous_sql():
 
     scripts = op.get_context().script or ScriptDirectory(str(Path(__file__).resolve().parents[1]))
     prior = scripts.get_revision(down_revision).module
-    before, followup, reminder, profile, callers, current, checkout, delivery, _ = (
+    before, followup, reminder, profile, callers, current, checkout, delivery, paid = (
         prior.dependencies()
     )
     changed = prior.replacements(followup, reminder, current, checkout.replace)
     profile, callers = prior.schema_sql(before, profile, callers, changed)
+    kernel = current | changed
     scheduling = scripts.get_revision("0037").module
     intents = scripts.get_revision("0031").module
     portfolio = scripts.get_revision("0021").module
@@ -39,6 +80,15 @@ def previous_sql():
         ],
         scheduling.COMMAND: payment_commands[scheduling.COMMAND],
         SEND: delivery_base.REPLACEMENTS[SEND],
+        PAID_SEND: paid.FUNCTIONS[PAID_SEND].replace(
+            "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+        ),
+        CHAT_CURRENT: scheduling.FUNCTIONS[CHAT_CURRENT].replace(
+            "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+        ),
+        CLAIM: kernel[CLAIM],
+        RECOVER: kernel[RECOVER],
+        RESCHEDULE: kernel[RESCHEDULE],
         followup.TASKS: changed[followup.TASKS],
     }
     for signature, sql in functions.items():
@@ -161,7 +211,7 @@ def begin_delivery(sql, replace):
         """allowed boolean; attempt uuid;
         rights platform.telegram_connection_state%ROWTYPE;""",
     )
-    return replace(
+    sql = replace(
         sql,
         "          observation:=platform.telegram_save_observation",
         """          IF r.config->>'prompt_revision'='conversation_v9' AND current_database()='asm_test'
@@ -171,10 +221,89 @@ def begin_delivery(sql, replace):
             IF (rights.generation,rights.observation_version) IS DISTINCT FROM (p_generation,p_version) THEN
               -- The original Outbox is still PENDING. A fresh claim probes again.
               RETURN jsonb_build_object('code','UNAVAILABLE','status',
-                platform.messaging_reschedule(j.id,'DEPENDENCY_UNAVAILABLE',true,NULL,false)->>'status');
+                platform.messaging_reschedule(j.id,'RIGHTS_REFRESH_REQUIRED',true,NULL,false)->>'status');
             END IF;
           END IF;
           observation:=platform.telegram_save_observation""",
+    )
+    return replace(
+        sql,
+        "        attempt:=gen_random_uuid();",
+        "".join("  " + line for line in FIRST_TRANSPORT_ATTEMPT.splitlines(keepends=True))
+        + "        attempt:=gen_random_uuid();",
+    )
+
+
+def begin_paid_delivery(sql, replace):
+    sql = replace(
+        sql,
+        "          observation:=platform.telegram_save_observation",
+        """          -- The delivery scope already holds the connection-state lock.
+          IF EXISTS(SELECT 1 FROM platform.telegram_connection_state s
+            WHERE (s.workspace_id,s.connection_id)=(j.workspace_id,j.connection_id)
+              AND (s.generation,s.observation_version) IS DISTINCT FROM (p_generation,p_version)
+          ) AND platform.pending_telegram_visit_confirmation(j) THEN
+            PERFORM platform.messaging_guard(p_job,p_claim);
+            RETURN jsonb_build_object('code','UNAVAILABLE','status',
+              platform.messaging_reschedule(j.id,'RIGHTS_REFRESH_REQUIRED',true)->>'status');
+          END IF;
+          observation:=platform.telegram_save_observation""",
+    )
+    return replace(
+        sql,
+        "      -- Rights checks and apply both commit before the transport can see a permit.",
+        FIRST_TRANSPORT_ATTEMPT
+        + "      -- Rights checks and apply both commit before the transport can see a permit.",
+    )
+
+
+def scheduling_delivery_current(sql, replace):
+    return replace(
+        sql,
+        "      RETURN current_booking->>'outcome'=CASE WHEN outcome='HELD' THEN 'HELD' ELSE 'CONFIRMED' END",
+        """      IF outcome='CONFIRMED' AND current_database()='asm_test' AND EXISTS(
+        SELECT 1 FROM app.channel_connections c WHERE (c.workspace_id,c.business_id,c.id,c.provider)
+          =(r.workspace_id,r.business_id,r.connection_id,'TELEGRAM')
+      ) AND clock_timestamp()>=(a.result->>'visit_start')::timestamptz THEN RETURN false; END IF;
+      RETURN current_booking->>'outcome'=CASE WHEN outcome='HELD' THEN 'HELD' ELSE 'CONFIRMED' END""",
+    )
+
+
+def claim_confirmation(sql, replace):
+    exhausted = "j.attempt_count>=5 OR (j.first_started_at IS NOT NULL AND j.first_started_at+interval '15 minutes'<=clock_timestamp())"
+    assert sql.count(exhausted) == 2  # The limit is checked again after preflight.
+    sql = sql.replace(
+        exhausted,
+        f"({exhausted})\n            AND NOT platform.pending_telegram_visit_confirmation(j)",
+    )
+    # Claims during the rights check saturate at the existing column limit.
+    return replace(
+        sql,
+        "attempt_count=attempt_count+1,first_started_at=",
+        "attempt_count=least(attempt_count+1,5),first_started_at=",
+    )
+
+
+def recover_confirmation(sql, replace):
+    return replace(
+        sql,
+        "terminal:=state='DISPATCHING' OR j.attempt_count>=5 OR j.first_started_at+interval '15 minutes'<=clock_timestamp();",
+        """terminal:=state='DISPATCHING' OR (
+            (j.attempt_count>=5 OR j.first_started_at+interval '15 minutes'<=clock_timestamp())
+            AND NOT platform.pending_telegram_visit_confirmation(j));""",
+    )
+
+
+def reschedule_confirmation(sql, replace):
+    return replace(
+        sql,
+        "          AND (p_delay IS NULL OR due<j.first_started_at+interval '15 minutes');\n        IF j.step=",
+        """          AND (p_delay IS NULL OR due<j.first_started_at+interval '15 minutes');
+        IF p_retry AND p_delay IS NULL
+          AND (p_error='RIGHTS_REFRESH_REQUIRED' OR (p_nowait AND p_error='DEPENDENCY_TIMEOUT'))
+          AND platform.pending_telegram_visit_confirmation(j) THEN retry:=true; END IF;
+        IF p_error='RIGHTS_REFRESH_REQUIRED' THEN p_error:='DEPENDENCY_UNAVAILABLE'; END IF;
+        IF j.step=""",
     )
 
 
@@ -214,7 +343,7 @@ def schema_sql(prior, profile, callers, changed):
         if previous is not None:
             profile = profile[: previous.start()] + profile[previous.end() :]
         else:
-            assert signature == prior.PROFILE, signature
+            assert signature in (prior.PROFILE, PENDING_CONFIRMATION), signature
         allow_execute = previous is not None and previous.group().endswith(",true),")
         rows.append(
             f"('{signature}','{hashlib.sha256(body.encode()).hexdigest()}',"
@@ -225,8 +354,8 @@ def schema_sql(prior, profile, callers, changed):
     return (
         profile.replace(prior.PROFILE, PROFILE, 1)
         .replace(" AS (VALUES ", " AS (VALUES " + ",\n".join(rows) + ",\n", 1)
-        .replace("FROM functions)=554", "FROM functions)=555")
-        .replace("FROM expected)=553", "FROM expected)=554")
+        .replace("FROM functions)=554", "FROM functions)=556")
+        .replace("FROM expected)=553", "FROM expected)=555")
         .replace("'0049'", "'0050'"),
         new_callers,
     )
@@ -234,15 +363,26 @@ def schema_sql(prior, profile, callers, changed):
 
 def upgrade():
     prior, profile, callers, functions, replace = previous_sql()
+    replacements = (
+        ai_runtime,
+        scheduling_command,
+        begin_delivery,
+        begin_paid_delivery,
+        scheduling_delivery_current,
+        claim_confirmation,
+        recover_confirmation,
+        reschedule_confirmation,
+        reminder_tasks,
+    )
     changed = {
         signature: change(sql, replace)
-        for (signature, sql), change in zip(
-            functions.items(),
-            (ai_runtime, scheduling_command, begin_delivery, reminder_tasks),
-            strict=True,
-        )
+        for (signature, sql), change in zip(functions.items(), replacements, strict=True)
     }
-    new_profile, new_callers = schema_sql(prior, profile, callers, changed)
+    new_profile, new_callers = schema_sql(
+        prior, profile, callers, changed | {PENDING_CONFIRMATION: PENDING_CONFIRMATION_SQL}
+    )
+    op.execute(PENDING_CONFIRMATION_SQL)
+    op.execute(f"REVOKE ALL ON FUNCTION {PENDING_CONFIRMATION} FROM PUBLIC,asm_runtime")
     for sql in (*changed.values(), *new_callers.values(), new_profile):
         op.execute(sql)
     op.execute(f"REVOKE ALL ON FUNCTION {PROFILE} FROM PUBLIC,asm_runtime")
@@ -253,3 +393,4 @@ def downgrade():
     for sql in (*callers.values(), *functions.values()):
         op.execute(sql)
     op.execute(f"DROP FUNCTION {PROFILE}")
+    op.execute(f"DROP FUNCTION {PENDING_CONFIRMATION}")

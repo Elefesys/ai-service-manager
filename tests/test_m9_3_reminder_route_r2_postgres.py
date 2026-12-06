@@ -158,11 +158,13 @@ async def recovered_send(h, scenario, chosen, b, before_refresh=None):
     final = await outbox(h, identifier)
     for field in ("id", "message_id", "job_id", "text", "provider_chat_id"):
         assert final[field] == original[field]
-    assert final["attempt_count"] == 2
+    # A reply-rights refresh charges no transport attempt. If admission was
+    # denied, the job still records the two claims and has no transport attempt.
+    assert final["attempt_count"] == (1 if final["attempt_id"] else 2)
     return overlap.selection, deferred, final
 
 
-async def pay_both(h, scenario, choices, webhook):
+async def prepare_paid_confirmations(h, scenario, choices, webhook):
     by_hold = {str(row["hold_id"]): row for row in await attempts(h)}
     assert set(by_hold) == {row["result"]["hold_id"] for _, _, row in choices}
     for _, _, chosen in choices:
@@ -194,7 +196,6 @@ async def pay_both(h, scenario, choices, webhook):
            JOIN platform.messaging_jobs j ON (j.workspace_id,j.outbox_id)=(r.workspace_id,r.outbox_id)""",
     )
     assert len(paid) == 2
-    by_hold = {str(p["hold_id"]): p for p in paid}
     for row in paid:
         assert (row["credited_minor"], row["amount_minor"], row["currency"], row["credited"]) == (
             50_000,
@@ -202,10 +203,17 @@ async def pay_both(h, scenario, choices, webhook):
             "RUB",
             True,
         )
+    by_hold = {str(p["hold_id"]): p for p in paid}
+    return [by_hold[row["result"]["hold_id"]] for _, _, row in choices], reconciler
+
+
+async def pay_both(h, scenario, choices, webhook):
+    bookings, reconciler = await prepare_paid_confirmations(h, scenario, choices, webhook)
+    for row in bookings:
         await scenario.worker.execute(await claim_job(h, row["send_job_id"]))
         assert await notify(webhook, row["provider_id"]) == 200
     assert not await reconciler.reconciliation.run_once()
-    return [by_hold[row["result"]["hold_id"]] for _, _, row in choices]
+    return bookings
 
 
 def report(case, **evidence):

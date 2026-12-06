@@ -667,7 +667,7 @@ def source_catalog(root, revision="0013"):
             "0047": 535,
             "0048": 545,
             "0049": 554,
-            "0050": 555,
+            "0050": 556,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -1142,7 +1142,7 @@ def compare_embedded_profile(expected):
             "0047": 534,
             "0048": 544,
             "0049": 553,
-            "0050": 554,
+            "0050": 555,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
