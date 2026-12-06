@@ -2,9 +2,17 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.2C IN_PROGRESS · предупреждение о предоплате и сроке удержания · 2026-12-05
+## CURRENT — M9.3 IN_PROGRESS · независимая приёмка N1–N8 · 2026-12-06
 
-Ведущий C1, чтение состояния платежа — C7, миграция и транзакция — C2, доставка и восстановление — C3. База `main` `7db435c5aa4b05c75e1fee53cb45b697b2638ee7`, ветка `c1/m9-2c-payment-hold-warning`, миграция `0049_payment_hold_warnings.py` поверх `0048`. Первый показ — одно предупреждение при неоплаченных 500 ₽ и ноль, если деньги поступили до разрешения отправки. Отдельно проверяется ручное частичное поступление. [Поручение](tasks/M9_HANDOFF.md#m9-2c) · [Пути](tasks/M9_HANDOFF.md#m9-2c-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-2c-decision).
+C8 проверяет интегрированный продукт `d2171b351c9365220ddd5489ea8ba36de315fbba`, дерево `0600ffec9fc97fd078393068b1f1cb1dcb03c60f`, PostgreSQL 18.6, схема `0049`. Ветка отчёта `c8/m9-3-reminder-acceptance`. C0 принимает независимый вердикт по N1–N8 и CI проверенной версии. Live Telegram и настоящий магазин ЮKassa — `NOT RUN`. [Поручение C8](tasks/M9_HANDOFF.md#m9-3) · [Критерии](tasks/M9_HANDOFF.md#m9-n1-n8) · [Допустимый путь](tasks/M9_HANDOFF.md#m9-3-paths).
+
+## История — M9.2C INTEGRATED · предупреждение о предоплате до конца удержания · 2026-12-06
+
+#87 вошёл в `main` на `d2171b351c9365220ddd5489ea8ba36de315fbba`. Родители — `7db435c5aa4b05c75e1fee53cb45b697b2638ee7` и принятый head `d9caa2c2e81a97d237320632acfc7ae3d4641e11`. Дерево `0600ffec9fc97fd078393068b1f1cb1dcb03c60f` совпало с кандидатом. Клиент с двумя сеансами в одном чате получил предупреждение по ссылке своего сеанса. При замене ссылки по тому же Hold отправок до доставки, после неё и после рестарта было **0 → 1 → 1**. После ручных 200 ₽ или своевременных 500 ₽ предупреждений было **0**. [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/87#pullrequestreview-6205516993) · [Решение по ссылке](decisions/IMPL-009-m9-pilot-reminders.md#m9-2c-decision).
+
+На фактическом `push/main` CI завершился **12/12** во второй попытке. В первой упало одно задание `connect5-migration (docker29, intent)` при установке Engine/Compose. Команда `sudo systemctl restart docker` завершилась с `Job for docker.service failed.` и кодом 1 до теста миграции. Во второй попытке повторно исполнялось только это задание. `m4-runtime-db` прошёл с первой попытки, **160/160**, включая успешные фазы `schema-0049`, `catalog-0049` и `readiness`. Во всех девяти `source.json` указан проверенный коммит слияния. [Первый отказ](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/job/145802974733) · [Итог CI](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/attempts/2) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/artifacts/15950736263).
+
+Отдельный прогон M8/M9 в #87 дал **239/240**. Зависимость теста ручных чеков от таймера тестового диалога воспроизведена на прежней `0048` и на `0049`. На кандидате целей предупреждения в этом случае было 0. [Задача #88](https://github.com/Elefesys/ai-service-manager/issues/88).
 
 ## История — M9.2B INTEGRATED · ожидание решения мастера · 2026-12-05
 
