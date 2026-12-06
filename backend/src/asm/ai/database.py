@@ -313,8 +313,13 @@ class AIDatabase:
         )
 
     async def commit(
-        self, claim: JobClaim, run: AnyPreparedRun, result: AnyConversationResult
-    ) -> AnyRuntimeReceipt:
+        self,
+        claim: JobClaim,
+        run: AnyPreparedRun,
+        result: AnyConversationResult,
+        *,
+        telegram: "TelegramClient | None" = None,
+    ) -> AnyRuntimeReceipt | RuntimeStop:
         result = validate_conversation_result(run.config, result)
         try:
             return await self.replay(
@@ -325,7 +330,7 @@ class AIDatabase:
                 raise
         try:
             if isinstance(result, SchedulingIntentResult):
-                return await self._commit_scheduling_intent(claim, run, result)
+                return await self._commit_scheduling_intent(claim, run, result, telegram)
             if isinstance(result, ServiceIntentResult):
                 return await self._commit_service_intents(claim, run, result)
             return self.receipt(
@@ -344,14 +349,39 @@ class AIDatabase:
             )
 
     async def _commit_scheduling_intent(
-        self, claim: JobClaim, run: AnyPreparedRun, result: SchedulingIntentResult
-    ) -> AnyRuntimeReceipt:
+        self,
+        claim: JobClaim,
+        run: AnyPreparedRun,
+        result: SchedulingIntentResult,
+        telegram: "TelegramClient | None",
+    ) -> AnyRuntimeReceipt | RuntimeStop:
         from asm.scheduling.conversation import finish_scheduling_intent
+
+        probe = None
+        if telegram is not None:
+            async with asyncio.timeout((run.deadline - datetime.now(UTC)).total_seconds()):
+                probe = await self.messaging.ai_reply_probe(claim, run.run_id)
+                if probe is not None:
+                    observation = await telegram.observe(
+                        probe.bot_identity, probe.external_connection_id, probe.owner_user_id
+                    )
 
         async with self.messaging.admit_job(claim.job_id, claim.claim_token) as unit:
 
             async def command(stage: str, payload: dict[str, object]) -> Any:
                 return await unit.scheduling_intent(run.run_id, stage, payload)
+
+            if probe is not None:
+                status = await command(
+                    "OBSERVE",
+                    {
+                        "generation": probe.generation,
+                        "version": probe.observation_version,
+                        "observation": observation,
+                    },
+                )
+                if status == {"code": "RIGHTS_REJECTED"}:
+                    return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
 
             raw = await finish_scheduling_intent(result, command)
             receipt = self.receipt(run.config, raw)
@@ -511,7 +541,7 @@ class AIDatabase:
         if self.delivery and isinstance(outcome.candidate, (Reply, PortfolioPhoto)):
             return await self._commit_reply(claim, run, outcome.candidate, telegram)
         try:
-            return await self.commit(claim, run, outcome.candidate)
+            return await self.commit(claim, run, outcome.candidate, telegram=telegram)
         except MessagingError as intent_error:
             if intent_error.code != Code.AI_INTENT_AMBIGUOUS or not isinstance(
                 outcome.candidate, ServiceIntentResult
