@@ -540,8 +540,10 @@ class AIDatabase:
             return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
         if self.delivery and isinstance(outcome.candidate, (Reply, PortfolioPhoto)):
             return await self._commit_reply(claim, run, outcome.candidate, telegram)
-        try:
+        if isinstance(outcome.candidate, SchedulingIntentResult) and telegram is not None:
             return await self.commit(claim, run, outcome.candidate, telegram=telegram)
+        try:
+            return await self.commit(claim, run, outcome.candidate)
         except MessagingError as intent_error:
             if intent_error.code != Code.AI_INTENT_AMBIGUOUS or not isinstance(
                 outcome.candidate, ServiceIntentResult
