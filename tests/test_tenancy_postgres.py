@@ -1585,7 +1585,11 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                         or revision >= "0049"
                         and signature.startswith("platform.payment_hold_warning_")
                         or revision >= "0050"
-                        and signature == "platform.scheduling_reminder_routes_schema_profile()"
+                        and signature
+                        in {
+                            "platform.scheduling_reminder_routes_schema_profile()",
+                            "platform.pending_telegram_visit_confirmation(platform.messaging_jobs)",
+                        }
                     ):
                         native_profiles[signature] = (
                             function["security_definer"],
