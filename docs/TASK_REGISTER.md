@@ -2,9 +2,21 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.2C IN_PROGRESS · предупреждение о предоплате и сроке удержания · 2026-12-05
+## CURRENT — M9.3-R1 IN_PROGRESS · выбор кода и напоминание в одном чате · 2026-12-06
 
-Ведущий C1, чтение состояния платежа — C7, миграция и транзакция — C2, доставка и восстановление — C3. База `main` `7db435c5aa4b05c75e1fee53cb45b697b2638ee7`, ветка `c1/m9-2c-payment-hold-warning`, миграция `0049_payment_hold_warnings.py` поверх `0048`. Первый показ — одно предупреждение при неоплаченных 500 ₽ и ноль, если деньги поступили до разрешения отправки. Отдельно проверяется ручное частичное поступление. [Поручение](tasks/M9_HANDOFF.md#m9-2c) · [Пути](tasks/M9_HANDOFF.md#m9-2c-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-2c-decision).
+C1 исправляет `C8-M9.3-01` и `C8-M9.3-02` в одном PR. База продукта `d2171b351c9365220ddd5489ea8ba36de315fbba`, дерево `0600ffec9fc97fd078393068b1f1cb1dcb03c60f`, ветка `c1/m9-3-r1-scheduling-reminder-route`. C3 ведёт доставку через имитатор Telegram Business, C2 — миграцию `0050_scheduling_reminder_routes.py` поверх `0049`, C5 — проверку Action Center. [Поручение и критерии](tasks/M9_HANDOFF.md#m9-3-r1) · [Допустимые пути](tasks/M9_HANDOFF.md#m9-3-r1-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-3-r1-decision).
+
+## M9.3 BLOCKED · независимая приёмка на `d2171b35` · 2026-12-06
+
+C0 принял отчёт C8 `e2405dbd66e9d3701cdc1a1c1e95581b3126c995`. N2, N3, N4, N5, N7 — **PASS**. N1, N6, N8 — **FAIL**. При `NONE` и при предоплате 500 ₽ клиент выбрал код и получил одно подтверждение. Отдельных напоминаний в том же тестовом чате было **0 → 0 → 0**. Для действующего визита сохранился `ROUTE_UNAVAILABLE`, но владелец получил 0 задач. C0 повторил оба пути на PostgreSQL 18.6 и просмотрел кабинет для `NONE` после обновления на 1280×720 и 393×727. В отдельном Telegram-прогоне `PREPARE` для `conversation_v9` вернул `P2001 / NOT_ALLOWED` до команды календаря. Штатный CI проверенного `main` — 12/12. Для закрытия M9 требуется независимый результат N1–N8 и CI нового интегрированного SHA. [Отчёт с воспроизведением](https://github.com/Elefesys/ai-service-manager/blob/e2405dbd66e9d3701cdc1a1c1e95581b3126c995/docs/tasks/M9_3_ACCEPTANCE.md) · [CI базы](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/attempts/2) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/artifacts/15950736263).
+
+## История — M9.2C INTEGRATED · предупреждение о предоплате до конца удержания · 2026-12-06
+
+#87 вошёл в `main` на `d2171b351c9365220ddd5489ea8ba36de315fbba`. Родители — `7db435c5aa4b05c75e1fee53cb45b697b2638ee7` и принятый head `d9caa2c2e81a97d237320632acfc7ae3d4641e11`. Дерево `0600ffec9fc97fd078393068b1f1cb1dcb03c60f` совпало с кандидатом. Клиент с двумя сеансами в одном чате получил предупреждение по ссылке своего сеанса. При замене ссылки по тому же Hold отправок до доставки, после неё и после рестарта было **0 → 1 → 1**. После ручных 200 ₽ или своевременных 500 ₽ предупреждений было **0**. [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/87#pullrequestreview-6205516993) · [Решение по ссылке](decisions/IMPL-009-m9-pilot-reminders.md#m9-2c-decision).
+
+На фактическом `push/main` CI завершился **12/12** во второй попытке. В первой упало одно задание `connect5-migration (docker29, intent)` при установке Engine/Compose. Команда `sudo systemctl restart docker` завершилась с `Job for docker.service failed.` и кодом 1 до теста миграции. Во второй попытке повторно исполнялось только это задание. `m4-runtime-db` прошёл с первой попытки, **160/160**, включая успешные фазы `schema-0049`, `catalog-0049` и `readiness`. Во всех девяти `source.json` указан проверенный коммит слияния. [Первый отказ](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/job/145802974733) · [Итог CI](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/attempts/2) · [Артефакт PostgreSQL](https://github.com/Elefesys/ai-service-manager/actions/runs/47561305719/artifacts/15950736263).
+
+Отдельный прогон M8/M9 в #87 дал **239/240**. Зависимость теста ручных чеков от таймера тестового диалога воспроизведена на прежней `0048` и на `0049`. На кандидате целей предупреждения в этом случае было 0. [Задача #88](https://github.com/Elefesys/ai-service-manager/issues/88).
 
 ## История — M9.2B INTEGRATED · ожидание решения мастера · 2026-12-05
 
