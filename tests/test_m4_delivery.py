@@ -507,7 +507,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         416,
         430,
         434,
-        555,
+        556,
     )
     assert (
         len(old["columns"]),
@@ -586,7 +586,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     body = current["functions"]["platform.scheduling_reminder_routes_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": 554,
+        "other_functions": 555,
         "tables": 122,
         "result": "PASS",
     }
