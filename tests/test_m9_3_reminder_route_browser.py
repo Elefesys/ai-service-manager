@@ -52,13 +52,10 @@ else:
     from test_m9_appointment_reminder_postgres import seeded as seeded
     from test_m9_appointment_reminder_postgres import service_request_pg as service_request_pg
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(
-        not os.getenv("ASM_BROWSER_RUN_M9_REMINDER_ROUTE"),
-        reason="Run the real Chromium fixture explicitly",
-    ),
-]
+# The PostgreSQL-only CI lane requires every collected case to execute. The
+# separate browser command owns Chromium, Vite and the listening API server.
+__test__ = os.getenv("ASM_BROWSER_RUN_M9_REMINDER_ROUTE") == "1"
+pytestmark = pytest.mark.integration
 
 
 async def check_page(h, auth, scenario, booked, cause):
