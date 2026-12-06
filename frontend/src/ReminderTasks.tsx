@@ -53,7 +53,9 @@ export function ReminderTasks({scope, actor, expired, open}: {
       {reading.items.map(task => <li className="calendar-row" key={task.id} data-testid={`reminder-task-${task.id}`}>
         <div>
           <strong>{titles[task.kind]}</strong>
-          <p>{routeMessages[task.route_detail]}</p>
+          <p>{task.kind === 'APPOINTMENT' && task.route_detail === 'UNAVAILABLE'
+            ? 'Для этого диалога нет доступного маршрута отправки в Telegram.'
+            : routeMessages[task.route_detail]}</p>
         </div>
         <a href={`#conversation-${task.conversation_id}`}
           onClick={event => {

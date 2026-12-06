@@ -131,10 +131,13 @@ async def scope_for(h, conversation):
 
 
 class SchedulingChat:
-    def __init__(self, h, conversation, scope, *, workspace=A, business=BA, actor=UA):
+    def __init__(
+        self, h, conversation, scope, *, workspace=A, business=BA, actor=UA, telegram=None
+    ):
         self.h, self.conversation, self.scope = h, conversation, dict(scope)
         self.workspace, self.business, self.actor = workspace, business, actor
         self.wire = SchedulingWire()
+        self.telegram = telegram
         self.model = SchedulingFake(config().route)
         self.worker = None
         self.generated = 0
@@ -182,6 +185,7 @@ class SchedulingChat:
             self.wire,
             environment="TEST",
             intake_settings=settings,
+            ai_telegram=self.telegram,
             model=lambda: self.model,
             portfolio_storage=PrivateBytes(),
         )
@@ -191,6 +195,17 @@ class SchedulingChat:
     async def enqueue(self, value, *, occurred_at=None):
         if self.worker is None or self.generated == 4:
             await self.start()
+        if self.telegram is not None:
+            from test_m6_quote_acceptance_postgres import telegram_inbox, tg_reply
+
+            message = tg_reply(
+                self.h,
+                value,
+                chat=int(self.scope["chat_id"]),
+                business_connection_id=self.scope["external_connection_id"],
+                old_date=int(occurred_at.timestamp()) if occurred_at is not None else None,
+            )
+            return message, await telegram_inbox(self.h, message)
         number = f"s8-{next(COUNTER)}"
         message = event(
             event_id=number,
@@ -257,9 +272,14 @@ class SchedulingChat:
         return message, claim, None
 
     async def repeat_input(self, message):
-        repeated = await self.h.kernel.ingest_event(
-            self.wire.source(message.bot_identity), message, uuid4()
-        )
+        if self.telegram is not None:
+            from test_m6_quote_acceptance_postgres import telegram_inbox
+
+            repeated = await telegram_inbox(self.h, message)
+        else:
+            repeated = await self.h.kernel.ingest_event(
+                self.wire.source(message.bot_identity), message, uuid4()
+            )
         assert repeated.code == "DUPLICATE"
         return repeated
 

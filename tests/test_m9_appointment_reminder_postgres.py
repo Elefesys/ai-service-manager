@@ -69,6 +69,7 @@ class TelegramWire:
         self.sent = []
         self.probes = 0
         self.lost_ack = False
+        self.lost_ack_texts = set()
         self.before_probe = None
         self.can_reply = True
         self.connections = {EXTERNAL}
@@ -93,7 +94,9 @@ class TelegramWire:
             return httpx.Response(200, json=observation)
         assert method == "sendMessage"
         self.sent.append(body)
-        if self.lost_ack and body["text"].startswith(PREFIX):
+        if body["text"] in self.lost_ack_texts or (
+            self.lost_ack and body["text"].startswith(PREFIX)
+        ):
             raise httpx.ReadTimeout(
                 "Lost response after the test transport accepted the message", request=request
             )
@@ -369,7 +372,7 @@ async def fresh_worker(wire, provider, *, barrier=None, via_factory=False):
         adapter = ControlledAdapter(environment="TEST", barrier=barrier)
         if via_factory:
             worker, _ = application(
-                SimpleNamespace(kernel=database, schema_revision="0049"),
+                SimpleNamespace(kernel=database, schema_revision="0050"),
                 adapter=adapter,
                 telegram=transport,
             )
@@ -724,7 +727,7 @@ async def test_m9_upgrade_preserves_existing_appointment_with_reminders_off(sche
             before = await facts(h, appt)
         finally:
             await _migrate("upgrade", "0046")
-            await _migrate("upgrade", "0049")
+            await _migrate("upgrade", "0050")
         assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
         assert await facts(h, appt) == before
         assert await scalar(h, "SELECT count(*) FROM platform.appointment_reminders") == 0
