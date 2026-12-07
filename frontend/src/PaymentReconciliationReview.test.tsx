@@ -14,18 +14,31 @@ const review = {
 };
 const scope = {workspace: '018f0000-0000-7000-8000-000000000003', business: '018f0000-0000-7000-8000-000000000004'};
 const businessUrl = `/api/v1/workspaces/${scope.workspace}/businesses/${scope.business}`;
+const holdPath = `${businessUrl}/scheduling/conflicts?hold_id=${review.hold_id}`;
+const holdEntry = {
+  kind: 'HOLD', work_label: 'Роза · предплечье',
+  selection: {client_id: id, conversation_id: id, request_id: id, quote_id: id, order_id: id, session_id: id},
+  booking: {outcome: 'EXPIRED', hold_id: review.hold_id, allocation_id: id, resource_id: id,
+    date: '2026-11-30', timezone: 'Asia/Novosibirsk', expires_at: '2026-11-29T09:00:00Z',
+    visit_start: '2026-11-30T16:00:00+07:00', visit_end: '2026-11-30T17:00:00+07:00',
+    busy_start: '2026-11-30T15:50:00+07:00', busy_end: '2026-11-30T17:10:00+07:00'},
+};
 
 test('refreshes the received amount and overpayment on the same owner review', async () => {
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({items: [review], next_cursor: null}))
+    .mockResolvedValueOnce(Response.json({entries: [holdEntry]}))
     .mockResolvedValueOnce(Response.json({
       items: [{...review, amount_minor: 100_000, overpaid_minor: 50_000}], next_cursor: null,
-    }));
+    }))
+    .mockResolvedValueOnce(Response.json({entries: [holdEntry]}));
   vi.stubGlobal('fetch', fetch);
   render(<PaymentReconciliationReview scope={scope} expired={vi.fn()} csrf="csrf"/>);
 
   await screen.findByText('Получено 500 ₽');
   expect(screen.getByRole('listitem')).toHaveAttribute('data-review-id', id);
+  expect(screen.getByRole('listitem')).toHaveTextContent(`Роза · предплечье · Клиент №${id}`);
+  expect(screen.queryByText(/Срок удержания до/)).toBeNull();
   expect(screen.queryByText(/Переплата/)).toBeNull();
 
   await userEvent.click(screen.getByRole('button', {name: 'Обновить поступления'}));
@@ -34,9 +47,10 @@ test('refreshes the received amount and overpayment on the same owner review', a
   expect(row).toHaveAttribute('data-review-id', id);
   expect(within(row).getByText('Переплата 500 ₽')).toBeVisible();
   expect(within(row).getByText('Срок удержания истёк.')).toBeVisible();
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(Array(2).fill(
-    `${businessUrl}/payment-reconciliation-reviews`,
-  ));
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    `${businessUrl}/payment-reconciliation-reviews`, holdPath,
+    `${businessUrl}/payment-reconciliation-reviews`, holdPath,
+  ]);
 });
 
 test('looks up only the original hold and stops if access to its work was revoked', async () => {
@@ -44,16 +58,19 @@ test('looks up only the original hold and stops if access to its work was revoke
     currency: 'RUB', reason: 'UNBOUND_PAYMENT'};
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({items: [unbound, review], next_cursor: null}))
+    .mockResolvedValueOnce(Response.json({entries: [holdEntry]}))
     .mockResolvedValueOnce(Response.json({error: {code: 'ACCESS_DENIED'}}, {status: 403}));
   vi.stubGlobal('fetch', fetch);
-  render(<PaymentReconciliationReview scope={scope} expired={vi.fn()} csrf="csrf"/>);
+  const accessDenied = vi.fn();
+  render(<PaymentReconciliationReview scope={scope} expired={vi.fn()} accessDenied={accessDenied} csrf="csrf"/>);
 
   const unboundRow = await screen.findByText('Платёж получен, заказ не определён');
-  expect(within(unboundRow.closest('li')!).queryByRole('button')).toBeNull();
+  expect(within(unboundRow.closest('[role="listitem"]')!).queryByRole('button')).toBeNull();
   await userEvent.click(screen.getByRole('button', {name: 'Открыть работу'}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Исходное удержание недоступно.');
+  expect(accessDenied).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     `${businessUrl}/payment-reconciliation-reviews`,
-    `${businessUrl}/scheduling/conflicts?hold_id=${review.hold_id}`,
+    holdPath, holdPath,
   ]);
 });

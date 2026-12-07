@@ -328,7 +328,9 @@ async def policy(
     binding["owner_user_id"] = state[0]["owner_user_id"] if state else None
     revision = getattr(h, "schema_revision", "0013")
     capability = (
-        "scheduling_reminder_routes_schema_profile"
+        "owner_reminder_task_expiry_schema_profile"
+        if revision == "0051"
+        else "scheduling_reminder_routes_schema_profile"
         if revision == "0050"
         else "payment_hold_warning_schema_profile"
         if revision == "0049"

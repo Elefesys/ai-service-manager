@@ -389,13 +389,13 @@ async def native_policy(connection, params, preset, operation, source_tree):
     )
     installed = (
         await connection.execute(
-            text("SELECT platform.scheduling_reminder_routes_schema_profile()")
+            text("SELECT platform.owner_reminder_task_expiry_schema_profile()")
         )
     ).scalar_one()
     if (
         not isinstance(installed, dict)
         or set(installed) != {"schema_revision", "valid", "profile_sha256"}
-        or installed["schema_revision"] != "0050"
+        or installed["schema_revision"] != "0051"
         or installed["valid"] is not True
         or not isinstance(installed["profile_sha256"], str)
         or re.fullmatch("[0-9a-f]{64}", installed["profile_sha256"]) is None

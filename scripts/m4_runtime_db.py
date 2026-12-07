@@ -2050,6 +2050,97 @@ M9_SCHEDULING_REMINDER_ROUTE_PATHS = {
 }
 
 
+M10_OWNER_ATTENTION_BASE = "a12c4392dc1a4daf65f5d0000a02b51e48894ecf"
+M10_OWNER_ATTENTION_TREE = "643e6a79e5f34c91e05291e709e9acf879770175"
+M10_OWNER_ATTENTION_ASSIGNMENT = "41adfbc256f8417e0652247673b22024bb4413a4"
+M10_OWNER_ATTENTION_ASSIGNMENT_TREE = "0bbeb11720edba131be59561bcb47c92107783df"
+M10_OWNER_ATTENTION_BRANCH = "c5/m10-1a-owner-attention"
+M10_OWNER_ATTENTION_PR = 91
+M10_OWNER_ATTENTION_R1_START = "4b33a30e29801919ad65101d57976c7a14306f6b"
+M10_OWNER_ATTENTION_R1_START_TREE = "4312e2ad4d4b605849e305990b2a4ffb80c20ecf"
+M10_OWNER_ATTENTION_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-010-m10-pilot-consoles.md",
+    "docs/tasks/M10_HANDOFF.md",
+}
+M10_OWNER_ATTENTION_MIGRATION = "migrations/versions/0051_owner_reminder_task_expiry.py"
+M10_OWNER_ATTENTION_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/messaging/http.py",
+    "backend/src/asm/messaging/http_models.py",
+    "backend/src/asm/messaging/http_service.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "contracts/openapi.json",
+    "frontend/src/App.tsx",
+    "frontend/src/App.test.tsx",
+    "frontend/src/ReminderTasks.tsx",
+    "frontend/src/ReminderTasks.test.tsx",
+    "frontend/src/PaymentReconciliationReview.tsx",
+    "frontend/src/PaymentReconciliationReview.test.tsx",
+    "frontend/src/MessagingPanel.tsx",
+    "frontend/src/MessagingPanel.test.tsx",
+    "frontend/src/messaging-api.ts",
+    "frontend/src/messaging-api.test.ts",
+    "frontend/e2e/m10-owner-attention.spec.ts",
+    M10_OWNER_ATTENTION_MIGRATION,
+    "scripts/m4_runtime_db.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2123,16 +2214,21 @@ class SchedulingSource(NamedTuple):
         )
 
     def candidate(self, event):
-        m9_prs = {
+        migration_prs = {
             "0045": M9_APPOINTMENT_REMINDER_PR,
             "0046": M9_APPOINTMENT_REMINDER_POLICY_PR,
             "0047": M9_CLIENT_QUESTION_FOLLOWUP_PR,
             "0048": M9_OWNER_DECISION_WAIT_PR,
             "0049": M9_PAYMENT_HOLD_WARNING_PR,
             "0050": M9_SCHEDULING_REMINDER_ROUTE_PR,
+            "0051": M10_OWNER_ATTENTION_PR,
         }
-        if self.revision in m9_prs and event["event"] == "pull_request":
-            number = m9_prs[self.revision]
+        if (
+            self.migration is not None
+            and self.revision in migration_prs
+            and event["event"] == "pull_request"
+        ):
+            number = migration_prs[self.revision]
             require(
                 event["pr_number"] == number,
                 self.prefix.upper() + "_PR_NUMBER",
@@ -2142,6 +2238,14 @@ class SchedulingSource(NamedTuple):
             if self.revision == "0047"
             else self.assignment
         )
+        if self.prefix == "m10_owner_attention":
+            start = M10_OWNER_ATTENTION_R1_START
+            require(
+                capture(["git", "rev-parse", start + "^{tree}"])
+                == M10_OWNER_ATTENTION_R1_START_TREE
+                and commit_parents(start) == [self.assignment],
+                "M10_OWNER_ATTENTION_R1_START_IDENTITY",
+            )
         return merge_candidate(event, self.base, self.branch, start, self.prefix.upper())
 
 
@@ -4639,6 +4743,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M9_SCHEDULING_REMINDER_ROUTE_PATHS,
             "0050",
         ),
+        SchedulingSource(
+            "m10_owner_attention",
+            M10_OWNER_ATTENTION_BASE,
+            M10_OWNER_ATTENTION_TREE,
+            M10_OWNER_ATTENTION_ASSIGNMENT,
+            M10_OWNER_ATTENTION_ASSIGNMENT_TREE,
+            M10_OWNER_ATTENTION_BRANCH,
+            M10_OWNER_ATTENTION_DOCS,
+            M10_OWNER_ATTENTION_MIGRATION,
+            M10_OWNER_ATTENTION_PATHS,
+            "0051",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -5577,7 +5693,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.scheduling_reminder_routes_schema_profile()"
+        "platform.owner_reminder_task_expiry_schema_profile()"
+        if revision == "0051"
+        else "platform.scheduling_reminder_routes_schema_profile()"
         if revision == "0050"
         else "platform.payment_hold_warning_schema_profile()"
         if revision == "0049"
@@ -5653,6 +5771,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0050":
+        profile_pin = "3829ac0db0bf741e4d8ac9c137442f3cb33245a755c4b6ed989e7d1be132b8dd"
+        body_pin = "dde2fa46e3f95cc9febee0b35915eb8a72df5c43c4ef59074f59117f8926dbd2"
     if revision == "0048":
         profile_pin = "dd3734c482dda34f3c0d2cd79b4b3d7b868f0891f656bf406f728d1339340866"
         body_pin = "b124dbacd592e3c70ff13d4857ed37664d099de5a28b8fb9bbd594afa29825ab"
@@ -5815,6 +5936,7 @@ def stock_catalog():
                 "0048",
                 "0049",
                 "0050",
+                "0051",
             },
             "CATALOG_REVISION",
         )
@@ -5857,6 +5979,7 @@ def stock_catalog():
             "0048",
             "0049",
             "0050",
+            "0051",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -5904,7 +6027,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.scheduling_reminder_routes_schema_profile()"
+            "platform.owner_reminder_task_expiry_schema_profile()"
+            if revision == "0051"
+            else "platform.scheduling_reminder_routes_schema_profile()"
             if revision == "0050"
             else "platform.payment_hold_warning_schema_profile()"
             if revision == "0049"

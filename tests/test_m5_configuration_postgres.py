@@ -412,6 +412,7 @@ async def test_populated_0017_upgrade_repeat_exact_unused_reverse_and_used_refus
                 "0047",
                 "0048",
                 "0050",
+                "0051",
             }:
                 assert not (
                     await c.execute(
@@ -439,6 +440,7 @@ async def test_populated_0017_upgrade_repeat_exact_unused_reverse_and_used_refus
                 "0047",
                 "0048",
                 "0050",
+                "0051",
             }:
                 assert not (
                     await c.execute(
@@ -510,6 +512,7 @@ async def test_populated_0017_upgrade_repeat_exact_unused_reverse_and_used_refus
                 "0048": "owner_decision_wait_schema_profile",
                 "0049": "payment_hold_warning_schema_profile",
                 "0050": "scheduling_reminder_routes_schema_profile",
+                "0051": "owner_reminder_task_expiry_schema_profile",
                 "0019": "published_knowledge_schema_profile",
                 "0020": "knowledge_search_schema_profile",
                 "0018": "business_configuration_schema_profile",
@@ -521,7 +524,7 @@ async def test_populated_0017_upgrade_repeat_exact_unused_reverse_and_used_refus
             )
 
     before = await rows()
-    current = await profile("0050")
+    current = await profile("0051")
     await h.runtime.engine.dispose()
     historical18 = None
     historical19 = None
@@ -561,17 +564,17 @@ async def test_populated_0017_upgrade_repeat_exact_unused_reverse_and_used_refus
         await _migrate("upgrade", "0020")
         if historical20 is not None:
             assert await profile("0020") == historical20
-        await _migrate("upgrade", "0050")
-    await _migrate("upgrade", "0050")
-    assert await rows() == before and await profile("0050") == current
+        await _migrate("upgrade", "0051")
+    await _migrate("upgrade", "0051")
+    assert await rows() == before and await profile("0051") == current
     await h.runtime.check()
     await edit(h)
     before_used = await counts(h)
     with pytest.raises(AssertionError, match="CONFIGURATION_DURABLE_DATA"):
         await _migrate("downgrade", "0017")
     assert await counts(h) == before_used
-    assert await scalar_revision() == "0050"
-    assert await profile("0050") == current
+    assert await scalar_revision() == "0051"
+    assert await profile("0051") == current
     await h.runtime.check()
 
 

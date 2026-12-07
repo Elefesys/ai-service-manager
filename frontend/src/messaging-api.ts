@@ -35,6 +35,7 @@ export type PaymentHoldWarningTask = ReminderTaskIdentity & {
   source_outbox_id: string;
 };
 export type ReminderTaskItem = ReminderTask | PaymentHoldWarningTask;
+export type ReminderTaskWithExpiry = ReminderTaskItem & {expires_at: string};
 export type Page<T> = { items: T[]; next_cursor: string | null };
 export type SendBody = Readonly<{ text: string }>;
 export type SendReceipt = { workspace_id: string; receipt_id: string; message_id: string; accepted_at: string; outcome: 'ACCEPTED' | 'REPLAY' };
@@ -189,23 +190,25 @@ async function request<T>(workspace: string, path: string, parse: (value: unknow
 }
 const pageQuery = (cursor: string | null) => `?limit=25${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`;
 const historyPath = (conversation: string) => `conversations/${encodeURIComponent(conversation)}/messages`;
-function parseReminderTasks(value: unknown): ReminderTaskItem[] {
+function parseReminderTasks(value: unknown): ReminderTaskItem[];
+function parseReminderTasks(value: unknown, includeExpiry: true): ReminderTaskWithExpiry[];
+function parseReminderTasks(value: unknown, includeExpiry?: true): ReminderTaskItem[] {
   const page = object(value, ['items']);
   if (!Array.isArray(page.items)) return invalid();
   const identity = ['id','conversation_id','client_id','assignee_user_account_id'];
-  const common = [...identity, 'kind','reason','route_detail'];
+  const common = [...identity, 'kind','reason','route_detail', ...(includeExpiry ? ['expires_at'] : [])];
   const payment = ['hold_id','obligation_id','source_outbox_id'];
   return page.items.map(raw => {
-    if (raw && typeof raw === 'object' && raw.kind === 'PAYMENT_HOLD_WARNING') {
-      const row = object(raw, [...common, ...payment]);
-      if (![...identity, ...payment].every(key => uuid(row[key]))) return invalid();
+    const warning = raw && typeof raw === 'object' && raw.kind === 'PAYMENT_HOLD_WARNING';
+    const row = object(raw, [...common, ...(warning ? payment : ['question_outbox_id','appointment_id'])]);
+    if (!identity.every(key => uuid(row[key])) || (includeExpiry && !timestamp(row.expires_at))) return invalid();
+    if (warning) {
+      if (!payment.every(key => uuid(row[key]))) return invalid();
       if (row.reason === 'ROUTE_UNAVAILABLE' ? !oneOf(row.route_detail, reminderRouteDetails) :
         !oneOf(row.reason, ['HUMAN_REVIEW','DELIVERY_UNKNOWN']) || row.route_detail !== row.reason) return invalid();
       return row as PaymentHoldWarningTask;
     }
-    const row = object(raw, [...common, 'question_outbox_id','appointment_id']);
-    if (!identity.every(key => uuid(row[key])) || row.reason !== 'ROUTE_UNAVAILABLE' ||
-      !oneOf(row.route_detail, reminderRouteDetails)) return invalid();
+    if (row.reason !== 'ROUTE_UNAVAILABLE' || !oneOf(row.route_detail, reminderRouteDetails)) return invalid();
     const question = row.kind === 'DATE_QUESTION' && uuid(row.question_outbox_id) && row.appointment_id === null;
     const appointment = row.kind === 'APPOINTMENT' && uuid(row.appointment_id) && row.question_outbox_id === null;
     if (!question && !appointment) return invalid();
@@ -214,7 +217,12 @@ function parseReminderTasks(value: unknown): ReminderTaskItem[] {
 }
 export const messagingApi = {
   reminderTasks(workspace: string, business: string, signal?: AbortSignal) {
-    return request(workspace, `businesses/${encodeURIComponent(business)}/reminder-tasks`, parseReminderTasks, {}, signal);
+    return request(workspace, `businesses/${encodeURIComponent(business)}/reminder-tasks`,
+      value => parseReminderTasks(value), {}, signal);
+  },
+  reminderTasksWithExpiry(workspace: string, business: string, signal?: AbortSignal) {
+    return request(workspace, `businesses/${encodeURIComponent(business)}/reminder-tasks?include_expiry=true`,
+      value => parseReminderTasks(value, true), {}, signal);
   },
   connections(workspace: string, cursor: string | null, signal?: AbortSignal) { return request(workspace, `channel-connections${pageQuery(cursor)}`, v => parsePage(v, parseConnection), {}, signal); },
   conversations(workspace: string, cursor: string | null, signal?: AbortSignal) { return request(workspace, `conversations${pageQuery(cursor)}`, v => parsePage(v, parseConversation), {}, signal); },
