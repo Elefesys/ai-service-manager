@@ -4,11 +4,21 @@
 
 <a id="m10-current"></a>
 
-## CURRENT — M10.1A IN_PROGRESS · единый список задач мастера
+## CURRENT — M10.1B IN_PROGRESS · клиент, работа и решение мастера · 08.12.2026
+
+C5 ведёт [M10.1B и U2](tasks/M10_HANDOFF.md#m10-1b) в ветке `c5/m10-1b-client-work-navigation` от `ff5f8a68aaa97314409c75140bb92402717ba36b`, схема `0051`. C1 отвечает за серверное чтение и команды, C3 — за диалог, C7 — за платёж и чек. В первом показе два клиента имеют одноимённые работы. Время в календаре принадлежит А, поздние 500 ₽ учтены у Б. [Допустимые пути и формат сдачи](tasks/M10_HANDOFF.md#m10-1b-paths).
+
+<a id="m10-1a-integrated"></a>
+
+## История — M10.1A и R1 INTEGRATED / VERIFIED · U1 в synthetic LOCAL/TEST
+
+PR #91 вошёл в `main` коммитом `ff5f8a68aaa97314409c75140bb92402717ba36b`. Родители — `a12c4392dc1a4daf65f5d0000a02b51e48894ecf` и принятый C8 head `1728dc2a9479c0a5ad2d55f6dde188b79a47e157`. Дерево `6a74c4061f9ca7c5065863c03f1ecc5cf51ff3dd` совпадает с кандидатом. Фактический `push/main` прошёл 12/12 с первой попытки. В `m4-runtime-db` прошли 160/160 сценариев на PostgreSQL 18.6 и проверка каталога `0051` (558 функций, 122 таблицы). [Слияние](https://github.com/Elefesys/ai-service-manager/commit/ff5f8a68aaa97314409c75140bb92402717ba36b) · [Ревью C8](https://github.com/Elefesys/ai-service-manager/pull/91#pullrequestreview-6224251705) · [Решение C0](https://github.com/Elefesys/ai-service-manager/pull/91#pullrequestreview-6224288033) · [CI](https://github.com/Elefesys/ai-service-manager/actions/runs/47856259666) · [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/47856259666/artifacts/16077791832)
+
+Мастер открывает исходный диалог или работу одним нажатием. На данных C8 у визита в 20:00 GMT+7 строка напоминания исчезла при чтении ровно в 19:34 GMT+7, а работа другого клиента сохранила поздние 500 ₽ и причину `HOLD_EXPIRED`. На обеих ширинах Chromium проверены смена бизнеса, отзыв OWNER, задержанные ответы и нулевой прирост внешних эффектов. [Проверка C8](https://github.com/Elefesys/ai-service-manager/pull/91#pullrequestreview-6224251705). Live Telegram и настоящий магазин ЮKassa остаются `NOT RUN`. [Предпилотная проверка #81](https://github.com/Elefesys/ai-service-manager/issues/81).
+
+## История — M10.0 · принят план кабинетов
 
 C0 принял M10.0 и IMPL-010 для synthetic LOCAL/TEST. Фактический [merge #90](https://github.com/Elefesys/ai-service-manager/commit/a12c4392dc1a4daf65f5d0000a02b51e48894ecf) имеет родителей `b903cab26459ef41d76f0ced7f12e08e49b275ef` и `82d13ab5762b2fd6b0e501677bcdc44f5b75066a` в этом порядке. Дерево `643e6a79e5f34c91e05291e709e9acf879770175` совпадает с кандидатом [независимого PASS C8 и решения C0](https://github.com/Elefesys/ai-service-manager/pull/90#pullrequestreview-6218270939). [Фактический push/main — 12/12, попытка 1](https://github.com/Elefesys/ai-service-manager/actions/runs/47786339420) · [m4-runtime-db — 160/160](https://github.com/Elefesys/ai-service-manager/actions/runs/47786339420/job/146517385104) · [артефакт каталога 0050](https://github.com/Elefesys/ai-service-manager/actions/runs/47786339420/artifacts/16045528750), 556 функций и 122 таблицы, PASS.
-
-C5 ведёт только [M10.1A и U1](tasks/M10_HANDOFF.md#m10-1a) в ветке `c5/m10-1a-owner-attention` от проверенного main `a12c4392dc1a4daf65f5d0000a02b51e48894ecf`. Очередь 1B → 1C → 2A → 2B → 2C → 3. Live Telegram и настоящий магазин ЮKassa — NOT RUN, [#81](https://github.com/Elefesys/ai-service-manager/issues/81) открыта до предпилота.
 
 <a id="m9-final"></a>
 
