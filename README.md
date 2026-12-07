@@ -6,6 +6,9 @@ M6 and M7 are integrated and verified in synthetic LOCAL/TEST. Each accepted off
 M8 is accepted in synthetic LOCAL/TEST: [three payment and booking journeys](docs/tasks/M8_4B_ACCEPTANCE.md). The real YooKassa TEST shop remains [deferred until payment pilot preparation (#81)](https://github.com/Elefesys/ai-service-manager/issues/81).
 
 M9 reminders are integrated and verified in synthetic LOCAL/TEST on schema `0050`. Clients receive an appointment reminder in the eligible booking chat. The owner sees a task with the reason and a link to the conversation when the route is unavailable. Independent C8 acceptance passed N1–N8 and all 12 checks passed on the merged commit. [M9 verification](docs/tasks/M9_HANDOFF.md#m9-final) · [C8 report](docs/tasks/M9_3_ACCEPTANCE.md#c8-pr89) · [M10 handoff](docs/tasks/M9_HANDOFF.md#m9-to-m10)
+
+M10 is in planning: [owner work, scoped operator support and acceptance U1–U8](docs/tasks/M10_HANDOFF.md) · [pilot decisions for review](docs/decisions/IMPL-010-m10-pilot-consoles.md). The first proposed slice brings two existing exception types into one owner entry point. Production access is not part of this plan PR.
+
 All eleven canonical architecture documents are in `docs/architecture/`, byte-identical to the approved project attachments. Their historical pre-implementation/Freeze-pending wording is preserved; current implementation status belongs in the task register, not in a rewritten historical snapshot.
 
 ## Scope

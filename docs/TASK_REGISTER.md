@@ -2,9 +2,15 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
+<a id="m10-current"></a>
+
+## CURRENT — M10.0 REVIEW · кабинеты мастера и оператора · 07.12.2026
+
+M9 принята на `b903cab26459ef41d76f0ced7f12e08e49b275ef`, схема `0050`: [итог C0 и границы перехода](tasks/M9_HANDOFF.md#m9-final). На рассмотрении [план M10, очередь и U1–U8](tasks/M10_HANDOFF.md#m10-current) и [IMPL-010](decisions/IMPL-010-m10-pilot-consoles.md). Первый предлагаемый срез — [M10.1A, одна точка входа для задач мастера](tasks/M10_HANDOFF.md#m10-1a), TODO после принятия плана и проверки фактического main. Продуктовые изменения и live-доступы не начаты. [#81](https://github.com/Elefesys/ai-service-manager/issues/81) остаётся открытой до предпилота.
+
 <a id="m9-final"></a>
 
-## CURRENT — M9 INTEGRATED / VERIFIED · напоминания и ожидание ответа · 07.12.2026
+## История — M9 INTEGRATED / VERIFIED · напоминания и ожидание ответа · 07.12.2026
 
 #89 интегрирован на `b903cab26459ef41d76f0ced7f12e08e49b275ef`, схема `0050`. Дерево `057502dc051c98154ed088b9c36a9f997a4796d5` совпало с проверенным C8 head `55def7f48fa7dee1848d0c3ca92d596a4cd353bd`. Независимая M9.3 — **PASS 8/8**. На фактическом `push/main` прошли **12/12** с первой попытки, `m4-runtime-db` — **160/160** на PostgreSQL 18.6. [Слияние](https://github.com/Elefesys/ai-service-manager/commit/b903cab26459ef41d76f0ced7f12e08e49b275ef) · [Отчёт C8](https://github.com/Elefesys/ai-service-manager/blob/662dbdfbad89fa85ddf4b11c4129b595745104d9/docs/tasks/M9_3_ACCEPTANCE.md#c8-pr89) · [CI](https://github.com/Elefesys/ai-service-manager/actions/runs/47739311121) · [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/47739311121/artifacts/16025696539)
 
