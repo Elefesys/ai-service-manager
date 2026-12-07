@@ -28,7 +28,17 @@ function merge<T extends { created_at: string }>(old: T[], next: T[], id: (v: T)
 }
 
 // Page lifetime includes login/recovery. No storage, polling, or write on mount.
-export function MessagingPanel({ session, workspace, business, recover, expired, accessDenied, ownerDecision, reminderTarget, closeReminder, portfolio }: { session: Session | null; workspace: string; business?: string; recover: () => void; expired: () => void; accessDenied?: () => void; ownerDecision?: EscalationContext | null; reminderTarget?: ReminderTarget | null; closeReminder?: () => void; portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null, canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode }) {
+type Props = {
+  session: Session | null; workspace: string; business?: string;
+  recover: () => void; expired: () => void; accessDenied?: () => void;
+  ownerDecision?: EscalationContext | null; reminderTarget?: ReminderTarget | null; closeReminder?: () => void;
+  workspaceDialogOpened?: () => void; openBusinessInbox?: () => void;
+  portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null,
+    canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode;
+};
+
+export function MessagingPanel({ session, workspace, business, recover, expired, accessDenied, ownerDecision,
+  reminderTarget, closeReminder, workspaceDialogOpened, openBusinessInbox, portfolio }: Props) {
   const owner = !!session && !!workspace && session.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
   const scope = useRef({ session, workspace, business, owner, generation: 0 });
   const selection = useRef({ id: '', epoch: 0 });
@@ -341,7 +351,9 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
     {(control, controlPending) => <>
     {detached && <section className="panel alert" aria-label="Незавершённый ответ"><p role="status">В прежнем контексте осталось намерение ответа. Оно не переносится и не отправляется в этом контексте.</p><button onClick={discard}>Завершить ответ без повтора</button></section>}
     {owner && (view.denied ? <section className="panel alert" role="alert"><h2>Нет доступа к переписке</h2><p>История и изображения скрыты.</p><button onClick={recover}>Проверить доступ к переписке</button></section> : <section className="panel messaging" aria-label="Переписка">
-      <div className="billing-heading"><div><span className="kicker">OWNER</span><h2>Переписка</h2></div></div>
+      <div className="billing-heading"><div><span className="kicker">OWNER</span><h2>Переписка</h2></div>
+        {openBusinessInbox&&<button type="button" className="secondary" onClick={openBusinessInbox}>Диалоги выбранного бизнеса</button>}
+      </div>
       <section aria-label="Подключения"><div className="billing-heading"><h3>Подключения</h3><button className="secondary" disabled={view.connections.busy} onClick={() => void list('connections')}>Обновить подключения</button></div>
         <p className="muted">Это наблюдение. Права, окно ответа и разрешение на отправку проверяются сервером заново.</p>
         {view.connections.busy && <p role="status">Загружаем подключения…</p>}{view.connections.error && <p role="alert">{view.connections.error}</p>}
@@ -352,7 +364,10 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
       <div className="messaging-columns"><section aria-label="Диалоги"><div className="billing-heading"><h3>Диалоги</h3><button className="secondary" disabled={view.conversations.busy} onClick={() => void list('conversations')}>Обновить диалоги</button></div>
         {view.conversations.busy && <p role="status">Загружаем диалоги…</p>}{view.conversations.error && <p role="alert">{view.conversations.error}</p>}
         {view.conversations.items?.length === 0 && <p>{view.conversations.cursor ? 'На этой странице нет диалогов выбранного бизнеса.' : 'Диалогов пока нет.'}</p>}
-        <ul className="conversation-list">{view.conversations.items?.map(c => <li key={c.conversation_id}><button className="secondary" aria-pressed={view.selected === c.conversation_id} data-testid={`conversation-${c.conversation_id}`} onClick={() => choose(c.conversation_id)}>{clientLabel(c.client_id)}<small>Диалог от <time dateTime={c.created_at}>{new Date(c.created_at).toLocaleString('ru-RU')}</time></small></button></li>)}</ul>
+        <ul className="conversation-list">{view.conversations.items?.map(c => <li key={c.conversation_id}><button className="secondary" aria-pressed={view.selected === c.conversation_id} data-testid={`conversation-${c.conversation_id}`} onClick={() => {
+          if (!business) workspaceDialogOpened?.();
+          choose(c.conversation_id);
+        }}>{clientLabel(c.client_id)}<small>Диалог от <time dateTime={c.created_at}>{new Date(c.created_at).toLocaleString('ru-RU')}</time></small></button></li>)}</ul>
         {view.conversations.cursor && <button disabled={view.conversations.busy} onClick={() => void list('conversations', view.conversations.cursor)}>Ещё диалоги</button>}
       </section>
       <section aria-label="История сообщений" id={view.selected ? `conversation-${view.selected}` : undefined} tabIndex={-1}><div className="billing-heading"><h3>История сообщений</h3><button className="secondary" disabled={!view.selected || view.messages.busy || p?.phase === 'sending'} onClick={() => void history()}>Обновить сообщения</button></div>

@@ -419,6 +419,19 @@ describe('selected conversation portfolio integration',()=>{
     expect(screen.queryByTestId(`conversation-${assetId}`)).not.toBeInTheDocument();
     expect(portfolioApi.analysis).not.toHaveBeenCalled();
   });
+  it('keeps an explicitly opened Workspace dialog when first opening business settings',async()=>{
+    await open();
+    fireEvent.click(screen.getByTestId(`conversation-${assetId}`));
+    await waitFor(()=>expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,assetId,assetId,assetId]));
+    fireEvent.click(screen.getByRole('button',{name:/Тестовая мастерская/}));
+    await screen.findByRole('heading',{name:'Настройки: Тестовая мастерская'});
+    expect(screen.getByTestId(`conversation-${assetId}`)).toHaveAttribute('aria-pressed','true');
+    expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,assetId,assetId,assetId]);
+    fireEvent.click(screen.getByRole('button',{name:'Диалоги выбранного бизнеса'}));
+    await waitFor(()=>expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,bid,conversationId,clientId]));
+    expect(screen.queryByTestId(`conversation-${assetId}`)).not.toBeInTheDocument();
+    expect(portfolioApi.analysis).not.toHaveBeenCalled();
+  });
   it.each(['conversation','workspace'] as const)('discards a late old reference after changing %s',async change=>{
     const late=deferred<ReturnType<typeof currentReference>>();vi.mocked(portfolioApi.conversation).mockReturnValueOnce(late.promise);vi.mocked(api.session).mockResolvedValue({...fixtureSession(),memberships:[...fixtureSession().memberships,{workspace_id:otherWorkspace,role:'OWNER',permissions:[]}]});if(change==='workspace')vi.mocked(messagingApi.conversations).mockImplementation(async w=>({items:[w===wid?selectedConversation():selectedConversation(assetId,assetId,assetId)],next_cursor:null}));
     render(<App/>);await waitFor(()=>expect(portfolioApi.conversation).toHaveBeenCalled());if(change==='workspace')fireEvent.change(screen.getByLabelText('Workspace'),{target:{value:otherWorkspace}});else fireEvent.click(screen.getByTestId(`conversation-${assetId}`));await waitFor(()=>expect(portfolioApi.conversation).toHaveBeenCalledWith(change==='workspace'?otherWorkspace:wid,assetId,assetId,assetId,expect.any(AbortSignal)));
