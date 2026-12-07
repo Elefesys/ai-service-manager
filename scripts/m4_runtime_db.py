@@ -438,7 +438,35 @@ M9_PLAN = PlanningSource(
         }
     ),
 )
-PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI, M9_PLAN)
+# The pinned closeout preserves the M9 acceptance record; this PR stays on schema 0050.
+M10_PLAN = PlanningSource(
+    prefix="M10_PLAN",
+    pr=90,
+    branch="c0/m10-pilot-plan-20261207",
+    base="b903cab26459ef41d76f0ced7f12e08e49b275ef",
+    base_tree="057502dc051c98154ed088b9c36a9f997a4796d5",
+    initial="ab0636fddff7329571b69347423fe817b8ec53d6",
+    revision="0050",
+    review_paths=frozenset(
+        {
+            "AGENTS.md",
+            "README.md",
+            "docs/TASK_REGISTER.md",
+            "docs/tasks/M10_HANDOFF.md",
+            "docs/decisions/IMPL-010-m10-pilot-consoles.md",
+            "scripts/m4_runtime_db.py",
+            "tests/test_m4_runtime_db_runner.py",
+        }
+    ),
+    inherited_paths=frozenset(
+        {
+            "docs/tasks/M9_HANDOFF.md",
+            "docs/tasks/M9_3_ACCEPTANCE.md",
+            "docs/decisions/IMPL-009-m9-pilot-reminders.md",
+        }
+    ),
+)
+PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI, M9_PLAN, M10_PLAN)
 
 # M7.1A handoff scope on the accepted M7.0 base. Historical lanes stay closed.
 M7_SCHEDULING_BASE = "ac30da7897cbf088cd8c9fb9262a52d67a278582"
