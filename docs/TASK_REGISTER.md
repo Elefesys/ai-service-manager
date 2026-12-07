@@ -2,7 +2,11 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
-## CURRENT — M9.3-R1 IN_PROGRESS · выбор кода и напоминание в одном чате · 2026-12-06
+## CURRENT — M9.3 REVIEW · C8 проверяет #89 до слияния · 2026-12-07
+
+C0 принял исправление R3. По решению владельца #89 возвращён в Draft, C8 повторяет N1–N8 на `55def7f48fa7dee1848d0c3ca92d596a4cd353bd`, дерево `057502dc051c98154ed088b9c36a9f997a4796d5`. До вердикта C8 слияние приостановлено. Прежний FAIL остаётся в истории. После слияния для `VERIFIED` нужен зелёный CI фактического `main` с подтверждённым соответствием проверенному коду. [Поручение C8](tasks/M9_HANDOFF.md#m9-3-pr89-c8) · [Ревью C0](https://github.com/Elefesys/ai-service-manager/pull/89#pullrequestreview-6214877061)
+
+## История — M9.3-R1 · выбор кода и напоминание в одном чате · 2026-12-06
 
 C1 исправляет `C8-M9.3-01` и `C8-M9.3-02` в одном PR. База продукта `d2171b351c9365220ddd5489ea8ba36de315fbba`, дерево `0600ffec9fc97fd078393068b1f1cb1dcb03c60f`, ветка `c1/m9-3-r1-scheduling-reminder-route`. C3 ведёт доставку через имитатор Telegram Business, C2 — миграцию `0050_scheduling_reminder_routes.py` поверх `0049`, C5 — проверку Action Center. [Поручение и критерии](tasks/M9_HANDOFF.md#m9-3-r1) · [Допустимые пути](tasks/M9_HANDOFF.md#m9-3-r1-paths) · [Решение C0](decisions/IMPL-009-m9-pilot-reminders.md#m9-3-r1-decision).
 
