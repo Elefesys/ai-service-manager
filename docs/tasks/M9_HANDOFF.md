@@ -1,7 +1,11 @@
 # M9 — напоминания и ожидание ответа
 
 <a id="m9-3-pr89-c8"></a>
-## CURRENT — M9.3 · независимая перепроверка #89 до слияния
+## CURRENT — M9.3 · независимый PASS C8 до слияния #89
+
+**Итог 07.12.2026.** C8 прошёл N1–N8 на head `55def7f48fa7dee1848d0c3ca92d596a4cd353bd`. Для клиента напоминание о визите на 16:15 пришло один раз в исходный чат. Для мастера проверены причина, нужный диалог и сохранение задачи после перезагрузки. #89 готов к слиянию. Проверка интегрированного `main` предстоит. [Полный отчёт C8](https://github.com/Elefesys/ai-service-manager/blob/662dbdfbad89fa85ddf4b11c4129b595745104d9/docs/tasks/M9_3_ACCEPTANCE.md#c8-pr89) · [Решение C0](https://github.com/Elefesys/ai-service-manager/pull/89#pullrequestreview-6215073067)
+
+### Поручение, по которому проведена проверка
 
 **C8, пройди N1–N8 сейчас на `55def7f48fa7dee1848d0c3ca92d596a4cd353bd`.** Это продуктовый head #89, база `main` `d2171b351c9365220ddd5489ea8ba36de315fbba`, дерево `057502dc051c98154ed088b9c36a9f997a4796d5`, PostgreSQL 18.6 и схема `0050`. У тестового слияния GitHub `df1d8058b50a703f9223219efd520fc700cb9bac` те же файлы. На проверяемом head C8 ведёт новые диалоги и фиксирует фактические ответы и действия мастера. [Матрица N1–N8](#m9-n1-n8) · [Исходный FAIL C8](https://github.com/Elefesys/ai-service-manager/blob/e2405dbd66e9d3701cdc1a1c1e95581b3126c995/docs/tasks/M9_3_ACCEPTANCE.md) · [Ревью исправления R3](https://github.com/Elefesys/ai-service-manager/pull/89#pullrequestreview-6214877061)
 
