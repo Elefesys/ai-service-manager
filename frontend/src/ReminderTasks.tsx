@@ -1,11 +1,15 @@
 import {useEffect, useState} from 'react';
 import {MessagingError, messagingApi} from './messaging-api';
-import type {ReminderTaskItem} from './messaging-api';
+import type {ReminderTaskItem, ReminderTaskWithExpiry} from './messaging-api';
 import {clientLabel} from './owner-calendar-api';
 import type {BusinessScope} from './owner-calendar-api';
 
-type Reading = {items: ReminderTaskItem[]} | {error: string} | null;
+type Reading = {items: ReminderTaskWithExpiry[]} | {error: string} | null;
 export type ReminderTarget = {conversation: string; client: string; reason: string};
+const expiryFormat = new Intl.DateTimeFormat('ru-RU', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23', timeZoneName: 'shortOffset',
+});
 const routeMessages: Record<ReminderTaskItem['route_detail'], string> = {
   REPLY_WINDOW_EXPIRED: 'Окно ответа в Telegram закрыто. Дождитесь нового сообщения клиента.',
   REPLY_RIGHTS_MISSING: 'У бизнес-подключения Telegram нет права ответа. Проверьте разрешение на ответы в настройках подключения.',
@@ -33,7 +37,7 @@ export function ReminderTasks({scope, actor, expired, accessDenied, open}: {
 
   useEffect(() => {
     const controller = new AbortController();
-    void messagingApi.reminderTasks(workspace, business, controller.signal).then(items => {
+    void messagingApi.reminderTasksWithExpiry(workspace, business, controller.signal).then(items => {
       if (!controller.signal.aborted) {
         const assigned = items.filter(task => task.assignee_user_account_id === actor);
         const unique = new Map(assigned.map(task => [`${task.kind}/${task.id}`, task]));
@@ -67,6 +71,7 @@ export function ReminderTasks({scope, actor, expired, accessDenied, open}: {
             <strong>{titles[task.kind]}</strong>
             <p className="muted">{clientLabel(task.client_id)}</p>
             <p>{reason}</p>
+            <p>Актуально до <time dateTime={task.expires_at}>{expiryFormat.format(new Date(task.expires_at))}</time></p>
           </div>
           <a href={`#conversation-${task.conversation_id}`}
             onClick={event => {

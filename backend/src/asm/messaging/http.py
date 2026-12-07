@@ -34,6 +34,7 @@ from asm.messaging.http_models import (
     ReadGrantRequest,
     ReadGrantResponse,
     ReminderTasksResponse,
+    ReminderTasksWithExpiryResponse,
     SendResponse,
 )
 from asm.messaging.http_service import (
@@ -152,15 +153,31 @@ def install_messaging(
 
     @router.get(
         "/{workspace_id}/businesses/{business_id}/reminder-tasks",
-        response_model=ReminderTasksResponse,
+        response_model=ReminderTasksResponse | ReminderTasksWithExpiryResponse,
         description="Live OWNER messaging:read. Reminder tasks assigned to the signed-in owner for this business.",
+        openapi_extra={
+            "parameters": [
+                {
+                    "in": "query",
+                    "name": "include_expiry",
+                    "required": False,
+                    "description": "Set true to include the saved expires_at in every item. The default response keeps the original fields.",
+                    "schema": {"type": "boolean", "default": False},
+                }
+            ]
+        },
     )
     async def reminder_tasks(
         request: Request, workspace_id: CanonicalUUID, business_id: CanonicalUUID
-    ) -> ReminderTasksResponse:
-        no_query(request)
+    ) -> ReminderTasksResponse | ReminderTasksWithExpiryResponse:
+        params = request.query_params.multi_items()
+        if params and params not in ([("include_expiry", "true")], [("include_expiry", "false")]):
+            raise MessagingError(Code.INVALID_INPUT)
+        include_expiry = request.query_params.get("include_expiry") == "true"
         async with auth.workspace(required_cookie(request, settings), UUID(workspace_id)) as unit:
-            return await OwnerAPIRepository(unit).reminder_tasks(UUID(business_id))
+            return await OwnerAPIRepository(unit).reminder_tasks(
+                UUID(business_id), include_expiry=include_expiry
+            )
 
     @router.get(
         "/{workspace_id}/channel-connections",

@@ -6,7 +6,7 @@ import {expect, test, type Page} from '@playwright/test';
 
 type Fixture = {
   login: string; workspace: string; business: string; otherBusiness: string; actor: string;
-  reminder: {id: string; conversation: string; client: string; confirmation: string};
+  reminder: {id: string; conversation: string; client: string; confirmation: string; expiresAt: string; visitStart: string};
   payment: {id: string; client: string; request: string; session: string; hold: string; deadline: string;
     bookingPath: string; obligationPath: string; activityPath: string};
 };
@@ -15,13 +15,16 @@ const fixtureFile = process.env.ASM_BROWSER_M10_FIXTURE_FILE;
 const passwordFile = process.env.ASM_BROWSER_PASSWORD_FILE;
 const closed = 'Окно ответа в Telegram закрыто. Дождитесь нового сообщения клиента.';
 const late = 'Срок удержания истёк.';
+const timezoneId = 'Asia/Novosibirsk';
+test.use({timezoneId});
 
-async function setAccess(fixture: Fixture, active: boolean) {
+async function changeFixture(fixture: Fixture, action: 'revoke' | 'restore' | 'expire' | 'restore-clock') {
   // The fixture uses a disposable TEST database. Owner requests still use the
   // running API and a browser session created through the normal login form.
   const command = `
 import asyncio
 import sys
+from datetime import UTC
 from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -30,19 +33,37 @@ from m1_3_browser_fixture import guard, target
 
 async def change():
     workspace, actor = map(UUID, sys.argv[1:3])
-    before, after = ("REVOKED", "ACTIVE") if sys.argv[4] == "restore" else ("ACTIVE", "REVOKED")
+    login, action = sys.argv[3:5]
+    key = dict(workspace=workspace, actor=actor, login=login)
     engine = create_async_engine(target(), hide_parameters=True, connect_args={"connect_timeout": 3})
     try:
         async with engine.begin() as conn:
             await guard(conn)
-            changed = await conn.execute(text("""
-                UPDATE platform.workspace_memberships m SET status=:after
-                FROM platform.auth_credentials c
-                WHERE m.workspace_id=:workspace AND m.user_account_id=:actor
-                  AND c.user_account_id=m.user_account_id AND c.login=:login
-                  AND m.role='OWNER' AND m.status=:before
-            """), dict(workspace=workspace, actor=actor, login=sys.argv[3], before=before, after=after))
-            assert changed.rowcount == 1
+            if action in ("revoke", "restore"):
+                before, after = ("REVOKED", "ACTIVE") if action == "restore" else ("ACTIVE", "REVOKED")
+                changed = await conn.execute(text("""
+                    UPDATE platform.workspace_memberships m SET status=:after
+                    FROM platform.auth_credentials c
+                    WHERE m.workspace_id=:workspace AND m.user_account_id=:actor
+                      AND c.user_account_id=m.user_account_id AND c.login=:login
+                      AND m.role='OWNER' AND m.status=:before
+                """), dict(key, before=before, after=after))
+                assert changed.rowcount == 1
+            else:
+                # Only change the disposable fixture's already-frozen clock.
+                started, ends = (await conn.execute(text("""
+                    SELECT r.due_at,r.expires_at FROM platform.appointment_reminders r
+                    JOIN platform.auth_credentials c ON c.user_account_id=r.owner_user_account_id
+                    WHERE (r.workspace_id,r.business_id,r.id,r.owner_user_account_id)
+                      =(:workspace,:business,:task,:actor) AND c.login=:login
+                """), dict(key, business=UUID(sys.argv[5]), task=UUID(sys.argv[6])))).one()
+                old, new = (started, ends) if action == "expire" else (ends, started)
+                marker = lambda instant: f"'{instant.astimezone(UTC).isoformat()}'::timestamptz"
+                statement = (await conn.execute(text("""
+                    SELECT pg_get_functiondef('platform.appointment_reminder_now()'::regprocedure)
+                """))).scalar_one()
+                assert statement.count(marker(old)) == 1 and marker(new) not in statement
+                await conn.exec_driver_sql(statement.replace(marker(old), marker(new)))
     finally:
         await engine.dispose()
 
@@ -51,10 +72,10 @@ asyncio.run(change())
   const root = resolve(process.cwd(), '..');
   try {
     await promisify(execFile)(process.env.ASM_BROWSER_M10_PYTHON ?? resolve(root, '.venv/bin/python'),
-      ['-c', command, fixture.workspace, fixture.actor, fixture.login, active ? 'restore' : 'revoke'],
+      ['-c', command, fixture.workspace, fixture.actor, fixture.login, action, fixture.business, fixture.reminder.id],
       {cwd: root, timeout: 10_000});
   } catch {
-    throw new Error('E2E_M10_TEST_MEMBERSHIP_CHANGE_FAILED');
+    throw new Error(`E2E_M10_FIXTURE_CHANGE_FAILED: ${action}`);
   }
 }
 
@@ -80,7 +101,7 @@ async function delayRead(page: Page, path: string, trigger: () => Promise<void>)
   return async () => {release(); await finished;};
 }
 
-test('@narrow U1 opens both original tasks and clears their details when the scope changes', async ({page}, info) => {
+test('@narrow U1 shows the saved deadline and opens both original tasks', async ({page}, info) => {
   test.skip(!fixtureFile || !passwordFile, 'Requires the isolated PostgreSQL U1 fixture and browser password');
   test.setTimeout(120_000);
   const fixture = JSON.parse(readFileSync(fixtureFile!, 'utf8')) as Fixture;
@@ -88,6 +109,7 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
   expect(reminder.client).not.toBe(payment.client);
   const root = `/api/v1/workspaces/${workspace}`;
   const reminders = `${root}/businesses/${business}/reminder-tasks`;
+  const withExpiry = reminders + '?include_expiry=true';
   const payments = `${root}/businesses/${business}/payment-reconciliation-reviews`;
   const historyPath = `${root}/conversations/${reminder.conversation}/messages`;
   const queue = page.getByRole('list', {name: 'Требует внимания', exact: true});
@@ -115,6 +137,20 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
   const readPayment = () => Promise.all([
     read(payment.bookingPath), read(payment.obligationPath), read(payment.activityPath),
   ]);
+  async function deadline() {
+    const time = reminderRow.locator('time');
+    await expect(reminderRow).toContainText('Актуально до');
+    await expect(time).toHaveAttribute('datetime', reminder.expiresAt);
+    const wall = new Date(reminder.expiresAt).toLocaleString('ru-RU', {
+      timeZone: timezoneId, dateStyle: 'short', timeStyle: 'medium',
+    });
+    await expect(time).toHaveText(wall + ' GMT+7');
+    const legacy = await read(reminders);
+    expect(legacy.items).toHaveLength(1);
+    expect(legacy.items[0].id).toBe(reminder.id);
+    expect(legacy.items[0]).not.toHaveProperty('expires_at');
+    expect(await read(withExpiry)).toEqual({items: [{...legacy.items[0], expires_at: reminder.expiresAt}]});
+  }
   async function both() {
     await expect(queue.getByRole('listitem')).toHaveCount(2);
     await expect(reminderRow).toContainText(`Клиент №${reminder.client}`);
@@ -160,7 +196,9 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
   await page.getByRole('button', {name: 'Войти', exact: true}).click();
   await pick();
   const original = await readPayment();
+  expect(Date.parse(reminder.expiresAt)).toBeLessThan(Date.parse(reminder.visitStart));
   await both();
+  await deadline();
   await openReminder();
   await backFromReminder();
   await expect(page.getByRole('heading', {name: 'Требует внимания'})).toBeFocused();
@@ -170,6 +208,7 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
   await page.reload();
   await pick();
   await both();
+  await deadline();
   await Promise.all([refreshReminders(), refreshPayments()]);
   await both();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -198,14 +237,14 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
       await open();
       const releaseDetail = await delayRead(page, path, refresh);
       const releaseQueue = await delayRead(page, reminders, refreshReminders);
-      if (revoke) await setAccess(fixture, false);
+      if (revoke) await changeFixture(fixture, 'revoke');
       try {
         if (revoke) {
           const checked = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/auth/session');
           await page.evaluate(() => window.dispatchEvent(new Event('focus')));
           expect((await (await checked).json()).memberships).toHaveLength(0);
           await expect(page.locator('#owner-attention')).toHaveCount(0);
-          expect((await page.request.get(reminders)).status()).toBe(403);
+          expect((await page.request.get(withExpiry)).status()).toBe(403);
         } else {
           await pick(otherBusiness);
           await expect(queue.getByText('Задач по напоминаниям нет.')).toBeVisible();
@@ -214,7 +253,7 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
         await cleared(revoke || open === openReminder);
       } finally {
         await Promise.all([releaseDetail(), releaseQueue()]);
-        if (revoke) await setAccess(fixture, true);
+        if (revoke) await changeFixture(fixture, 'restore');
       }
       await cleared(revoke || open === openReminder);
       if (revoke) await page.reload();
@@ -223,11 +262,25 @@ test('@narrow U1 opens both original tasks and clears their details when the sco
     }
   }
 
+  await changeFixture(fixture, 'expire');
+  try {
+    await refreshReminders();
+    await expect(queue.getByText('Задач по напоминаниям нет.')).toBeVisible();
+    await expect(reminderRow).toHaveCount(0);
+    expect(await read(withExpiry)).toEqual({items: []});
+    expect(await read(reminders)).toEqual({items: []});
+    await openPayment();
+    await closeWork();
+  } finally {
+    await changeFixture(fixture, 'restore-clock');
+  }
+
   expect(await readPayment()).toEqual(original);
   expect(writes).toEqual([]);
   expect(page.viewportSize()).toEqual(info.project.name === 'chromium-narrow'
     ? {width: 393, height: 727} : {width: 1280, height: 720});
   const evidence = JSON.stringify({viewport: page.viewportSize(), reminder: reminder.id, payment: payment.id,
+    expiresAt: reminder.expiresAt, visitStart: reminder.visitStart, hiddenAtExpiry: true,
     hold: payment.hold, session: payment.session, receivedMinor: 50_000, browserWriteCount: writes.length,
     businessSwitches: 2, accessRevocations: 2, independentFailures: 2, delayedResponses: 8}, null, 2);
   const filename = `m10-owner-attention-${info.project.name}.json`;

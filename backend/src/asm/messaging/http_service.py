@@ -25,6 +25,7 @@ from asm.messaging.http_models import (
     MessagesPage,
     PortfolioMessageResponse,
     ReminderTasksResponse,
+    ReminderTasksWithExpiryResponse,
 )
 from asm.messaging.models import command_key, identifier, manual_text, text_fingerprint
 from asm.messaging.policy import Permission, require
@@ -213,7 +214,14 @@ class OwnerMessagingService:
 
 
 _DATES = frozenset(
-    ("created_at", "occurred_at", "observed_at", "reply_window_expires_at", "completed_at")
+    (
+        "created_at",
+        "occurred_at",
+        "observed_at",
+        "reply_window_expires_at",
+        "completed_at",
+        "expires_at",
+    )
 )
 
 
@@ -271,8 +279,17 @@ class OwnerAPIRepository:
             value["conversation_id"] = str(conversation)
         return encode_cursor(value)
 
-    async def reminder_tasks(self, business: UUID) -> ReminderTasksResponse:
+    async def reminder_tasks(
+        self, business: UUID, *, include_expiry: bool = False
+    ) -> ReminderTasksResponse | ReminderTasksWithExpiryResponse:
         await require(self.unit, Permission.READ)
+        if include_expiry:
+            tasks = await self.unit._messaging_execute(
+                "SELECT platform.reminder_tasks(:business, TRUE)", {"business": business}
+            )
+            return ReminderTasksWithExpiryResponse.model_validate(
+                {"items": [wire_dates(task) for task in tasks]}
+            )
         tasks = await self.unit._messaging_execute(
             "SELECT platform.reminder_tasks(:business)", {"business": business}
         )

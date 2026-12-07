@@ -817,6 +817,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0048", "owner_decision_wait_schema_profile"),
         ("0049", "payment_hold_warning_schema_profile"),
         ("0050", "scheduling_reminder_routes_schema_profile"),
+        ("0051", "owner_reminder_task_expiry_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -884,6 +885,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0048", "owner_decision_wait_schema_profile", 545, 544),
         ("0049", "payment_hold_warning_schema_profile", 554, 553),
         ("0050", "scheduling_reminder_routes_schema_profile", 556, 555),
+        ("0051", "owner_reminder_task_expiry_schema_profile", 558, 557),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -918,7 +920,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.scheduling_reminder_routes_schema_profile()"
+    profile_name = "platform.owner_reminder_task_expiry_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3946,14 +3948,15 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     prefix = slice_prefix(feature)
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
-    if migration_path is None:
+    if migration_path is None or feature == "owner_attention":
         existing = f.root / (
             carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION
             if feature == "owner_attention"
             else carrier.M7_SCHEDULING_INTENTS_MIGRATION
         )
         existing.parent.mkdir(parents=True, exist_ok=True)
-        existing.write_text(f"revision = '{revision}'\n")
+        installed = "0050" if feature == "owner_attention" else revision
+        existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
         f.git("commit", "-qm", "accepted scheduling schema")
         r["source"] = f.git("rev-parse", "HEAD")
@@ -3974,6 +3977,19 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         prefix + "_ASSIGNMENT_TREE",
         "f" * 40 if damage == "assignment_tree" else assignment_tree,
     )
+    if feature == "owner_attention":
+        initial = f.root / "frontend/src/App.tsx"
+        initial.parent.mkdir(parents=True, exist_ok=True)
+        initial.write_text("// initial owner queue\n")
+        f.git("add", str(initial))
+        f.git("commit", "-qm", "owner attention before R1")
+        monkeypatch.setattr(carrier, prefix + "_R1_START", f.git("rev-parse", "HEAD"))
+        start_tree = f.git("rev-parse", "HEAD^{tree}")
+        monkeypatch.setattr(
+            carrier,
+            prefix + "_R1_START_TREE",
+            "f" * 40 if damage == "r1_start_tree" else start_tree,
+        )
     if feature == "client_question_followup":
         parent = f.git("rev-parse", "HEAD")
         path = "docs/tasks/M9_HANDOFF.md"
@@ -4041,6 +4057,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "owner_decision_wait",
             "payment_hold_warning",
             "scheduling_reminder_route",
+            "owner_attention",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4090,7 +4107,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("owner_decision_wait", "0048"),
         ("payment_hold_warning", "0049"),
         ("scheduling_reminder_route", "0050"),
-        ("owner_attention", "0050"),
+        ("owner_attention", "0051"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4329,11 +4346,13 @@ def test_m9_appointment_reminder_refuses_ineligible_source(
     ("route", "damage", "reason"),
     [
         ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "pr_number", "M10_OWNER_ATTENTION_PR_NUMBER"),
         ("same-repository-pr-merge", "base", "M10_OWNER_ATTENTION_EVENT"),
         ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
         ("same-repository-pr-merge", "protected", "M10_OWNER_ATTENTION_WRITE_SET"),
         ("same-repository-pr-merge", "frontend", "M10_OWNER_ATTENTION_WRITE_SET"),
         ("main-push", "assignment_tree", "M10_OWNER_ATTENTION_ASSIGNMENT_IDENTITY"),
+        ("main-push", "r1_start_tree", "M10_OWNER_ATTENTION_R1_START_IDENTITY"),
         ("main-push", "historical_migration", "M10_OWNER_ATTENTION_WRITE_SET"),
         ("main-push", "new_schema", "M10_OWNER_ATTENTION_WRITE_SET"),
         ("main-push", "single_parent", "M10_OWNER_ATTENTION_MERGE_PARENTS"),
@@ -4348,7 +4367,7 @@ def test_m10_owner_attention_refuses_ineligible_source(
         monkeypatch,
         route,
         "owner_attention",
-        "0050",
+        "0051",
         protected=damage == "protected",
         damage=damage,
     )

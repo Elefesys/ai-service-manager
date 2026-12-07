@@ -101,6 +101,18 @@ class ReminderTasksResponse(StrictModel):
     items: list[ReminderTask | PaymentHoldWarningTask]
 
 
+class ReminderTaskWithExpiry(ReminderTask):
+    expires_at: Timestamp
+
+
+class PaymentHoldWarningTaskWithExpiry(PaymentHoldWarningTask):
+    expires_at: Timestamp
+
+
+class ReminderTasksWithExpiryResponse(StrictModel):
+    items: list[ReminderTaskWithExpiry | PaymentHoldWarningTaskWithExpiry]
+
+
 class ConnectionResponse(StrictModel):
     connection_id: CanonicalUUID
     business_id: CanonicalUUID

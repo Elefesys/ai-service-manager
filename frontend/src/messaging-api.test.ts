@@ -67,6 +67,36 @@ describe('five request consumers', () => {
   });
 });
 
+describe('M10 owner reminder deadlines', () => {
+  const identity = {id: id(21), conversation_id: conversationId, client_id: id(22), assignee_user_account_id: id(2)};
+  const appointment = {...identity, kind: 'APPOINTMENT', reason: 'ROUTE_UNAVAILABLE',
+    route_detail: 'REPLY_WINDOW_EXPIRED', question_outbox_id: null, appointment_id: id(23)};
+  const question = {...appointment, id: id(24), kind: 'DATE_QUESTION', question_outbox_id: id(25), appointment_id: null};
+  const warning = {...identity, id: id(26), kind: 'PAYMENT_HOLD_WARNING', reason: 'DELIVERY_UNKNOWN',
+    route_detail: 'DELIVERY_UNKNOWN', hold_id: id(27), obligation_id: id(28), source_outbox_id: id(29)};
+  const path = `/api/v1/workspaces/${ws}/businesses/${id(5)}/reminder-tasks`;
+
+  it('preserves the default shape and requires an explicit read for all three stored deadlines', async () => {
+    const items = [appointment, question, warning];
+    const extended = items.map((item, index) => ({...item, expires_at: `2030-01-0${index + 1}T00:00:00.123456Z`}));
+    const fetch = vi.fn().mockResolvedValueOnce(ok({items})).mockResolvedValueOnce(ok({items: extended}));
+    vi.stubGlobal('fetch', fetch);
+    expect(await messagingApi.reminderTasks(ws, id(5))).toEqual(items);
+    expect(await messagingApi.reminderTasksWithExpiry(ws, id(5))).toEqual(extended);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([path, path + '?include_expiry=true']);
+  });
+
+  it('rejects missing and malformed expiry without accepting extra fields on a legacy read', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(ok({items: [{...appointment, expires_at: when}]}));
+    vi.stubGlobal('fetch', fetch);
+    await expect(messagingApi.reminderTasks(ws, id(5))).rejects.toMatchObject({code: 'INVALID_RESPONSE'});
+    for (const expires_at of [undefined, null, '2030-02-30T00:00:00.123456Z', '2030-01-01T00:00:00+07:00']) {
+      fetch.mockResolvedValueOnce(ok({items: [{...warning, expires_at}]}));
+      await expect(messagingApi.reminderTasksWithExpiry(ws, id(5))).rejects.toMatchObject({code: 'INVALID_RESPONSE'});
+    }
+  });
+});
+
 describe('M3 current material contract',()=>{
   it.each(['DELETED','ORDER_UNCERTAIN','UNSUPPORTED_CONTENT'] as const)('hides all usable content for %s while keeping historical file',state=>{
     const original=photo();const current={schema_version:1 as const,state,content_type:null,text:null,image_availability:'HIDDEN' as const,changed:true};
