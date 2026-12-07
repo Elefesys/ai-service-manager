@@ -3819,6 +3819,15 @@ APPOINTMENT_PROOF_PATHS = HOLD_PROOF_PATHS | {
     "tests/test_m7_scheduling_appointments_postgres.py",
 }
 SCHEDULING_PROOF_PATHS = {
+    "owner_attention": {
+        "frontend/src/App.tsx",
+        "frontend/src/ReminderTasks.tsx",
+        "frontend/src/PaymentReconciliationReview.tsx",
+        "frontend/src/MessagingPanel.tsx",
+        "frontend/e2e/m10-owner-attention.spec.ts",
+        "scripts/m4_runtime_db.py",
+        "tests/test_m4_runtime_db_runner.py",
+    },
     "scheduling_reminder_route": {
         "backend/src/asm/ai/database.py",
         "frontend/src/ReminderTasks.tsx",
@@ -3908,6 +3917,8 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
+    if feature == "owner_attention":
+        return "M10_OWNER_ATTENTION"
     if feature in {
         "appointment_reminder",
         "appointment_reminder_policy",
@@ -3936,7 +3947,11 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is None:
-        existing = f.root / carrier.M7_SCHEDULING_INTENTS_MIGRATION
+        existing = f.root / (
+            carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION
+            if feature == "owner_attention"
+            else carrier.M7_SCHEDULING_INTENTS_MIGRATION
+        )
         existing.parent.mkdir(parents=True, exist_ok=True)
         existing.write_text(f"revision = '{revision}'\n")
         f.git("add", str(existing))
@@ -4001,7 +4016,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path = f.root / outside
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not part of the assignment\n")
-    if damage is None:
+    if damage is None or feature == "owner_attention":
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -4075,6 +4090,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("owner_decision_wait", "0048"),
         ("payment_hold_warning", "0049"),
         ("scheduling_reminder_route", "0050"),
+        ("owner_attention", "0050"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4303,6 +4319,39 @@ def test_m9_appointment_reminder_refuses_ineligible_source(
         damage=damage,
     )
     reason = reason.replace("M9_APPOINTMENT_REMINDER", slice_prefix(feature))
+    with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not r11_event["boundary"]
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("route", "damage", "reason"),
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M10_OWNER_ATTENTION_EVENT"),
+        ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
+        ("same-repository-pr-merge", "protected", "M10_OWNER_ATTENTION_WRITE_SET"),
+        ("same-repository-pr-merge", "frontend", "M10_OWNER_ATTENTION_WRITE_SET"),
+        ("main-push", "assignment_tree", "M10_OWNER_ATTENTION_ASSIGNMENT_IDENTITY"),
+        ("main-push", "historical_migration", "M10_OWNER_ATTENTION_WRITE_SET"),
+        ("main-push", "new_schema", "M10_OWNER_ATTENTION_WRITE_SET"),
+        ("main-push", "single_parent", "M10_OWNER_ATTENTION_MERGE_PARENTS"),
+        ("main-push", "merge_tree", "M10_OWNER_ATTENTION_MERGE_TREE"),
+    ],
+)
+def test_m10_owner_attention_refuses_ineligible_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event,
+        monkeypatch,
+        route,
+        "owner_attention",
+        "0050",
+        protected=damage == "protected",
+        damage=damage,
+    )
     with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
         r11_event["run"]()
     assert not r11_event["boundary"]

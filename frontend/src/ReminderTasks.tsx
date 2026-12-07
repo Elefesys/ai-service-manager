@@ -1,9 +1,11 @@
 import {useEffect, useState} from 'react';
 import {MessagingError, messagingApi} from './messaging-api';
 import type {ReminderTaskItem} from './messaging-api';
+import {clientLabel} from './owner-calendar-api';
 import type {BusinessScope} from './owner-calendar-api';
 
 type Reading = {items: ReminderTaskItem[]} | {error: string} | null;
+export type ReminderTarget = {conversation: string; client: string; reason: string};
 const routeMessages: Record<ReminderTaskItem['route_detail'], string> = {
   REPLY_WINDOW_EXPIRED: 'Окно ответа в Telegram закрыто. Дождитесь нового сообщения клиента.',
   REPLY_RIGHTS_MISSING: 'У бизнес-подключения Telegram нет права ответа. Проверьте разрешение на ответы в настройках подключения.',
@@ -18,11 +20,12 @@ const titles: Record<ReminderTaskItem['kind'], string> = {
   PAYMENT_HOLD_WARNING: 'Предупреждение о предоплате',
 };
 
-export function ReminderTasks({scope, actor, expired, open}: {
+export function ReminderTasks({scope, actor, expired, accessDenied, open}: {
   scope: BusinessScope;
   actor: string;
   expired: () => void;
-  open: (conversation: string) => void;
+  accessDenied: () => void;
+  open: (target: ReminderTarget) => void;
 }) {
   const {workspace, business} = scope;
   const [reading, setReading] = useState<Reading>(null);
@@ -32,38 +35,47 @@ export function ReminderTasks({scope, actor, expired, open}: {
     const controller = new AbortController();
     void messagingApi.reminderTasks(workspace, business, controller.signal).then(items => {
       if (!controller.signal.aborted) {
-        setReading({items: items.filter(task => task.assignee_user_account_id === actor)});
+        const assigned = items.filter(task => task.assignee_user_account_id === actor);
+        const unique = new Map(assigned.map(task => [`${task.kind}/${task.id}`, task]));
+        setReading({items: [...unique.values()]});
       }
     }).catch(error => {
       if (controller.signal.aborted) return;
       if (error instanceof MessagingError && error.status === 401) expired();
+      if (error instanceof MessagingError && error.status === 403) accessDenied();
       setReading({error: 'Не удалось прочитать задачи по напоминаниям.'});
     });
     return () => controller.abort();
-  }, [workspace, business, actor, expired, revision]);
+  }, [workspace, business, actor, expired, accessDenied, revision]);
 
-  return <section className="panel owner-calendar" aria-label="Напоминания в Action Center" aria-busy={reading === null}>
+  return <section aria-label="Напоминания в Action Center" aria-busy={reading === null}>
     <div className="billing-heading">
-      <h2>Напоминания в Action Center</h2>
+      <h3>Напоминания</h3>
       <button type="button" className="secondary" disabled={reading === null}
         onClick={() => {setReading(null); setRevision(value => value + 1);}}>Обновить напоминания</button>
     </div>
-    {reading && 'error' in reading && <p className="error">{reading.error}</p>}
-    {reading && 'items' in reading && (reading.items.length ? <ul className="calendar-entries">
-      {reading.items.map(task => <li className="calendar-row" key={task.id} data-testid={`reminder-task-${task.id}`}>
-        <div>
-          <strong>{titles[task.kind]}</strong>
-          <p>{task.kind === 'APPOINTMENT' && task.route_detail === 'UNAVAILABLE'
+    {reading === null && <p role="status">Загружаем напоминания…</p>}
+    {reading && 'error' in reading && <p role="alert" className="error">{reading.error}</p>}
+    {reading && 'items' in reading && (reading.items.length ? <div role="group" className="calendar-entries">
+      {reading.items.map(task => {
+        const reason = task.kind === 'APPOINTMENT' && task.route_detail === 'UNAVAILABLE'
             ? 'Для этого диалога нет доступного маршрута отправки в Telegram.'
-            : routeMessages[task.route_detail]}</p>
-        </div>
-        <a href={`#conversation-${task.conversation_id}`}
-          onClick={event => {
-            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            open(task.conversation_id);
-          }}>Открыть диалог</a>
-      </li>)}
-    </ul> : <p className="muted">Задач по напоминаниям нет.</p>)}
+            : routeMessages[task.route_detail];
+        return <div role="listitem" className="calendar-row" key={`${task.kind}/${task.id}`}
+          data-testid={`reminder-task-${task.id}`}>
+          <div>
+            <strong>{titles[task.kind]}</strong>
+            <p className="muted">{clientLabel(task.client_id)}</p>
+            <p>{reason}</p>
+          </div>
+          <a href={`#conversation-${task.conversation_id}`}
+            onClick={event => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              open({conversation: task.conversation_id, client: task.client_id, reason});
+            }}>Открыть диалог</a>
+        </div>;
+      })}
+    </div> : <p className="muted">Задач по напоминаниям нет.</p>)}
   </section>;
 }

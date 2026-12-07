@@ -174,6 +174,30 @@ describe('owner conversation view and private reads', () => {
     fireEvent.click(await screen.findByTestId(`conversation-${id(10)}`)); await screen.findByText('Fresh projection'); fireEvent.click(screen.getByTestId(`conversation-${conversationId}`)); await ready();
     await act(async()=>old.reject(new MessagingError(403,'ACCESS_DENIED'))); expect(screen.getByText('Fresh projection')).toBeVisible(); expect(screen.queryByText('Нет доступа к переписке')).toBeNull();
   });
+  it('closes the conversation opened from a reminder and ignores a late history read', async () => {
+    const target = {conversation: id(95), client: id(96), reason: 'Окно ответа в Telegram закрыто.'};
+    vi.mocked(messagingApi.messages)
+      .mockResolvedValueOnce(page(message()))
+      .mockResolvedValueOnce(page({...message(97, 'Подтверждение клиента А'), conversation_id: target.conversation}));
+    const view = setup();
+    await ready();
+    view.rerender(<MessagingPanel {...view.props} reminderTarget={target}/>);
+    await screen.findByText('Подтверждение клиента А');
+    const history = screen.getByRole('region', {name: 'История сообщений'});
+    expect(history).toHaveTextContent(target.reason);
+    expect(history).toHaveAttribute('id', `conversation-${target.conversation}`);
+
+    const pending = deferred<ReturnType<typeof page<Message>>>();
+    vi.mocked(messagingApi.messages).mockReturnValueOnce(pending.promise);
+    fireEvent.click(screen.getByRole('button', {name: 'Обновить сообщения'}));
+    view.rerender(<MessagingPanel {...view.props} reminderTarget={null}/>);
+    expect(history).not.toHaveAttribute('id');
+    expect(history).not.toHaveTextContent(target.reason);
+    expect(window.location.hash).toBe('');
+    await act(async () => pending.resolve(page({...message(98, 'Поздняя история'), conversation_id: target.conversation})));
+    expect(screen.queryByText('Поздняя история')).not.toBeInTheDocument();
+    expect(messagingApi.send).not.toHaveBeenCalled();
+  });
   it('clears all protected views on current denial; history was never gated by subscription', async()=>{
     const v=setup(); await ready(); vi.mocked(messagingApi.messages).mockRejectedValue(new MessagingError(403,'ACCESS_DENIED')); fireEvent.click(screen.getByRole('button',{name:'Обновить сообщения'}));
     await screen.findByText('Нет доступа к переписке'); expect(screen.queryByLabelText('Ручной текстовый ответ')).toBeNull(); expect(screen.queryByTestId(`message-${id(6)}`)).toBeNull(); fireEvent.click(screen.getByRole('button',{name:'Проверить доступ к переписке'})); expect(v.props.recover).toHaveBeenCalledTimes(1);

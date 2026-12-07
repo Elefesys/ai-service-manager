@@ -5,6 +5,8 @@ import { EscalationContext } from './escalation-api';
 import { ConversationControl, ControlIntent } from './ConversationControl';
 import { Connection, Conversation, Message, MessagingError, Page, PortfolioMessage, ReadGrant, SendBody, SendReceipt, exactManualText, messagingApi, currentImageEligible, currentPortfolioEligible } from './messaging-api';
 import { PortfolioError, portfolioApi } from './portfolio-api';
+import { clientLabel } from './owner-calendar-api';
+import type { ReminderTarget } from './ReminderTasks';
 
 type Intent = { readonly actor: string; readonly workspace: string; readonly conversation: string; readonly body: SendBody; readonly key: string; phase: 'sending' | 'uncertain' | 'confirmed' | 'conflict'; ambiguous: boolean; failedSession: Session; receipt?: SendReceipt };
 type Collection<T> = { items: T[] | null; cursor: string | null; busy: boolean; error: string };
@@ -26,10 +28,11 @@ function merge<T extends { created_at: string }>(old: T[], next: T[], id: (v: T)
 }
 
 // Page lifetime includes login/recovery. No storage, polling, or write on mount.
-export function MessagingPanel({ session, workspace, recover, expired, accessDenied, ownerDecision, reminderTarget, portfolio }: { session: Session | null; workspace: string; recover: () => void; expired: () => void; accessDenied?: () => void; ownerDecision?: EscalationContext | null; reminderTarget?: {conversation: string} | null; portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null, canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode }) {
+export function MessagingPanel({ session, workspace, recover, expired, accessDenied, ownerDecision, reminderTarget, closeReminder, portfolio }: { session: Session | null; workspace: string; recover: () => void; expired: () => void; accessDenied?: () => void; ownerDecision?: EscalationContext | null; reminderTarget?: ReminderTarget | null; closeReminder?: () => void; portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null, canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode }) {
   const owner = !!session && !!workspace && session.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
   const scope = useRef({ session, workspace, owner, generation: 0 });
   const selection = useRef({ id: '', epoch: 0 });
+  const openedReminder = useRef<ReminderTarget | null>(null);
   if (scope.current.session !== session || scope.current.workspace !== workspace || scope.current.owner !== owner) {
     scope.current = { session, workspace, owner, generation: scope.current.generation + 1 };
     selection.current = { id: '', epoch: selection.current.epoch + 1 };
@@ -89,6 +92,7 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
     if (!current() || reading.current[kind]) return;
     reading.current[kind] = true;
     const seq = ++sequence.current[kind], c = controller();
+    const selectedEpoch = selection.current.epoch;
     setView(v => ({ ...v, [kind]: { ...(cursor === null ? empty() : v[kind]), busy: true, error: '' } }));
     try {
       const page = await messagingApi[kind](workspace, cursor, c.signal);
@@ -101,10 +105,11 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
         const p = page as Page<Conversation>;
         return { ...v, conversations: { items: merge(cursor === null ? [] : v.conversations.items ?? [], p.items, x => x.conversation_id), cursor: p.next_cursor, busy: false, error: '' } };
       });
-      if (kind === 'conversations' && !selection.current.id && page.items.length) {
+      if (kind === 'conversations' && !selection.current.id && selection.current.epoch === selectedEpoch && page.items.length) {
+        const conversations = page.items as Conversation[];
         const p = intent.current ?? controlIntent.current ?? humanIntent.current;
-        const original = p && sameActor(p) ? (page.items as Conversation[]).find(v => v.conversation_id === p.conversation) : undefined;
-        choose((original ?? (page.items as Conversation[])[0]).conversation_id);
+        const original = p && sameActor(p) ? conversations.find(v => v.conversation_id === p.conversation) : undefined;
+        choose((original ?? conversations[0]).conversation_id);
       }
     } catch (e) {
       if (!current() || seq !== sequence.current[kind]) return;
@@ -206,15 +211,30 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
 
   useEffect(() => {
     if (reminderTarget) choose(reminderTarget.conversation);
-  }, [reminderTarget]);
+  }, [reminderTarget, generation]);
   useLayoutEffect(() => {
-    if (reminderTarget?.conversation !== view.selected) return;
-    const id = `conversation-${view.selected}`;
+    const previous = openedReminder.current;
+    openedReminder.current = reminderTarget ?? null;
+    if (!reminderTarget && previous?.conversation === selection.current.id) choose('');
+  }, [reminderTarget]);
+  const activeReminder = reminderTarget?.conversation === view.selected ? reminderTarget : null;
+  useLayoutEffect(() => {
+    if (!activeReminder) return;
+    const id = `conversation-${activeReminder.conversation}`;
     const panel = document.getElementById(id);
     if (!panel) return;
-    window.history.replaceState(window.history.state, '', `#${id}`);
+    const url = new URL(window.location.href);
+    url.hash = id;
+    window.history.replaceState(window.history.state, '', url);
     panel.focus();
-  }, [reminderTarget, view.selected]);
+    return () => {
+      const currentUrl = new URL(window.location.href);
+      if (currentUrl.hash === url.hash) {
+        currentUrl.hash = '';
+        window.history.replaceState(window.history.state, '', currentUrl);
+      }
+    };
+  }, [activeReminder]);
 
   async function send(p: Intent) {
     const id = selection.current.id, epoch = selection.current.epoch;
@@ -337,6 +357,11 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
         {view.conversations.cursor && <button disabled={view.conversations.busy} onClick={() => void list('conversations', view.conversations.cursor)}>Ещё диалоги</button>}
       </section>
       <section aria-label="История сообщений" id={view.selected ? `conversation-${view.selected}` : undefined} tabIndex={-1}><div className="billing-heading"><h3>История сообщений</h3><button className="secondary" disabled={!view.selected || view.messages.busy || p?.phase === 'sending'} onClick={() => void history()}>Обновить сообщения</button></div>
+        {activeReminder && <div className="notice">
+          <p className="mono">{clientLabel(activeReminder.client)}</p>
+          <p>{activeReminder.reason}</p>
+          <button type="button" className="secondary" onClick={closeReminder}>Вернуться к задачам</button>
+        </div>}
         {!view.selected && <p>Выберите диалог.</p>}
         {selected && <p className="muted">Окно ответа: {selected.reply_window_expires_at ?? 'Нет отметки Telegram'}. Текущее разрешение проверяет сервер.</p>}
         {control}{humanContext}

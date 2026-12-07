@@ -2050,6 +2050,32 @@ M9_SCHEDULING_REMINDER_ROUTE_PATHS = {
 }
 
 
+M10_OWNER_ATTENTION_BASE = "a12c4392dc1a4daf65f5d0000a02b51e48894ecf"
+M10_OWNER_ATTENTION_TREE = "643e6a79e5f34c91e05291e709e9acf879770175"
+M10_OWNER_ATTENTION_ASSIGNMENT = "41adfbc256f8417e0652247673b22024bb4413a4"
+M10_OWNER_ATTENTION_ASSIGNMENT_TREE = "0bbeb11720edba131be59561bcb47c92107783df"
+M10_OWNER_ATTENTION_BRANCH = "c5/m10-1a-owner-attention"
+M10_OWNER_ATTENTION_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-010-m10-pilot-consoles.md",
+    "docs/tasks/M10_HANDOFF.md",
+}
+M10_OWNER_ATTENTION_MIGRATION = None
+M10_OWNER_ATTENTION_PATHS = {
+    "frontend/src/App.tsx",
+    "frontend/src/App.test.tsx",
+    "frontend/src/ReminderTasks.tsx",
+    "frontend/src/ReminderTasks.test.tsx",
+    "frontend/src/PaymentReconciliationReview.tsx",
+    "frontend/src/PaymentReconciliationReview.test.tsx",
+    "frontend/src/MessagingPanel.tsx",
+    "frontend/src/MessagingPanel.test.tsx",
+    "frontend/e2e/m10-owner-attention.spec.ts",
+    "scripts/m4_runtime_db.py",
+    "tests/test_m4_runtime_db_runner.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2131,7 +2157,11 @@ class SchedulingSource(NamedTuple):
             "0049": M9_PAYMENT_HOLD_WARNING_PR,
             "0050": M9_SCHEDULING_REMINDER_ROUTE_PR,
         }
-        if self.revision in m9_prs and event["event"] == "pull_request":
+        if (
+            self.migration is not None
+            and self.revision in m9_prs
+            and event["event"] == "pull_request"
+        ):
             number = m9_prs[self.revision]
             require(
                 event["pr_number"] == number,
@@ -4637,6 +4667,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M9_SCHEDULING_REMINDER_ROUTE_DOCS,
             M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
             M9_SCHEDULING_REMINDER_ROUTE_PATHS,
+            "0050",
+        ),
+        SchedulingSource(
+            "m10_owner_attention",
+            M10_OWNER_ATTENTION_BASE,
+            M10_OWNER_ATTENTION_TREE,
+            M10_OWNER_ATTENTION_ASSIGNMENT,
+            M10_OWNER_ATTENTION_ASSIGNMENT_TREE,
+            M10_OWNER_ATTENTION_BRANCH,
+            M10_OWNER_ATTENTION_DOCS,
+            M10_OWNER_ATTENTION_MIGRATION,
+            M10_OWNER_ATTENTION_PATHS,
             "0050",
         ),
     )
