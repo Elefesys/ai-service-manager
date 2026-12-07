@@ -3,9 +3,11 @@ import { Session } from './api';
 import { OwnerApprovals } from './OwnerApprovals';
 import type { ApprovalSelection } from './escalation-api';
 import { EscalationBody, EscalationContext, EscalationError, EscalationOperation, EscalationPage, EscalationView, StatusFilter, escalationApi, exactAnswer } from './escalation-api';
+import { MessagingError, messagingApi } from './messaging-api';
+import { clientLabel } from './owner-calendar-api';
 
 type Intent = {
-  readonly actor: string; readonly context: EscalationContext; readonly operation: EscalationOperation; readonly body: EscalationBody; readonly key: string;
+  readonly actor: string; readonly business?: string; readonly context: EscalationContext; readonly operation: EscalationOperation; readonly body: EscalationBody; readonly key: string;
   phase: 'sending' | 'uncertain' | 'confirmed' | 'blocked'; ambiguous: boolean; failedSession: Session;
 };
 type View = { generation: number; filter: StatusFilter; pages: EscalationPage[]; listed: boolean; listBusy: boolean; listError: string; selected: EscalationContext|null; detail: EscalationView|null; detailBusy: boolean; detailError: string; answer: string; notice: string; denied: boolean };
@@ -16,17 +18,39 @@ const closureLabel: Record<NonNullable<EscalationView['closure']>['reason'],stri
 const contextOf = (v: EscalationView): EscalationContext => ({workspace:v.workspace_id,escalation:v.escalation_id,conversation:v.conversation_id,client:v.client_id});
 const failure = (e: unknown) => e instanceof EscalationError&&e.code==='RATE_LIMITED'?'Слишком много запросов. Повторите позже.':e instanceof EscalationError&&e.code==='NOT_FOUND'?'Запрос не найден или недоступен.':e instanceof EscalationError&&e.code==='INVALID_REQUEST'?'Страница недоступна. Обновите очередь с начала.':'Не удалось прочитать запросы. Повторите чтение.';
 
+async function businessQuestions(workspace: string, business: string, page: EscalationPage, signal: AbortSignal) {
+  // The escalation page is scoped by Workspace. Verify its conversation and
+  // client pair against the existing OWNER conversation projection.
+  const key = (conversation: string, client: string) => `${conversation}/${client}`;
+  const remaining = new Set(page.items.map(row => key(row.conversation_id, row.client_id)));
+  const matches = new Set<string>();
+  const visited = new Set<string>();
+  let cursor: string | null = null;
+  while (remaining.size && !signal.aborted) {
+    const conversations = await messagingApi.conversations(workspace, cursor, signal);
+    for (const row of conversations.items) {
+      const identity = key(row.conversation_id, row.client_id);
+      if (remaining.delete(identity) && row.business_id === business) matches.add(identity);
+    }
+    cursor = conversations.next_cursor;
+    if (cursor === null) break;
+    if (visited.has(cursor)) throw new EscalationError(502, 'INVALID_RESPONSE');
+    visited.add(cursor);
+  }
+  return {...page, items: page.items.filter(row => matches.has(key(row.conversation_id, row.client_id)))};
+}
+
 // Mounted for the page lifetime, including auth recovery. No storage or effects
 // that POST. The ref synchronously freezes one intention before double submit.
-export function EscalationsPanel({session,workspace,recover,expired,accessDenied,accepted,approval,approvalChanged}: {
-  session: Session|null; workspace: string; recover: ()=>void; expired: ()=>void; accessDenied: ()=>void; accepted?: (context: EscalationContext)=>void; approval?:ApprovalSelection|null;
+export function EscalationsPanel({session,workspace,business,recover,expired,accessDenied,accepted,approval,approvalChanged}: {
+  session: Session|null; workspace: string; business?: string; recover: ()=>void; expired: ()=>void; accessDenied: ()=>void; accepted?: (context: EscalationContext)=>void; approval?:ApprovalSelection|null;
   approvalChanged?:(selection:ApprovalSelection)=>void;
 }) {
   const owner=!!session&&session.memberships.some(m=>m.workspace_id===workspace&&m.role==='OWNER');
-  const scope=useRef({session,workspace,owner,generation:0});
+  const scope=useRef({session,workspace,business,owner,generation:0});
   const selection=useRef<{context: EscalationContext|null; epoch: number}>({context:null,epoch:0});
-  if(scope.current.session!==session||scope.current.workspace!==workspace||scope.current.owner!==owner){
-    scope.current={session,workspace,owner,generation:scope.current.generation+1};
+  if(scope.current.session!==session||scope.current.workspace!==workspace||scope.current.business!==business||scope.current.owner!==owner){
+    scope.current={session,workspace,business,owner,generation:scope.current.generation+1};
     selection.current={context:null,epoch:selection.current.epoch+1};
   }
   const generation=scope.current.generation;
@@ -36,9 +60,11 @@ export function EscalationsPanel({session,workspace,recover,expired,accessDenied
   const intent=useRef<Intent|null>(null), alive=useRef(true), denied=useRef(-1);
   const filter=useRef<StatusFilter>('PENDING'), sequence=useRef({list:0,detail:0}), reading=useRef({list:false,detail:false});
   const controllers=useRef(new Set<AbortController>());
+  const detailRegion=useRef<HTMLElement|null>(null);
+  const detailOpener=useRef<HTMLButtonElement|null>(null);
   const [,redraw]=useState(0);
   const current=()=>alive.current&&scope.current.generation===generation&&scope.current.owner&&denied.current!==generation;
-  const sameActor=(p:Intent)=>p.actor===session?.user_account_id&&p.context.workspace===workspace;
+  const sameActor=(p:Intent)=>p.actor===session?.user_account_id&&p.context.workspace===workspace&&p.business===business;
   const inDetail=(context:EscalationContext,epoch:number)=>current()&&selection.current.epoch===epoch&&selection.current.context?.escalation===context.escalation;
   const matching=(p:Intent)=>sameActor(p)&&selection.current.context?.escalation===p.context.escalation;
   const changed=()=>redraw(n=>n+1);
@@ -46,7 +72,7 @@ export function EscalationsPanel({session,workspace,recover,expired,accessDenied
   const controller=()=>{const c=new AbortController();controllers.current.add(c);return c;};
   function interrupt(){if(intent.current?.phase==='sending'){intent.current.phase='uncertain';intent.current.ambiguous=true;}}
   function authorization(e:unknown){
-    if(!(e instanceof EscalationError))return false;
+    if(!(e instanceof EscalationError||e instanceof MessagingError))return false;
     if(e.status===401&&e.code==='SESSION_REQUIRED'){interrupt();expired();return true;}
     if(e.status===403&&e.code==='CSRF_REJECTED'){interrupt();recover();return true;}
     if(e.status===403){interrupt();denied.current=generation;controllers.current.forEach(c=>c.abort());setView({...blank(generation),denied:true});accessDenied();return true;}
@@ -60,7 +86,9 @@ export function EscalationsPanel({session,workspace,recover,expired,accessDenied
     try {
       const page=await escalationApi.list(workspace,status,cursor,c.signal);
       if(!current()||seq!==sequence.current.list)return;
-      setView(v=>({...v,pages:cursor===null?[page]:[...v.pages,page],listed:true,listBusy:false}));
+      const scoped=business?await businessQuestions(workspace,business,page,c.signal):page;
+      if(!current()||c.signal.aborted||seq!==sequence.current.list)return;
+      setView(v=>({...v,pages:cursor===null?[scoped]:[...v.pages,scoped],listed:true,listBusy:false}));
     } catch(e){if(!current()||seq!==sequence.current.list)return;if(!authorization(e))update({listBusy:false,listError:failure(e)});}
     finally {controllers.current.delete(c);if(current()&&seq===sequence.current.list)reading.current.list=false;}
   }
@@ -115,7 +143,7 @@ export function EscalationsPanel({session,workspace,recover,expired,accessDenied
     if(operation==='RESOLVE'&&(!d.can_resolve||d.assignee_user_account_id!==session.user_account_id)||operation==='CANCEL'&&!d.can_cancel)return;
     if(operation==='RESOLVE'){try{exactAnswer(view.answer);}catch{update({notice:'Введите 1–512 символов Unicode, не только пробелы, без NUL и одиночных суррогатов (до 2048 байт UTF-8).'});return;}}
     const body:EscalationBody=Object.freeze({expected_conversation_id:d.conversation_id,expected_client_id:d.client_id,expected_escalation_version:d.version,expected_control_generation:d.current_context.control_generation,expected_context_version:d.current_context.context_version,...(operation==='RESOLVE'?{answer_text:view.answer}:{})});
-    const p:Intent={actor:session.user_account_id,context:Object.freeze(contextOf(d)),operation,body,key:crypto.randomUUID(),phase:'uncertain',ambiguous:false,failedSession:session};
+    const p:Intent={actor:session.user_account_id,business,context:Object.freeze(contextOf(d)),operation,body,key:crypto.randomUUID(),phase:'uncertain',ambiguous:false,failedSession:session};
     intent.current=p;void send(p);
   }
   function discard(){
@@ -124,6 +152,8 @@ export function EscalationsPanel({session,workspace,recover,expired,accessDenied
   }
   const p=intent.current,attached=!!p&&owner&&!view.denied&&matching(p);
   const last=view.pages.at(-1),d=view.detail;
+  const Heading=business?'h3':'h2';
+  useEffect(()=>{if(business&&d)detailRegion.current?.focus();},[business,d?.escalation_id]);
   function refreshAfterApproval(changed: ApprovalSelection) {
     void list(null,true);
     const active=selection.current.context;
@@ -134,21 +164,22 @@ export function EscalationsPanel({session,workspace,recover,expired,accessDenied
   const seen=new Set<string>();
   return <>
     {p&&!attached&&<section className="panel alert" aria-label="Незавершённое решение"><p>В прежнем контексте осталось намерение решения. Здесь оно не показывается и не отправляется.</p><p>Завершение ожидания не отменяет возможную серверную операцию.</p><button onClick={discard}>Завершить ожидание решения</button></section>}
-    {owner&&(view.denied?<section className="panel alert" role="alert"><p>Нет доступа к запросам владельца.</p><button onClick={recover}>Проверить доступ к запросам</button></section>:<section className="panel escalations" aria-label="Запросы владельцу">
-      <div className="billing-heading"><div><span className="kicker">OWNER</span><h2>Запросы владельцу</h2></div><button className="secondary" disabled={view.listBusy} onClick={()=>void list()}>Обновить очередь</button></div>
-      {session&&<OwnerApprovals key={generation} session={session} workspace={workspace} selected={approval??null}
+    {owner&&(view.denied?<section className="panel alert" role="alert"><p>Нет доступа к запросам владельца.</p><button onClick={recover}>Проверить доступ к запросам</button></section>:<section className={business?'escalations owner-decision-tasks':'panel escalations'} aria-label="Запросы владельцу">
+      <div className="billing-heading"><Heading>Запросы владельцу</Heading><button className="secondary" disabled={view.listBusy} onClick={()=>void list()}>Обновить очередь</button></div>
+      {session&&<OwnerApprovals key={generation} session={session} workspace={workspace} business={business} selected={approval??null}
         related={setRelated} recover={recover} expired={expired} denied={accessDenied} changed={refreshAfterApproval}/>}
       <p className="muted">Ответ на обращение из этой очереди сохраняется для мастера.</p>
       <label htmlFor="escalation-filter">Сохранённый статус</label><select id="escalation-filter" value={view.filter} onChange={e=>selectFilter(e.target.value as StatusFilter)}>{Object.entries(statusLabel).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>
       {view.listBusy&&<p role="status">Загружаем очередь…</p>}{view.listError&&<p role="alert">{view.listError}</p>}
-      {view.listed&&!view.pages.some(page=>page.items.length)&&<p>Запросов с этим статусом нет.</p>}
+      {view.listed&&!view.pages.some(page=>page.items.length)&&<p>{business&&last?.next_cursor?'На загруженных страницах нет запросов выбранного бизнеса.':'Запросов с этим статусом нет.'}</p>}
       <ul className="escalation-list">{view.pages.flatMap(page=>page.items.map(item=>{
         if(seen.has(item.escalation_id)||item.status==='PENDING'&&item.validity!=='APPROVAL_LINKED'&&related.includes(item.escalation_id))return null;seen.add(item.escalation_id);
-        return <li key={item.escalation_id}><button className="secondary" data-testid={`escalation-${item.escalation_id}`} aria-pressed={view.selected?.escalation===item.escalation_id} onClick={()=>choose(contextOf(item))}><strong>{item.validity==='APPROVAL_LINKED'?'Решение по заявке':'Требуется решение владельца'}</strong><span>{statusLabel[item.status]} · {validityLabel[item.validity]}</span><span>Ответственный: {item.assignee_user_account_id===session?.user_account_id?'вы':item.assignee_user_account_id}</span><small>Создан: {item.created_at} · Срок: {item.expires_at}</small><small>Наблюдение страницы: {page.observed_at}</small></button></li>;
+        return <li key={item.escalation_id}><button className="secondary" data-testid={`escalation-${item.escalation_id}`} aria-pressed={view.selected?.escalation===item.escalation_id} onClick={event=>{detailOpener.current=event.currentTarget;choose(contextOf(item));}}><strong>{item.validity==='APPROVAL_LINKED'?'Решение по заявке':'Требуется решение владельца'}</strong>{business&&<span>{clientLabel(item.client_id)}</span>}<span>{statusLabel[item.status]} · {validityLabel[item.validity]}</span><span>Ответственный: {item.assignee_user_account_id===session?.user_account_id?'вы':item.assignee_user_account_id}</span><small>Создан: {item.created_at} · Срок: {item.expires_at}</small><small>Наблюдение страницы: {page.observed_at}</small></button></li>;
       }))}</ul>
       {last?.next_cursor&&<button disabled={view.listBusy} onClick={()=>void list(last.next_cursor)}>Ещё запросы</button>}
       {view.listed&&last?.next_cursor===null&&view.pages.some(page=>page.items.length>0)&&<p>Конец очереди на момент чтения. Новые запросы появятся после обновления.</p>}
-      {view.selected&&(d?.validity==='APPROVAL_LINKED'||!related.includes(view.selected.escalation))&&<section className="escalation-detail" aria-label="Карточка запроса">
+      {view.selected&&(d?.validity==='APPROVAL_LINKED'||!related.includes(view.selected.escalation))&&<section className="escalation-detail" aria-label="Карточка запроса" tabIndex={-1} ref={detailRegion}>
+        {business&&<button type="button" className="secondary" disabled={p?.phase==='sending'} onClick={()=>{choose(null);detailOpener.current?.focus();}}>К списку запросов</button>}
         <div className="billing-heading"><h3>Решение владельца</h3><button className="secondary" disabled={view.detailBusy||p?.phase==='sending'} onClick={()=>void read()}>Обновить запрос</button></div>
         {view.detailBusy&&<p role="status">Читаем актуальный запрос…</p>}{view.detailError&&<p role="alert">{view.detailError}</p>}
         {d&&<><p>{d.question}</p>{d.policy==='PRELIMINARY_INTAKE_OWNER_V1'&&<div aria-label="Сводка запроса для решения"><h4>Предварительные сведения</h4>{d.summary_current&&d.summary?<ul>{d.summary.facts.map(f=><li key={f.field}>{f.field}: {f.value} · {f.status} · источник {f.source.message_id}</li>)}</ul>:<p>Источники изменились. Прежняя сводка скрыта; требуется актуальный вопрос.</p>}{d.validity!=='APPROVAL_LINKED'&&<p>Ответ на вопрос сохраняет решение. Подтверждение отдельных полей выполняется в Inbox.</p>}</div>}{d.context_hold&&<p role="status">{d.context_hold.reason==='CONTEXT_POLICY_PAUSED'?'Сверка приостановлена оператором.':d.context_hold.reason==='CONTEXT_INPUT_PENDING'?'Входящий контекст ещё обрабатывается.':d.context_hold.reason==='CONTEXT_UNRESOLVED'?'Контекст оставлен неразрешённым.':d.context_hold.reason==='CONTEXT_COVERAGE_REQUIRED'?'Доступной истории недостаточно.':d.context_hold.reason==='NEW_OBSERVATION'?'Есть новые наблюдения канала.':'Контекст требует сверки владельцем.'} Сохранение ответа сейчас недоступно. Отмена определяется текущими правами сервера.</p>}<dl><dt>Сохранённый статус</dt><dd>{statusLabel[d.status]}</dd><dt>Текущая применимость</dt><dd>{validityLabel[d.validity]}</dd><dt>Ожидание</dt><dd>{d.waiting==='WAITING_FOR_HUMAN'?'Ожидается решение владельца':'Актуального ожидания нет'}</dd><dt>Ответственный</dt><dd>{d.assignee_user_account_id===session?.user_account_id?'Вы':d.assignee_user_account_id}</dd><dt>Создан</dt><dd>{d.created_at}</dd><dt>Срок запроса</dt><dd>{d.expires_at}</dd><dt>Состояние прочитано</dt><dd>{d.observed_at}</dd><dt>Режим при чтении</dt><dd>{d.current_context.control_mode==='HUMAN'?'Управление у мастера':'Сохранён режим AI'}</dd></dl>

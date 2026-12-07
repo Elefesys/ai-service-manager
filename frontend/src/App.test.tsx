@@ -407,9 +407,17 @@ describe('selected conversation portfolio integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Обновить сообщения'}));await waitFor(()=>expect(messagingApi.messages).toHaveBeenCalledTimes(2));fireEvent.click(screen.getByRole('button',{name:'Обновить референс и подбор'}));await waitFor(()=>expect(vi.mocked(portfolioApi.conversation).mock.calls.length).toBeGreaterThan(1));
     expect(portfolioApi.analysis).not.toHaveBeenCalled();expect(portfolioApi.matches).not.toHaveBeenCalled();expect(controlApi.command).not.toHaveBeenCalled();expect(humanContextApi.reconcile).not.toHaveBeenCalled();expect(messagingApi.send).not.toHaveBeenCalled();
   });
-  it('follows two trusted conversation rows across Businesses regardless of the global Business selection',async()=>{
-    await open();fireEvent.click(screen.getByRole('button',{name:/Другой бизнес/}));await screen.findByRole('heading',{name:'Настройки: Другой бизнес'});expect(screen.getByText('Работа с графическим цветком.')).toBeVisible();expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,bid,conversationId,clientId]);
-    fireEvent.click(screen.getByTestId(`conversation-${assetId}`));await waitFor(()=>expect(portfolioApi.conversation).toHaveBeenCalledWith(wid,assetId,assetId,assetId,expect.any(AbortSignal)));fireEvent.click(screen.getByRole('button',{name:/Тестовая мастерская/}));await screen.findByRole('heading',{name:'Настройки: Тестовая мастерская'});expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,assetId,assetId,assetId]);expect(portfolioApi.analysis).not.toHaveBeenCalled();
+  it('clears the previous business and reads each server-selected conversation with its own client',async()=>{
+    await open();
+    fireEvent.click(screen.getByRole('button',{name:/Другой бизнес/}));
+    await screen.findByRole('heading',{name:'Настройки: Другой бизнес'});
+    await waitFor(()=>expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,assetId,assetId,assetId]));
+    expect(screen.queryByTestId(`conversation-${conversationId}`)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:/Тестовая мастерская/}));
+    await screen.findByRole('heading',{name:'Настройки: Тестовая мастерская'});
+    await waitFor(()=>expect(vi.mocked(portfolioApi.conversation).mock.calls.at(-1)?.slice(0,4)).toEqual([wid,bid,conversationId,clientId]));
+    expect(screen.queryByTestId(`conversation-${assetId}`)).not.toBeInTheDocument();
+    expect(portfolioApi.analysis).not.toHaveBeenCalled();
   });
   it.each(['conversation','workspace'] as const)('discards a late old reference after changing %s',async change=>{
     const late=deferred<ReturnType<typeof currentReference>>();vi.mocked(portfolioApi.conversation).mockReturnValueOnce(late.promise);vi.mocked(api.session).mockResolvedValue({...fixtureSession(),memberships:[...fixtureSession().memberships,{workspace_id:otherWorkspace,role:'OWNER',permissions:[]}]});if(change==='workspace')vi.mocked(messagingApi.conversations).mockImplementation(async w=>({items:[w===wid?selectedConversation():selectedConversation(assetId,assetId,assetId)],next_cursor:null}));

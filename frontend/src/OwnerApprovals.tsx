@@ -4,6 +4,7 @@ import {priceAmount} from './configuration-api';
 import {approvalApi,draftApprovalSelection,EscalationError} from './escalation-api';
 import type {ApprovalBody,ApprovalCard,ApprovalSelection,ApprovalSource,SourceBinding} from './escalation-api';
 import {IntakeError,intakeApi,labels} from './intake-api';
+import {clientLabel} from './owner-calendar-api';
 
 const statusText:Record<ApprovalCard['status'],string>={
   PENDING:'Ожидает решения мастера',APPROVED:'Условия подтверждены',CLARIFICATION:'Запрошено уточнение',
@@ -52,13 +53,13 @@ type SourcePreviewState =
   | {state:'ready';source:ApprovalSource};
 
 type PanelProps={
-  session:Session;workspace:string;selected:ApprovalSelection|null;
+  session:Session;workspace:string;business?:string;selected:ApprovalSelection|null;
   related:(ids:readonly string[])=>void;expired:()=>void;recover:()=>void;denied:()=>void;
   changed?:(selection:ApprovalSelection)=>void;
 };
 type Attempt=Readonly<{scope:ApprovalSelection;body:ApprovalBody}>;
 
-export function OwnerApprovals({session,workspace,selected,related,expired,recover,denied,changed}:PanelProps){
+export function OwnerApprovals({session,workspace,business,selected,related,expired,recover,denied,changed}:PanelProps){
   const [cards,setCards]=useState<ApprovalCard[]>([]);
   const [cursor,setCursor]=useState<string|null>(null);
   const [selection,setSelection]=useState<ApprovalSelection|null>(null);
@@ -71,6 +72,7 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
   const listRead=useRef<AbortController|null>(null), detailRead=useRef<AbortController|null>(null);
   const command=useRef<AbortController|null>(null), attempt=useRef<Attempt|null>(null);
   const region=useRef<HTMLElement|null>(null);
+  const opener=useRef<HTMLButtonElement|null>(null);
 
   function sessionFailure(cause:unknown){
     if(!(cause instanceof EscalationError||cause instanceof IntakeError))return;
@@ -86,7 +88,8 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
     try{
       const page=await approvalApi.list(workspace,before,signal);
       if(signal.aborted)return;
-      setCards(old=>before?[...old.filter(item=>!page.items.some(fresh=>fresh.approval_id===item.approval_id)),...page.items]:page.items);
+      const items=page.items.filter(card=>!business||card.business_id===business);
+      setCards(old=>before?[...old.filter(item=>!items.some(fresh=>fresh.approval_id===item.approval_id)),...items]:items);
       setCursor(page.next);
     }catch(cause){
       if(!signal.aborted){setCards([]);setCursor(null);setListError(failure(cause));sessionFailure(cause);}
@@ -98,15 +101,15 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
       ?old.map(item=>item.approval_id===card.approval_id?card:item)
       :[card,...old.filter(item=>item.request_id!==card.request_id)]);
   }
-  async function read(scope:ApprovalSelection){
-    if(command.current||attempt.current)return;
+  async function read(scope:ApprovalSelection,notice=''){
+    if(command.current||attempt.current||scope.workspace!==workspace||business&&scope.business!==business)return;
     detailRead.current?.abort();
     const controller=new AbortController(),{signal}=controller;
     detailRead.current=controller;
     setSelection(scope);setDetail(null);setBusy(true);setError('');
     try{
       const card=await approvalApi.read(scope,signal);
-      if(!signal.aborted)update(card);
+      if(!signal.aborted){update(card);setError(notice);}
     }catch(cause){
       if(!signal.aborted){setError(failure(cause));sessionFailure(cause);}
     }finally{if(!signal.aborted){setBusy(false);detailRead.current=null;}}
@@ -120,13 +123,13 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
     related(listBusy?[]:cards.flatMap(card=>card.related_escalation_id?[card.related_escalation_id]:[]));
   },[cards,listBusy,related]);
   useEffect(()=>{
-    if(selected?.workspace===workspace){
+    if(selected?.workspace===workspace&&(!business||selected.business===business)){
       void read(selected);
       void list();
       region.current?.focus({preventScroll:true});
       region.current?.scrollIntoView?.({block:'start'});
     }
-  },[selected,workspace]);
+  },[selected,workspace,business]);
 
   async function send(next:Attempt){
     if(command.current||detailRead.current)return;
@@ -152,7 +155,7 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
     }finally{
       if(!signal.aborted){command.current=null;setBusy(false);}
     }
-    if(reread){await read(next.scope);setError('Подтверждение отклонено. Карточка обновлена.');}
+    if(reread)await read(next.scope,'Подтверждение отклонено. Карточка обновлена.');
   }
 
   async function reopen(card:ApprovalCard){
@@ -187,9 +190,10 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
     {listError&&<p role="alert">{listError}</p>}
     <ul className="escalation-list">{cards.map(card=><li key={card.approval_id}>
       <button type="button" className="secondary" data-testid={'approval-'+card.approval_id}
-        aria-pressed={selection?.approval===card.approval_id} disabled={busy||retry} onClick={()=>void read(draftApprovalSelection(card))}>
+        aria-pressed={selection?.approval===card.approval_id} disabled={busy||retry} onClick={event=>{opener.current=event.currentTarget;void read(draftApprovalSelection(card));}}>
         <strong>{primaryFact(card)||card.basis.service_name}{sizeFact(card)&&' · '+sizeFact(card)} · #{shortId(card)}</strong>
         <span>{card.basis.service_name} · {statusText[card.status]}</span>
+        {business&&<span>{clientLabel(card.client_id)}{card.status==='PENDING'&&` · ${waitReason(card.basis)}`}</span>}
         {card.can_resolve&&card.wait_reminders.length>0&&<span data-testid={`owner-wait-${card.approval_id}`}>
           Напоминание мастеру · {waitReason(card.basis)}
         </span>}
@@ -198,13 +202,16 @@ export function OwnerApprovals({session,workspace,selected,related,expired,recov
     {cursor&&<button type="button" className="secondary" disabled={busy||retry||listBusy} onClick={()=>void list(cursor)}>Ещё решения по заявкам</button>}
     {error&&<p role="alert">{error}</p>}
     {retry&&attempt.current&&<button type="button" disabled={busy} onClick={()=>{const retry=attempt.current;if(retry)void send(retry);}}>Повторить то же решение</button>}
+    {business&&selection&&<button type="button" className="secondary" disabled={busy||retry} onClick={()=>{
+      setDetail(null);setSelection(null);setError('');opener.current?.focus();
+    }}>К списку согласований</button>}
     {detail&&<SelectedApproval key={detail.approval_id+detail.version} card={detail} actor={session.user_account_id} locked={busy||retry}
-      submit={body=>void send({scope:draftApprovalSelection(detail),body})} reopen={()=>void reopen(detail)} onAccessError={sessionFailure}/>}
+      autoFocus={!!business} submit={body=>void send({scope:draftApprovalSelection(detail),body})} reopen={()=>void reopen(detail)} onAccessError={sessionFailure}/>}
   </section>;
 }
 
-function SelectedApproval({card,actor,locked,submit,reopen,onAccessError}:{
-  card:ApprovalCard;actor:string;locked:boolean;submit:(body:ApprovalBody)=>void;reopen:()=>void;onAccessError:(cause:unknown)=>void;
+function SelectedApproval({card,actor,locked,autoFocus,submit,reopen,onAccessError}:{
+  card:ApprovalCard;actor:string;locked:boolean;autoFocus:boolean;submit:(body:ApprovalBody)=>void;reopen:()=>void;onAccessError:(cause:unknown)=>void;
 }){
   const {basis,decision}=card;
   const [price,setPrice]=useState(''), [minutes,setMinutes]=useState(''), [note,setNote]=useState('');
@@ -215,6 +222,8 @@ function SelectedApproval({card,actor,locked,submit,reopen,onAccessError}:{
   const [preview,setPreview]=useState<SourcePreviewState|null>(null);
   const previewRead=useRef<AbortController|null>(null);
   const previewRegion=useRef<HTMLElement|null>(null);
+  const heading=useRef<HTMLHeadingElement|null>(null);
+  useEffect(()=>{if(autoFocus)heading.current?.focus();},[autoFocus]);
   useEffect(()=>()=>previewRead.current?.abort(),[]);
   useEffect(()=>{if(preview?.state==='loading')previewRegion.current?.focus();},[preview]);
 
@@ -258,7 +267,7 @@ function SelectedApproval({card,actor,locked,submit,reopen,onAccessError}:{
       note:operation==='WITHDRAW'?undefined:value}));
   }
   return <article aria-label="Карточка решения по заявке" data-testid={'approval-detail-'+card.approval_id} className="detail">
-    <h4>{basis.service_name} · заявка #{shortId(card)}</h4>
+    <h4 tabIndex={autoFocus?-1:undefined} ref={heading}>{basis.service_name} · заявка #{shortId(card)}</h4>
     <p role="status">{statusText[card.status]}</p>
     <p>Ревизия {card.request_revision} · срок {waitTime(card.expires_at)}</p>
     {card.status==='PENDING'?<p>{waitReason(basis)}</p>:basis.question&&<p>{basis.question}</p>}

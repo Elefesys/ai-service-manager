@@ -10,7 +10,7 @@ type LatePaymentReview = {booking: Extract<Booking, {expires_at: string}>; issue
 export type PaymentBookingReview = LatePaymentReview | {
   target: Pick<LinkedPaymentReview, 'id' | 'reason' | 'hold_id' | 'allocation_id'>; changed: () => void;
 };
-type Props = {scope: SchedulingScope; expired: () => void; refresh?: number; csrf?: string; actions?: (booking: Booking | null) => ReactNode;
+type Props = {scope: SchedulingScope; expired: () => void; accessDenied?: () => void; refresh?: number; csrf?: string; actions?: (booking: Booking | null) => ReactNode;
   paymentReview?: PaymentBookingReview;
   fiscalTask?: {receiptId: string; holdId: string; allocationId: string}; fiscalChanged?: () => void};
 type Reading = {key: string} & ({view: SessionBookingView} | {error: string});
@@ -55,13 +55,15 @@ function PaymentReviewDetails({booking, issue}: LatePaymentReview) {
   </section>;
 }
 
-export function SessionBooking({scope: {workspace, business, conversation, client, request, quote, order, session}, expired, refresh = 0,
+export function SessionBooking({scope: {workspace, business, conversation, client, request, quote, order, session}, expired, accessDenied, refresh = 0,
   csrf, actions, fiscalTask, fiscalChanged, paymentReview}: Props) {
   const key = [workspace, business, conversation, client, request, quote, order, session].join('/');
   const [reading, setReading] = useState<Reading | null>(null);
 
   const onExpired = useRef(expired);
   onExpired.current = expired;
+  const onAccessDenied = useRef(accessDenied);
+  onAccessDenied.current = accessDenied;
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
@@ -76,6 +78,7 @@ export function SessionBooking({scope: {workspace, business, conversation, clien
         if (signal.aborted) return;
         const status = cause instanceof IntakeError ? cause.status : null;
         if (status === 401) onExpired.current();
+        if (status === 403) onAccessDenied.current?.();
         const error = status === 403 || status === 404 ? 'Работа недоступна. Откройте список работ заново.' :
           'Не удалось прочитать состояние записи.';
         setReading({key, error});

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EscalationsPanel } from './EscalationsPanel';
 import { EscalationError, EscalationPage, EscalationReceipt, EscalationView, escalationApi } from './escalation-api';
 import { actor, body, context, deferred, escalation, id, observed, page, receipt, session, terminal, workspace } from './escalation-fixtures.test-helper';
+import { messagingApi, type Conversation, type Page } from './messaging-api';
 
 beforeEach(()=>{
   vi.spyOn(escalationApi,'list').mockResolvedValue(page(escalation()));
@@ -26,6 +27,35 @@ describe('owner queue and current projection',()=>{
     expect(escalationApi.list).toHaveBeenCalledWith(workspace,'PENDING',null,expect.any(AbortSignal));expect(escalationApi.read).not.toHaveBeenCalled();expect(escalationApi.command).not.toHaveBeenCalled();
     await open();expect(escalationApi.read).toHaveBeenCalledWith(context(),expect.any(AbortSignal));expect(detail().getByText('Ожидается решение владельца')).toBeVisible();expect(detail().getByText(/Запись напоминания не означает/)).toBeVisible();
     fireEvent.focus(window);expect(escalationApi.command).not.toHaveBeenCalled();
+  });
+  it('scopes questions to the conversation and client pair and drops a late business lookup', async () => {
+    const first = escalation();
+    const second = {...escalation(11), conversation_id:id(25), client_id:id(26)};
+    const left = id(27), right = id(28);
+    const conversation = (item: EscalationView, business: string): Conversation => ({
+      business_id:business, conversation_id:item.conversation_id, client_id:item.client_id,
+      connection_id:id(29), created_at:observed, version:'1', reply_window_expires_at:null,
+    });
+    const old = deferred<Page<Conversation>>();
+    const lookup = vi.spyOn(messagingApi,'conversations')
+      .mockResolvedValueOnce({items:[conversation(second,right)],next_cursor:'old-next'})
+      .mockImplementationOnce(() => old.promise)
+      .mockResolvedValue({items:[conversation(first,left),conversation(second,right)],next_cursor:null});
+    vi.mocked(escalationApi.list).mockResolvedValue(page(first,second));
+    vi.mocked(escalationApi.read).mockResolvedValue(second);
+    const props = {session:session(),workspace,recover:vi.fn(),expired:vi.fn(),accessDenied:vi.fn()};
+    const v = render(<EscalationsPanel {...props} business={left}/>);
+    await waitFor(() => expect(lookup).toHaveBeenCalledWith(workspace,'old-next',expect.any(AbortSignal)));
+    v.rerender(<EscalationsPanel {...props} business={right}/>);
+    await screen.findByTestId(`escalation-${second.escalation_id}`);
+    expect(lookup.mock.calls[1][2]?.aborted).toBe(true);
+    await act(async () => old.resolve({items:[conversation(first,left)],next_cursor:null}));
+    expect(screen.queryByTestId(`escalation-${first.escalation_id}`)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(`escalation-${second.escalation_id}`));
+    await screen.findByRole('region',{name:'Карточка запроса'});
+    expect(escalationApi.read).toHaveBeenCalledWith({workspace,escalation:second.escalation_id,
+      conversation:second.conversation_id,client:second.client_id},expect.any(AbortSignal));
+    expect(escalationApi.command).not.toHaveBeenCalled();
   });
   it('awaits a specific page, keeps independent page clocks, ends pagination, refreshes and resets filter cursor',async()=>{
     const next=deferred<EscalationPage>(),later={...escalation(11),observed_at:'2030-01-01T00:01:30.123456Z'};

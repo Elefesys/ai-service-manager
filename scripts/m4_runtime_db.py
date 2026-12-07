@@ -2141,6 +2141,42 @@ M10_OWNER_ATTENTION_PATHS = {
 }
 
 
+M10_CLIENT_WORK_NAVIGATION_BASE = "ff5f8a68aaa97314409c75140bb92402717ba36b"
+M10_CLIENT_WORK_NAVIGATION_TREE = "6a74c4061f9ca7c5065863c03f1ecc5cf51ff3dd"
+M10_CLIENT_WORK_NAVIGATION_ASSIGNMENT = "4f02f167168ebe2d494dbb16ea31fb523391c336"
+M10_CLIENT_WORK_NAVIGATION_ASSIGNMENT_TREE = "b55f993df17bf1ed11f307e579d3669044222614"
+M10_CLIENT_WORK_NAVIGATION_BRANCH = "c5/m10-1b-client-work-navigation"
+M10_CLIENT_WORK_NAVIGATION_PR = 92
+M10_CLIENT_WORK_NAVIGATION_DOCS = {
+    "README.md",
+    "docs/TASK_REGISTER.md",
+    "docs/tasks/M10_HANDOFF.md",
+}
+M10_CLIENT_WORK_NAVIGATION_MIGRATION = None
+M10_CLIENT_WORK_NAVIGATION_PATHS = {
+    "frontend/e2e/m10-client-work-navigation.spec.ts",
+    "frontend/src/App.test.tsx",
+    "frontend/src/App.tsx",
+    "frontend/src/EscalationsPanel.test.tsx",
+    "frontend/src/EscalationsPanel.tsx",
+    "frontend/src/FiscalReceiptTasks.tsx",
+    "frontend/src/IntakePanel.test.tsx",
+    "frontend/src/IntakePanel.tsx",
+    "frontend/src/MessagingPanel.tsx",
+    "frontend/src/OwnerApprovals.tsx",
+    "frontend/src/OwnerCalendar.tsx",
+    "frontend/src/OwnerWork.tsx",
+    "frontend/src/PaymentReconciliationReview.tsx",
+    "frontend/src/QuotePanel.tsx",
+    "frontend/src/SessionBooking.tsx",
+    "frontend/src/style.css",
+    "scripts/m4_runtime_db.py",
+    "tests/m10_client_work_navigation_fixtures.py",
+    "tests/test_m10_client_work_navigation_browser.py",
+    "tests/test_m4_runtime_db_runner.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2223,12 +2259,10 @@ class SchedulingSource(NamedTuple):
             "0050": M9_SCHEDULING_REMINDER_ROUTE_PR,
             "0051": M10_OWNER_ATTENTION_PR,
         }
-        if (
-            self.migration is not None
-            and self.revision in migration_prs
-            and event["event"] == "pull_request"
-        ):
-            number = migration_prs[self.revision]
+        number = migration_prs.get(self.revision) if self.migration is not None else None
+        if self.prefix == "m10_client_work_navigation":
+            number = M10_CLIENT_WORK_NAVIGATION_PR
+        if number is not None and event["event"] == "pull_request":
             require(
                 event["pr_number"] == number,
                 self.prefix.upper() + "_PR_NUMBER",
@@ -4753,6 +4787,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M10_OWNER_ATTENTION_DOCS,
             M10_OWNER_ATTENTION_MIGRATION,
             M10_OWNER_ATTENTION_PATHS,
+            "0051",
+        ),
+        SchedulingSource(
+            "m10_client_work_navigation",
+            M10_CLIENT_WORK_NAVIGATION_BASE,
+            M10_CLIENT_WORK_NAVIGATION_TREE,
+            M10_CLIENT_WORK_NAVIGATION_ASSIGNMENT,
+            M10_CLIENT_WORK_NAVIGATION_ASSIGNMENT_TREE,
+            M10_CLIENT_WORK_NAVIGATION_BRANCH,
+            M10_CLIENT_WORK_NAVIGATION_DOCS,
+            M10_CLIENT_WORK_NAVIGATION_MIGRATION,
+            M10_CLIENT_WORK_NAVIGATION_PATHS,
             "0051",
         ),
     )
