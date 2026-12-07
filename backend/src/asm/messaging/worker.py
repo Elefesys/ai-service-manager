@@ -298,9 +298,11 @@ class Worker:
         # If start commit ACK is lost, no permit reaches this code: recovery
         # conservatively marks the durable DISPATCHING attempt UNKNOWN.
         transport = self.telegram
+        # A synthetic worker can receive the Telegram client through its AI runtime.
         if (
             claim.kind
             in (
+                "SEND_PAID_HOLD_CONFIRMATION",
                 "SEND_APPOINTMENT_REMINDER",
                 "SEND_CLIENT_QUESTION_FOLLOWUP",
                 "SEND_PAYMENT_HOLD_WARNING",

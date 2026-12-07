@@ -1930,6 +1930,98 @@ M9_PAYMENT_HOLD_WARNING_PATHS = {
 }
 
 
+M9_SCHEDULING_REMINDER_ROUTE_BASE = "d2171b351c9365220ddd5489ea8ba36de315fbba"
+M9_SCHEDULING_REMINDER_ROUTE_TREE = "0600ffec9fc97fd078393068b1f1cb1dcb03c60f"
+M9_SCHEDULING_REMINDER_ROUTE_ASSIGNMENT = "46a2f79df545d95d8fa8342ce2ed5ed70cfa9eaa"
+M9_SCHEDULING_REMINDER_ROUTE_ASSIGNMENT_TREE = "9dc0b011ad3558c3745a6a73e77da6b3f3db61b0"
+M9_SCHEDULING_REMINDER_ROUTE_BRANCH = "c1/m9-3-r1-scheduling-reminder-route"
+M9_SCHEDULING_REMINDER_ROUTE_PR = 89
+M9_SCHEDULING_REMINDER_ROUTE_DOCS = {
+    "AGENTS.md",
+    "README.md",
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-009-m9-pilot-reminders.md",
+    "docs/tasks/M9_3_ACCEPTANCE.md",
+    "docs/tasks/M9_HANDOFF.md",
+}
+M9_SCHEDULING_REMINDER_ROUTE_MIGRATION = "migrations/versions/0050_scheduling_reminder_routes.py"
+M9_SCHEDULING_REMINDER_ROUTE_MODULE_PATH = re.compile(
+    r"backend/src/asm/(?:ai/(?:database|intake)|scheduling/conversation|tenancy/database|"
+    r"messaging/(?:database|worker|results|http|http_models|http_service))[.]py"
+)
+M9_SCHEDULING_REMINDER_ROUTE_UI_PATH = re.compile(
+    r"frontend/src/(?:ReminderTasks[.](?:tsx|test[.]tsx?)|messaging-api[.](?:ts|test[.]tsx?))"
+)
+M9_SCHEDULING_REMINDER_ROUTE_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "contracts/openapi.json",
+    "frontend/e2e/m9-3-reminder-route.spec.ts",
+    "frontend/src/messaging-fixtures.test-helper.ts",
+    "migrations/versions/0050_scheduling_reminder_routes.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m2_4_browser_worker.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/m8_paid_hold_fixtures.py",
+    "tests/m8_payment_checkout_fixtures.py",
+    "tests/m9_3_reminder_route_fixtures.py",
+    "tests/m9_appointment_reminder_fixtures.py",
+    "tests/m9_client_question_followup_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m1_3_c0_acceptance.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_intents_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -1993,6 +2085,12 @@ class SchedulingSource(NamedTuple):
                 or M9_PAYMENT_HOLD_WARNING_UI_PATH.fullmatch(path)
                 or re.fullmatch(r"tests/test_m9_payment_hold_warning[a-z0-9_]*[.]py", path)
             )
+            or self.revision == "0050"
+            and (
+                M9_SCHEDULING_REMINDER_ROUTE_MODULE_PATH.fullmatch(path)
+                or M9_SCHEDULING_REMINDER_ROUTE_UI_PATH.fullmatch(path)
+                or re.fullmatch(r"tests/test_m9_3_reminder_route[a-z0-9_]*[.]py", path)
+            )
             for path in paths
         )
 
@@ -2003,6 +2101,7 @@ class SchedulingSource(NamedTuple):
             "0047": M9_CLIENT_QUESTION_FOLLOWUP_PR,
             "0048": M9_OWNER_DECISION_WAIT_PR,
             "0049": M9_PAYMENT_HOLD_WARNING_PR,
+            "0050": M9_SCHEDULING_REMINDER_ROUTE_PR,
         }
         if self.revision in m9_prs and event["event"] == "pull_request":
             number = m9_prs[self.revision]
@@ -4500,6 +4599,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M9_PAYMENT_HOLD_WARNING_PATHS,
             "0049",
         ),
+        SchedulingSource(
+            "m9_scheduling_reminder_route",
+            M9_SCHEDULING_REMINDER_ROUTE_BASE,
+            M9_SCHEDULING_REMINDER_ROUTE_TREE,
+            M9_SCHEDULING_REMINDER_ROUTE_ASSIGNMENT,
+            M9_SCHEDULING_REMINDER_ROUTE_ASSIGNMENT_TREE,
+            M9_SCHEDULING_REMINDER_ROUTE_BRANCH,
+            M9_SCHEDULING_REMINDER_ROUTE_DOCS,
+            M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
+            M9_SCHEDULING_REMINDER_ROUTE_PATHS,
+            "0050",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -5438,7 +5549,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.payment_hold_warning_schema_profile()"
+        "platform.scheduling_reminder_routes_schema_profile()"
+        if revision == "0050"
+        else "platform.payment_hold_warning_schema_profile()"
         if revision == "0049"
         else "platform.owner_decision_wait_schema_profile()"
         if revision == "0048"
@@ -5673,6 +5786,7 @@ def stock_catalog():
                 "0047",
                 "0048",
                 "0049",
+                "0050",
             },
             "CATALOG_REVISION",
         )
@@ -5714,6 +5828,7 @@ def stock_catalog():
             "0047",
             "0048",
             "0049",
+            "0050",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -5761,7 +5876,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.payment_hold_warning_schema_profile()"
+            "platform.scheduling_reminder_routes_schema_profile()"
+            if revision == "0050"
+            else "platform.payment_hold_warning_schema_profile()"
             if revision == "0049"
             else "platform.owner_decision_wait_schema_profile()"
             if revision == "0048"
