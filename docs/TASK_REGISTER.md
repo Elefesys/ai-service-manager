@@ -4,9 +4,11 @@
 
 <a id="m10-current"></a>
 
-## CURRENT — M10.0 REVIEW · кабинеты мастера и оператора · 07.12.2026
+## CURRENT — M10.1A IN_PROGRESS · единый список задач мастера
 
-M9 принята на `b903cab26459ef41d76f0ced7f12e08e49b275ef`, схема `0050`: [итог C0 и границы перехода](tasks/M9_HANDOFF.md#m9-final). На рассмотрении [план M10, очередь и U1–U8](tasks/M10_HANDOFF.md#m10-current) и [IMPL-010](decisions/IMPL-010-m10-pilot-consoles.md). Первый предлагаемый срез — [M10.1A, одна точка входа для задач мастера](tasks/M10_HANDOFF.md#m10-1a), TODO после принятия плана и проверки фактического main. Продуктовые изменения и live-доступы не начаты. [#81](https://github.com/Elefesys/ai-service-manager/issues/81) остаётся открытой до предпилота.
+C0 принял M10.0 и IMPL-010 для synthetic LOCAL/TEST. Фактический [merge #90](https://github.com/Elefesys/ai-service-manager/commit/a12c4392dc1a4daf65f5d0000a02b51e48894ecf) имеет родителей `b903cab26459ef41d76f0ced7f12e08e49b275ef` и `82d13ab5762b2fd6b0e501677bcdc44f5b75066a` в этом порядке. Дерево `643e6a79e5f34c91e05291e709e9acf879770175` совпадает с кандидатом [независимого PASS C8 и решения C0](https://github.com/Elefesys/ai-service-manager/pull/90#pullrequestreview-6218270939). [Фактический push/main — 12/12, попытка 1](https://github.com/Elefesys/ai-service-manager/actions/runs/47786339420) · [m4-runtime-db — 160/160](https://github.com/Elefesys/ai-service-manager/actions/runs/47786339420/job/146517385104) · [артефакт каталога 0050](https://github.com/Elefesys/ai-service-manager/actions/runs/47786339420/artifacts/16045528750), 556 функций и 122 таблицы, PASS.
+
+C5 ведёт только [M10.1A и U1](tasks/M10_HANDOFF.md#m10-1a) в ветке `c5/m10-1a-owner-attention` от проверенного main `a12c4392dc1a4daf65f5d0000a02b51e48894ecf`. Очередь 1B → 1C → 2A → 2B → 2C → 3. Live Telegram и настоящий магазин ЮKassa — NOT RUN, [#81](https://github.com/Elefesys/ai-service-manager/issues/81) открыта до предпилота.
 
 <a id="m9-final"></a>
 
