@@ -2221,6 +2221,7 @@ M10_OWNER_SETTINGS_OVERVIEW_PATHS = {
     "tests/m5_knowledge_search_fixtures.py",
     "tests/m5_portfolio_fixtures.py",
     "tests/m7_scheduling_fixtures.py",
+    "tests/test_auth_contract.py",
     "tests/test_foundation.py",
     "tests/test_m10_owner_ai_usage_http.py",
     "tests/test_m10_owner_ai_usage_postgres.py",
