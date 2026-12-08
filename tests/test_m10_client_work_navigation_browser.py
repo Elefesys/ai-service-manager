@@ -112,7 +112,7 @@ async def test_u2_browser(scheduling_pg, auth, payment_webhook, project, tmp_pat
                 reviewed = await counters(scheduling_pg, scenario.provider, scenario.worker)
                 assert reviewed == before
                 print(
-                    "R1 PostgreSQL",
+                    "R1/R2 PostgreSQL",
                     json.dumps(
                         {
                             "project": project,

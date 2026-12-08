@@ -129,6 +129,7 @@ async def client_work(h, auth, payment_webhook):
         assert original_hold["work_label"] == entry["work_label"]
         _, _, approval, expiring, *_ = await prepare_works(h, auth, enable=False, token=token)
         growing = await growing_work(h, auth, token)
+        growing_on_refresh = await growing_work(h, auth, token)
         _, _, _, _, handoff = await application(h, {"idea": "flower"}, category="COVER_UP")
         escalation = await owner_get(
             auth,
@@ -158,6 +159,7 @@ async def client_work(h, auth, payment_webhook):
             "approval": approval,
             "expiring": expiring,
             "growing": growing,
+            "growingOnRefresh": growing_on_refresh,
             "escalation": {
                 "id": escalation["escalation_id"],
                 "conversation_id": escalation["conversation_id"],

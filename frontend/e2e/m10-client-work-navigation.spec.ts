@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {promisify} from 'node:util';
-import {expect, test, type Locator, type Page} from '@playwright/test';
+import {expect, test, type Locator, type Page, type Request} from '@playwright/test';
 import type {ApprovalCard} from '../src/escalation-api';
 import type {DraftCommand} from '../src/intake-api';
 
@@ -11,12 +11,13 @@ type Work = {
   client_id: string; conversation_id: string; request_id: string; quote_id: string;
   order_id: string; session_id: string; bookingPath: string; quotePath: string; quoteCode: string;
 };
+type GrowingWork = {conversation_id: string; first: string; path: string; second: DraftCommand};
 type Fixture = {
   login: string; workspace: string; business: string; otherBusiness: string; actor: string;
   foreignWorkspace: string; foreignBusiness: string; date: string; workLabel: string;
   a: Work & {appointment: string}; b: Work & {hold: string; deadline: string; paymentPath: string};
   review: string; unbound: string; receipt: string; approval: ApprovalCard; expiring: ApprovalCard;
-  growing: {conversation_id: string; first: string; path: string; second: DraftCommand};
+  growing: GrowingWork; growingOnRefresh: GrowingWork;
   escalation: {id: string; conversation_id: string; client_id: string};
 };
 
@@ -68,11 +69,44 @@ async function readSelection(picker: Locator, count: number) {
   return {count, selected: await picker.inputValue()};
 }
 
+async function createSecondWork(page: Page, growing: GrowingWork) {
+  // Use a separate owner command and measure navigation from the open page.
+  const session = await page.request.get('/api/v1/auth/session');
+  expect(session.status()).toBe(200);
+  const {csrf_token: csrf} = await session.json() as {csrf_token: string};
+  const created = await page.request.post(growing.path, {
+    headers: {'Origin': new URL(page.url()).origin, 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID()},
+    data: growing.second,
+  });
+  expect(created.status()).toBe(200);
+  const {request_id: second} = await created.json() as {request_id: string};
+  expect(second).not.toBe(growing.first);
+  return second;
+}
+
 async function refreshWorkList(page: Page, history: Locator, conversation: string) {
-  const cards = page.waitForResponse(response => response.request().method() === 'GET'
-    && new URL(response.url()).pathname.endsWith(`/conversations/${conversation}/service-requests/cards`));
-  await history.getByRole('button', {name: 'Обновить карточку заявки', exact: true}).click();
-  expect((await cards).status()).toBe(200);
+  const detailPath = `/conversations/${conversation}/service-requests`;
+  const listPath = `${detailPath}/cards`;
+  const detailIds: (string | null)[] = [];
+  let listReads = 0;
+  const record = (request: Request) => {
+    if (request.method() !== 'GET') return;
+    const url = new URL(request.url());
+    if (url.pathname.endsWith(listPath)) listReads++;
+    if (url.pathname.endsWith(detailPath)) detailIds.push(url.searchParams.get('request_id'));
+  };
+  page.on('request', record);
+  try {
+    const [cards] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'GET'
+        && new URL(response.url()).pathname.endsWith(listPath)),
+      history.getByRole('button', {name: 'Обновить карточку заявки', exact: true}).click(),
+    ]);
+    expect(cards.status()).toBe(200);
+    const selection = await readSelection(history.getByLabel('Сохранённая заявка'), 2);
+    const visible = await history.getByTestId('service-request-id').allTextContents();
+    return {...selection, visible, listReads, detailIds};
+  } finally {page.off('request', record);}
 }
 
 function watchNavigationWrites(page: Page) {
@@ -101,17 +135,7 @@ for (const path of ['one-to-two', 'workspace-to-business'] as const) {
       first = f.growing.first;
       expect(await readSelection(picker, 1)).toEqual({count: 1, selected: first});
       await expect(history.getByTestId('service-request-id')).toHaveText(first);
-
-      // Simulate the other owner action separately from all page navigation.
-      const session = await page.request.get('/api/v1/auth/session');
-      expect(session.status()).toBe(200);
-      const {csrf_token: csrf} = await session.json() as {csrf_token: string};
-      const created = await page.request.post(f.growing.path, {
-        headers: {'Origin': new URL(page.url()).origin, 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID()},
-        data: f.growing.second,
-      });
-      expect(created.status()).toBe(200);
-      second = (await created.json() as {request_id: string}).request_id;
+      second = await createSecondWork(page, f.growing);
       await page.reload();
       await pick(page, f.business);
       await openDialogue(page, conversation);
@@ -121,9 +145,8 @@ for (const path of ['one-to-two', 'workspace-to-business'] as const) {
       const history = await openDialogue(page, conversation);
       const picker = history.getByLabel('Сохранённая заявка');
       await readSelection(picker, 2);
-      await refreshWorkList(page, history, conversation);
-      workspaceBefore = {...await readSelection(picker, 2),
-        visible: await history.getByTestId('service-request-id').allTextContents()};
+      const {count, selected, visible} = await refreshWorkList(page, history, conversation);
+      workspaceBefore = {count, selected, visible};
       await pick(page, f.business);
     }
 
@@ -156,6 +179,44 @@ for (const path of ['one-to-two', 'workspace-to-business'] as const) {
       reloaded: await card.textContent(), pageWrites: writes.length}));
   });
 }
+
+test('U2 R2 @narrow requires an explicit work choice on refresh in the open dialogue', async ({page}) => {
+  test.skip(!fixturePath || !passwordPath, 'Requires the isolated PostgreSQL U2 fixture');
+  const f = fixture();
+  const growing = f.growingOnRefresh;
+  const {conversation_id: conversation, first} = growing;
+  const writes = watchNavigationWrites(page);
+  await signIn(page, f);
+  await pick(page, f.business);
+  const history = await openDialogue(page, conversation);
+  const picker = history.getByLabel('Сохранённая заявка');
+  const card = history.getByTestId('service-request-id');
+  const initial = await readSelection(picker, 1);
+  expect(initial).toEqual({count: 1, selected: first});
+  await expect(card).toHaveText(first);
+
+  const second = await createSecondWork(page, growing);
+  const refreshes = [
+    await refreshWorkList(page, history, conversation),
+    await refreshWorkList(page, history, conversation),
+  ];
+  console.log('R2 same tab', JSON.stringify({viewport: page.viewportSize(), first, second, initial, refreshes}));
+  const empty = {count: 2, selected: '', visible: [], listReads: 1, detailIds: []};
+  expect(refreshes).toEqual([empty, empty]);
+
+  await picker.selectOption(second);
+  await expect(card).toHaveText(second);
+  const explicit = await refreshWorkList(page, history, conversation);
+  expect(explicit).toEqual({count: 2, selected: second, visible: [second], listReads: 1, detailIds: [second]});
+  await page.reload();
+  await pick(page, f.business);
+  await openDialogue(page, conversation);
+  await expect(picker).toHaveValue(second);
+  await expect(card).toHaveText(second);
+  expect(writes).toEqual([]);
+  console.log('R2 explicit', JSON.stringify({viewport: page.viewportSize(), first, second,
+    refresh: explicit, reloaded: await card.textContent(), pageWrites: writes.length}));
+});
 
 async function waitForDelayedRead(page: Page, path: string) {
   let release!: () => void;
