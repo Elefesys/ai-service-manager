@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
+import type { OwnerUsage, UsagePeriod } from '../src/owner-settings-api';
 
 const fixtureFile = process.env.ASM_BROWSER_M101C_FIXTURE;
 const python = process.env.ASM_BROWSER_M101C_PYTHON;
@@ -201,4 +202,74 @@ test('U3 keeps the published consultation separate from its draft @narrow', asyn
   await expect(editor).toHaveCount(0);
   expect(browserWrites).toHaveLength(2);
   console.log('U3 scope', JSON.stringify({ lastCheck: fixture.lastCheck, foreignWorkspace: 403, foreignBusiness: 404, revokedOwner: 403, staleResponseVisible: false, browserWrites }));
+});
+
+test('R1 counts received model responses with unknown costs @narrow', async ({ page }) => {
+  test.skip(!fixtureFile || !passwordFile || baseline, 'requires the prepared PostgreSQL R1 fixture');
+  test.setTimeout(60_000);
+  const fixture = JSON.parse(readFileSync(fixtureFile!, 'utf8')) as {
+    workspace: string; a: string; b: string; login: string; period: UsagePeriod;
+  };
+  const overview = page.getByRole('region', { name: 'Обзор бизнеса' });
+  const usage = overview.getByRole('region', { name: 'Использование ИИ' });
+  const from = fixture.period.from.slice(0, 16);
+  const to = fixture.period.to.slice(0, 16);
+
+  async function choose(label: 'A' | 'A2') {
+    await page.getByRole('button').filter({ has: page.getByText(label, { exact: true }) }).click();
+    await expect(overview.getByRole('heading', { name: `Обзор бизнеса · ${label}`, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
+
+  async function readUsage(stage: string, business: string, expected: number[], refresh = false) {
+    if (!refresh) {
+      await usage.getByLabel('Начало периода (UTC)').fill(from);
+      await usage.getByLabel('Конец периода (UTC)').fill(to);
+    }
+    const path = `/api/v1/workspaces/${fixture.workspace}/businesses/${business}/ai-usage`;
+    const pending = page.waitForResponse(response => {
+      const { pathname, searchParams } = new URL(response.url());
+      return pathname === path && searchParams.get('from')?.startsWith(from) === true
+        && searchParams.get('to')?.startsWith(to) === true;
+    });
+    const action = refresh ? overview.getByRole('button', { name: 'Обновить обзор' })
+      : usage.getByRole('button', { name: 'Показать использование' });
+    await action.click();
+    const response = await pending;
+    expect(response.status()).toBe(200);
+    const result = await response.json() as OwnerUsage;
+    await expect(usage.locator('time').last()).toHaveAttribute('datetime', result.generated_at);
+    const actual = [result.observed_calls, result.unknown_cost_calls,
+      result.pending_reservations, result.unverified_attempts];
+    const visible = await usage.locator('dl dd').allTextContents();
+    const costs = await usage.getByRole('list', { name: 'Стоимость вызовов' }).count();
+    const empty = await usage.getByText('За этот период подтверждённых вызовов нет.').isVisible();
+    const coverage = result.coverage.map(({ kind, observed_calls, unknown_cost_calls }) =>
+      [kind, observed_calls, unknown_cost_calls]);
+    console.log('R1 OWNER', JSON.stringify({ stage, viewport: page.viewportSize(), business, period: result.period,
+      status: response.status(), actual, visible, costs: result.costs.length, visibleCosts: costs, empty, coverage }));
+    expect.soft(actual, stage).toEqual(expected);
+    expect.soft(visible, stage).toEqual(expected.map(String));
+    expect.soft([result.costs.length, costs], stage).toEqual([0, 0]);
+    const count = business === fixture.a ? 1 : 0;
+    expect.soft(empty, stage).toBe(count === 0);
+    expect.soft(coverage, stage).toEqual([['DIALOGUE', 0, 0], ['VISION', count, count], ['EMBEDDING', count, count]]);
+  }
+
+  await page.goto('/');
+  await page.getByLabel('Логин').fill(fixture.login);
+  await page.getByLabel('Пароль').fill(readFileSync(passwordFile!, 'utf8'));
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await choose('A');
+  await readUsage('initial', fixture.a, [2, 2, 0, 0]);
+  await usage.getByText('Покрытие сводки', { exact: true }).click();
+  await expect.soft(usage).toContainText('Анализ изображений · вызовов 1 · без известной стоимости 1', { timeout: 1_000 });
+  await expect.soft(usage).toContainText('Эмбеддинги · вызовов 1 · без известной стоимости 1', { timeout: 1_000 });
+  await readUsage('refresh', fixture.a, [2, 2, 0, 0], true);
+  await page.reload();
+  await choose('A');
+  await readUsage('reload', fixture.a, [2, 2, 0, 0]);
+  await choose('A2');
+  await readUsage('controls', fixture.b, [0, 0, 1, 2]);
+  await expect(usage).toContainText('За этот период подтверждённых вызовов нет.');
 });

@@ -119,7 +119,7 @@ function UsageResult({ usage }: { usage: Read<OwnerUsage> }) {
     </ul>}
     <details>
       <summary>Покрытие сводки</summary>
-      <p>Сводка учитывает вызовы, подтверждённые сохранённым ответом или успешным исходом. Попытки без подтверждения и резервы показаны отдельно.</p>
+      <p>Сводка учитывает вызовы, подтверждённые сохранёнными сведениями об ответе или успешным исходом. Сохранённые счётчики токенов могут подтвердить ответ при неизвестной цене. Попытки без подтверждения и резервы показаны отдельно.</p>
       <ul className="owner-settings-list">
         {usage.coverage.map(item => <li key={item.kind}>
           {usageLabels[item.kind]} · вызовов {quantities.format(item.observed_calls)} · без известной стоимости {quantities.format(item.unknown_cost_calls)}

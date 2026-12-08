@@ -16914,7 +16914,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/businesses/{business_id}/ai-usage": {
       "get": {
-        "description": "Read stored PostgreSQL facts for the selected active Business as Workspace OWNER. Completed observations and unverified attempts use their completion time. Unfinished attempts with a reservation use their reservation time. Both use [from, to). Dialogue coverage uses stored output, tool, refusal and truncation results. Vision and embedding coverage uses stored success, provider request identifiers or confirmed costs. Cost totals describe provider usage.",
+        "description": "Read stored PostgreSQL facts for the selected active Business as Workspace OWNER. Completed observations and unverified attempts use their completion time. Unfinished attempts with a reservation use their reservation time. Both use [from, to). Dialogue coverage uses stored output, tool, refusal and truncation results. Vision and embedding coverage uses stored success, provider request identifiers, confirmed costs or validated response token counts. Cost totals describe provider usage.",
         "operationId": "owner_ai_usage_api_v1_workspaces__workspace_id__businesses__business_id__ai_usage_get",
         "parameters": [
           {

@@ -42,6 +42,12 @@ OWNER_AI_USAGE = r"""CREATE FUNCTION platform.owner_ai_usage(p_business uuid,p_f
           UNION ALL
           SELECT 'VISION',a.completed_at,a.completion->'cost',
             a.completion->>'kind'='SUCCESS' OR a.completion->>'request_id' IS NOT NULL
+            OR (jsonb_typeof(a.completion#>'{usage,input_tokens}')='number'
+              AND a.completion#>>'{usage,input_tokens}' ~ '^[1-9][0-9]{0,5}$'
+              AND a.completion#>'{usage,input_tokens}'<='128000'::jsonb
+              AND jsonb_typeof(a.completion#>'{usage,output_tokens}')='number'
+              AND a.completion#>>'{usage,output_tokens}' ~ '^[1-9][0-9]{0,2}$'
+              AND a.completion#>'{usage,output_tokens}'<='512'::jsonb)
           FROM platform.vision_analyses a
           WHERE (a.workspace_id,a.business_id)=(ws,p_business)
             AND coalesce(a.completed_at,a.reserved_at)>=p_from
@@ -49,6 +55,15 @@ OWNER_AI_USAGE = r"""CREATE FUNCTION platform.owner_ai_usage(p_business uuid,p_f
           UNION ALL
           SELECT 'EMBEDDING',e.completed_at,e.outcome->'cost',
             e.outcome->>'kind'='SUCCESS' OR e.outcome->>'request_id' IS NOT NULL
+            -- The raw embedding usage is copied before validation. COST_LIMIT
+            -- indicates that the adapter accepted the token fields and checked the price.
+            OR (e.outcome->>'error_code'='COST_LIMIT'
+              AND jsonb_typeof(e.outcome#>'{usage,prompt_tokens}')='number'
+              AND jsonb_typeof(e.outcome#>'{usage,total_tokens}')='number'
+              AND e.outcome#>>'{usage,prompt_tokens}' ~ '^[1-9][0-9]{0,3}$'
+              AND e.outcome#>>'{usage,total_tokens}'=e.outcome#>>'{usage,prompt_tokens}'
+              AND e.outcome#>'{usage,prompt_tokens}'<=to_jsonb(least(8192,e.token_ceiling))
+              AND e.outcome->>'completion_tokens_state' IN ('NOT_APPLICABLE','ZERO'))
           FROM platform.knowledge_embedding_calls e
           WHERE (e.workspace_id,e.business_id)=(ws,p_business)
             AND coalesce(e.completed_at,e.reserved_at)>=p_from

@@ -7,12 +7,21 @@ from uuid import uuid4
 
 import pytest
 from asm.foundation import Settings, create_app
+from m5_knowledge_search_fixtures import search_pg as search_pg
 from pydantic import SecretStr
 from sqlalchemy import text
 from test_auth_contract import OfflineDatabase
 from test_auth_postgres import auth as auth
 from test_auth_postgres import login
-from test_m10_owner_ai_usage_postgres import clear_seed_owner_ai_usage, seed_owner_ai_usage
+from test_m5_portfolio_runtime_postgres import portfolio_runtime_pg as portfolio_runtime_pg
+from test_m10_owner_ai_usage_postgres import (
+    clear_seed_owner_ai_usage,
+    counts,
+    ledger,
+    record_owner_usage_response_cases,
+    seed_owner_ai_usage,
+    usage_payload,
+)
 from test_tenancy_postgres import BA, BA2, BB, UA, A, B
 from test_tenancy_postgres import db as db
 from test_tenancy_postgres import seeded as seeded
@@ -179,6 +188,44 @@ async def test_owner_ai_usage_http_stored_counts_cost_and_period(auth):
     finally:
         async with auth.migrator.begin() as connection:
             await clear_seed_owner_ai_usage(connection, workspace=A, business=BA, seed=seed)
+
+
+@pytest.mark.integration
+async def test_owner_ai_usage_http_counts_responses_without_price(portfolio_runtime_pg, auth):
+    h = portfolio_runtime_pg
+    cases = await record_owner_usage_response_cases(h)
+    assert (await login(auth)).status_code == 200
+    baseline = await ledger(h)
+    provider_calls = dict(cases["provider_calls"])
+
+    separate = cases["case_periods"]
+    projections = (
+        (BA, cases["response_period"], counts(), counts(1, 1), counts(1, 1)),
+        (BA2, cases["period"], counts(), counts(pending=1, unverified=1), counts(unverified=1)),
+        (BA2, separate["disabled"], counts(), counts(unverified=1), counts()),
+        (BA2, separate["unknown"], counts(), counts(), counts(unverified=1)),
+        (BA2, separate["pending"], counts(), counts(pending=1), counts()),
+    )
+    expected = [
+        usage_payload(coverage, [], business=business) for business, _, *coverage in projections
+    ]
+    reads = []
+    for _ in range(2):
+        snapshot = []
+        for business, period, *_ in projections:
+            response = await auth.client.get(path(business=business), params=period)
+            assert response.status_code == 200
+            data = response.json()
+            assert {k: datetime.fromisoformat(v) for k, v in data.pop("period").items()} == {
+                k: datetime.fromisoformat(v) for k, v in period.items()
+            }
+            data.pop("generated_at")
+            snapshot.append(data)
+        reads.append(snapshot)
+    assert await ledger(h) == baseline
+    assert cases["provider_calls"] == provider_calls
+    assert reads[0] == reads[1]
+    assert reads[0] == expected
 
 
 @pytest.mark.integration

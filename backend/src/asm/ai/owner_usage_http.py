@@ -32,8 +32,8 @@ def install_owner_ai_usage(app: FastAPI, auth: AuthService, settings: AuthSettin
             "Completed observations and unverified attempts use their completion time. Unfinished "
             "attempts with a reservation use their reservation time. Both use [from, to). "
             "Dialogue coverage uses stored output, tool, refusal and truncation results. Vision "
-            "and embedding coverage uses stored success, provider request identifiers or "
-            "confirmed costs. Cost totals describe provider usage."
+            "and embedding coverage uses stored success, provider request identifiers, confirmed "
+            "costs or validated response token counts. Cost totals describe provider usage."
         ),
     )
     async def owner_ai_usage(

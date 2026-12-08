@@ -1,4 +1,4 @@
-"""Run U3 against isolated PostgreSQL 18.6 and the locked Chromium projects.
+"""Run U3 and M10.1C-R1 against PostgreSQL 18.6 and the locked Chromium projects.
 
 With TEST database/Storage settings and the Playwright browser installed:
     python tests/test_m10_owner_settings_overview_browser.py -q -s
@@ -43,6 +43,7 @@ else:
     from m9_owner_decision_wait_fixtures import process, ready_http
     from m10_owner_settings_overview_fixtures import effects, prepare_settings, published_settings
     from sqlalchemy import text
+    from test_auth_postgres import LOGIN
     from test_auth_postgres import auth as auth
     from test_m5_portfolio_runtime_postgres import db as db
     from test_m5_portfolio_runtime_postgres import portfolio_runtime_pg as portfolio_runtime_pg
@@ -52,6 +53,48 @@ else:
 
 __test__ = os.getenv("ASM_BROWSER_RUN_M101C") == "1"
 pytestmark = pytest.mark.integration
+
+
+async def run_owner_settings_browser(fixture, auth, project, tmp_path, test_title):
+    fixture_file, password = tmp_path / "settings.json", tmp_path / "password"
+    fixture_file.write_text(json.dumps(fixture), encoding="utf-8")
+    password.touch(mode=0o600)
+    password.write_text(auth.password.get_secret_value(), encoding="utf-8")
+    env = os.environ | {
+        "PYTHONPATH": os.pathsep.join(str(p) for p in (ROOT / "backend/src", ROOT, ROOT / "tests")),
+        "ASM_BROWSER_BASE_URL": "http://127.0.0.1:8080",
+        "ASM_BROWSER_M101C_FIXTURE": str(fixture_file),
+        "ASM_BROWSER_M101C_PYTHON": sys.executable,
+        "ASM_BROWSER_PASSWORD_FILE": str(password),
+    }
+    api = (
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "asm.foundation:create_app",
+        "--factory",
+        "--port",
+        "8000",
+    )
+    vite = ("node", "node_modules/vite/bin/vite.js")
+    script = (
+        "node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "m10-owner-settings-overview",
+        "--project",
+        project,
+        "--grep",
+        test_title,
+    )
+    log = tmp_path / "playwright.log"
+    async with process(api, cwd=ROOT, log=tmp_path / "api.log", env=env) as app:
+        await ready_http(app, "http://127.0.0.1:8000/health/ready")
+        async with process(vite, cwd=ROOT / "frontend", log=tmp_path / "vite.log", env=env) as web:
+            await ready_http(web, "http://127.0.0.1:8080/")
+            async with process(script, cwd=ROOT / "frontend", log=log, env=env) as browser:
+                assert await asyncio.wait_for(browser.wait(), 80) == 0, log.read_text()
+    print(log.read_text(), flush=True)
 
 
 @pytest.mark.parametrize("project", ["chromium-desktop", "chromium-narrow"])
@@ -76,47 +119,9 @@ async def test_u3_browser(portfolio_runtime_pg, auth, project, tmp_path):
             )
         await seed_dialogue_ai_usage(h, at=PERIOD_FROM + timedelta(seconds=1))
         fixture["period"] = {"from": PERIOD_FROM.isoformat(), "to": PERIOD_TO.isoformat()}
-    fixture_file, password = tmp_path / "settings.json", tmp_path / "password"
-    fixture_file.write_text(json.dumps(fixture), encoding="utf-8")
-    password.touch(mode=0o600)
-    password.write_text(auth.password.get_secret_value(), encoding="utf-8")
-    baseline_sources = {
-        "PYTHONPATH": os.pathsep.join(str(p) for p in (ROOT / "backend/src", ROOT, ROOT / "tests")),
-        "ASM_BROWSER_BASE_URL": "http://127.0.0.1:8080",
-        "ASM_BROWSER_M101C_FIXTURE": str(fixture_file),
-        "ASM_BROWSER_M101C_PYTHON": sys.executable,
-        "ASM_BROWSER_PASSWORD_FILE": str(password),
-    }
-    env = os.environ | baseline_sources
-    api = (
-        sys.executable,
-        "-m",
-        "uvicorn",
-        "asm.foundation:create_app",
-        "--factory",
-        "--port",
-        "8000",
-    )
-    vite = ("node", "node_modules/vite/bin/vite.js")
-    script = (
-        "node",
-        "node_modules/@playwright/test/cli.js",
-        "test",
-        "m10-owner-settings-overview",
-        "--project",
-        project,
-    )
-    log = tmp_path / "playwright.log"
     before = await effects(h)
     try:
-        async with process(api, cwd=ROOT, log=tmp_path / "api.log", env=env) as app:
-            await ready_http(app, "http://127.0.0.1:8000/health/ready")
-            async with process(
-                vite, cwd=ROOT / "frontend", log=tmp_path / "vite.log", env=env
-            ) as web:
-                await ready_http(web, "http://127.0.0.1:8080/")
-                async with process(script, cwd=ROOT / "frontend", log=log, env=env) as browser:
-                    assert await asyncio.wait_for(browser.wait(), 80) == 0, log.read_text()
+        await run_owner_settings_browser(fixture, auth, project, tmp_path, "U3 keeps")
     finally:
         if not baseline:
             async with h.migrator.begin() as c:
@@ -127,7 +132,6 @@ async def test_u3_browser(portfolio_runtime_pg, auth, project, tmp_path):
                 """),
                     {"ws": A, "actor": UA},
                 )
-    print(log.read_text(), flush=True)
     final = {"a": await published_settings(h, BA), "b": await published_settings(h, BA2)}
     assert final["a"]["minutes"] == 60 and final["a"]["release"] != initial["a"]["release"]
     assert int(final["a"]["version"]) == int(initial["a"]["version"]) + 1
@@ -150,3 +154,45 @@ async def test_u3_browser(portfolio_runtime_pg, auth, project, tmp_path):
         ),
         flush=True,
     )
+
+
+@pytest.mark.parametrize("project", ["chromium-desktop", "chromium-narrow"])
+async def test_r1_browser(portfolio_runtime_pg, auth, project, tmp_path):
+    if os.getenv("ASM_BROWSER_M101C_BASELINE") == "1":
+        pytest.skip("R1 uses the existing 0052 OWNER route")
+    from test_m10_owner_ai_usage_postgres import ledger, record_owner_usage_response_cases
+
+    h = portfolio_runtime_pg
+    cases = await record_owner_usage_response_cases(h)
+    fixture = {
+        "workspace": str(A),
+        "a": str(BA),
+        "b": cases["control_business"],
+        "login": LOGIN,
+        "period": cases["period"],
+    }
+    before = await effects(h)
+    facts_before = (await ledger(h))[:3]
+    provider_before = cases["provider_calls"].copy()
+    try:
+        await run_owner_settings_browser(fixture, auth, project, tmp_path, "R1 counts")
+    finally:
+        after = await effects(h)
+        provider_after = cases["provider_calls"]
+        assert after == before
+        assert (await ledger(h))[:3] == facts_before
+        assert provider_after == provider_before
+        print(
+            "R1 PostgreSQL",
+            json.dumps(
+                {
+                    "project": project,
+                    "facts": cases["facts"],
+                    "before": before,
+                    "after": after,
+                    "providerBefore": provider_before,
+                    "providerAfter": provider_after,
+                }
+            ),
+            flush=True,
+        )

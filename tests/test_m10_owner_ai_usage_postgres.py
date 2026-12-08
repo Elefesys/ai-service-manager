@@ -3,17 +3,27 @@
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from asm.ai.contracts import Cost, KnowledgeGatewayConfig, Usage
 from asm.ai.database import AIDatabase
 from asm.ai.runtime_contracts import CallCompletion
+from asm.ai.vision import VisionClient
+from asm.knowledge.embeddings import EmbeddingClient
 from asm.messaging.results import AIJobClaim
 from m5_knowledge_search_fixtures import db as db
+from m5_knowledge_search_fixtures import (
+    knowledge_command,
+    knowledge_state,
+    owner_unit,
+    wire_response,
+)
 from m5_knowledge_search_fixtures import search_pg as search_pg
 from m5_knowledge_search_fixtures import seeded as seeded
-from m5_portfolio_fixtures import vision_completion
+from m5_portfolio_fixtures import asset, call, session, vision_completion
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from test_m2_1_schema_postgres import _migrate
@@ -21,6 +31,10 @@ from test_m3_1_native_context_postgres import scalar
 from test_m4_agent import config
 from test_m4_delivery_postgres import application, enrollment, source_turn
 from test_m4_runtime_postgres import budget
+from test_m5_knowledge_search_embeddings import body as embedding_body
+from test_m5_portfolio_runtime_postgres import bridge
+from test_m5_vision_pixels import body as vision_body
+from test_m5_vision_pixels import pixel_input
 from test_tenancy_postgres import BA, BA2, BB, PROVIDER, UA, UB, A, B, raw_context
 
 pytestmark = pytest.mark.integration
@@ -28,6 +42,204 @@ PERIOD_FROM = datetime(2026, 1, 1, tzinfo=UTC)
 PERIOD_TO = datetime(2026, 1, 2, tzinfo=UTC)
 TICK = timedelta(microseconds=1)
 USAGE = "SELECT platform.owner_ai_usage(:business,:period_from,:period_to)"
+
+
+async def reserve_usage_vision(h, business):
+    owner = bridge(h)
+    uploaded, _ = await asset(owner, business=business)
+    reserved = await call(
+        owner,
+        "vision_owner_reserve",
+        [
+            business,
+            uploaded["asset_id"],
+            uploaded["version_id"],
+            await session(owner, business=business),
+        ],
+    )
+    assert reserved["status"] == "RESERVED"
+    return reserved
+
+
+async def complete_usage_vision(h, business, reserved, client):
+    aid, ticket = UUID(reserved["analysis_id"]), UUID(reserved["ticket"])
+    await call(bridge(h), "vision_authorize", [business, aid, ticket])
+    outcome = await client.complete(
+        pixel_input(), deadline=datetime.fromisoformat(reserved["deadline"])
+    )
+    async with h.kernel._transaction() as connection:
+        receipt = (
+            await connection.execute(
+                text("SELECT platform.vision_complete(:id,:ticket,CAST(:outcome AS jsonb))"),
+                {"id": aid, "ticket": ticket, "outcome": json.dumps(outcome)},
+            )
+        ).scalar_one()
+    assert receipt["state"] == outcome["kind"]
+
+
+async def reserve_usage_embedding(h, business, source_text):
+    saved = (
+        await knowledge_command(
+            h,
+            "KNOWLEDGE_SAVE",
+            {
+                "schema_version": 1,
+                "source_id": None,
+                "expected_source_version": "0",
+                "title": "M10.1C synthetic source",
+                "format": "TEXT",
+                "text": source_text,
+                "source_label": "Controlled owner source",
+                "author_label": None,
+                "service_id": None,
+                "category": None,
+                "claim_key": None,
+                "effective_from": None,
+                "effective_until": None,
+            },
+            business=business,
+        )
+    )["result"]
+    state = await knowledge_state(h, business=business)
+    source = next(s for s in state["sources"] if s["source_id"] == saved["source_id"])
+    await knowledge_command(
+        h,
+        "KNOWLEDGE_CONFIRM",
+        {
+            "schema_version": 1,
+            "source_id": source["source_id"],
+            "expected_source_version": source["source_version"],
+            "revision_id": source["head"]["revision_id"],
+            "canonical_sha256": source["head"]["canonical_sha256"],
+        },
+        business=business,
+    )
+    state = await knowledge_state(h, business=business)
+    built = await knowledge_command(
+        h,
+        "KNOWLEDGE_BUILD_CREATE",
+        {
+            "schema_version": 1,
+            "expected_sources_hash": state["sources_hash"],
+            "revision_ids": [source["head"]["revision_id"]],
+        },
+        business=business,
+    )
+    async with owner_unit(h) as unit:
+        reserved = (
+            await unit._execute(
+                "SELECT platform.knowledge_build_reserve(:b,:build,0)",
+                {"b": business, "build": UUID(built["result"]["build_id"])},
+            )
+        ).scalar_one()
+    assert reserved["status"] == "RESERVED"
+    return reserved
+
+
+async def complete_usage_embedding(h, reserved, client):
+    outcome = await client.complete(
+        reserved["wire"],
+        deadline=datetime.fromisoformat(reserved["deadline"]),
+        wire_sha256=reserved["wire_sha256"],
+    )
+    receipt = await h.kernel.complete_embedding(
+        UUID(reserved["call_id"]), UUID(reserved["ticket"]), outcome
+    )
+    assert receipt["state"] == outcome["kind"]
+
+
+async def record_owner_usage_response_cases(h):
+    """Record real completion states on a controlled transport for U3 and OWNER HTTP."""
+    provider_calls = dict.fromkeys(("vision", "embedding", "unknown", "disabled"), 0)
+
+    def transport(kind, body=None):
+        def send(request):
+            provider_calls[kind] += 1
+            assert provider_calls[kind] == 1 and request.method == "POST"
+            if body is None:
+                raise httpx.ReadTimeout("Controlled missing model response")
+            return wire_response(body)
+
+        return httpx.MockTransport(send)
+
+    vision_response = vision_body()
+    del vision_response["usage"]["cost"]
+    vision = await reserve_usage_vision(h, BA)
+    await complete_usage_vision(h, BA, vision, VisionClient(transport("vision", vision_response)))
+
+    embedding_response = embedding_body()
+    del embedding_response["usage"]["cost"]
+    embedding = await reserve_usage_embedding(h, BA, "Synthetic source with valid usage counters.")
+    await complete_usage_embedding(
+        h, embedding, EmbeddingClient(transport("embedding", embedding_response))
+    )
+
+    disabled = await reserve_usage_vision(h, BA2)
+    # A default-off client must return without even entering its transport layer.
+    with patch(
+        "asm.ai.vision._bounded_http", side_effect=AssertionError("Disabled transport")
+    ) as send:
+        await complete_usage_vision(h, BA2, disabled, VisionClient())
+        provider_calls["disabled"] = send.call_count
+        send.assert_not_called()
+
+    unknown = await reserve_usage_embedding(h, BA2, "Controlled timeout with no response.")
+    await complete_usage_embedding(h, unknown, EmbeddingClient(transport("unknown")))
+    pending = await reserve_usage_vision(h, BA2)
+
+    def period(start, end):
+        return {"from": start.isoformat(), "to": end.isoformat()}
+
+    facts, fact_at = {}, {}
+    cases = (
+        ("vision", BA, "vision_analyses", "completion", vision["analysis_id"]),
+        ("embedding", BA, "knowledge_embedding_calls", "outcome", embedding["call_id"]),
+        ("disabled", BA2, "vision_analyses", "completion", disabled["analysis_id"]),
+        ("unknown", BA2, "knowledge_embedding_calls", "outcome", unknown["call_id"]),
+        ("pending", BA2, "vision_analyses", "completion", pending["analysis_id"]),
+    )
+    for kind, business, table, data, identifier in cases:
+        fact = await scalar(
+            h,
+            f"""SELECT jsonb_build_object('id',id,'state',state,'request_id',{data}->'request_id',
+                'usage',{data}->'usage','cost',{data}->'cost','error_code',{data}->'error_code',
+                'at',coalesce(completed_at,reserved_at))
+            FROM platform.{table} WHERE (workspace_id,business_id,id)=(:ws,:business,:id)""",
+            ws=A,
+            business=business,
+            id=UUID(identifier),
+        )
+        assert fact["id"] == identifier
+        fact_at[kind] = datetime.fromisoformat(fact.pop("at")).astimezone(UTC)
+        facts[kind] = fact
+    for kind, state, code, tokens in (
+        ("vision", "ERROR", "COST_UNKNOWN", {"input_tokens": 100, "output_tokens": 50}),
+        ("embedding", "ERROR", "COST_LIMIT", {"prompt_tokens": 8, "total_tokens": 8}),
+        ("disabled", "ERROR", "DISABLED", {"input_tokens": None, "output_tokens": None}),
+        ("unknown", "UNKNOWN", "TIMEOUT", {}),
+        ("pending", "RESERVED", None, None),
+    ):
+        assert facts[kind] == {
+            "id": facts[kind]["id"],
+            "state": state,
+            "error_code": code,
+            "usage": tokens,
+            "request_id": None,
+            "cost": None
+            if kind == "pending"
+            else {"status": "UNKNOWN", "amount": None, "currency": "RUB"},
+        }
+    assert provider_calls == {"vision": 1, "embedding": 1, "unknown": 1, "disabled": 0}
+    start = min(fact_at.values()).replace(second=0, microsecond=0)
+    end = max(fact_at.values()).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    return {
+        "period": period(start, end),
+        "response_period": period(start, end),
+        "control_business": str(BA2),
+        "case_periods": {kind: period(at, at + TICK) for kind, at in fact_at.items()},
+        "facts": facts,
+        "provider_calls": provider_calls,
+    }
 
 
 async def seed_owner_ai_usage(connection, *, workspace, business, actor, start, end):
