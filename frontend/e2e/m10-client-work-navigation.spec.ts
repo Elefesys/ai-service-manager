@@ -68,6 +68,13 @@ async function readSelection(picker: Locator, count: number) {
   return {count, selected: await picker.inputValue()};
 }
 
+async function refreshWorkList(page: Page, history: Locator, conversation: string) {
+  const cards = page.waitForResponse(response => response.request().method() === 'GET'
+    && new URL(response.url()).pathname.endsWith(`/conversations/${conversation}/service-requests/cards`));
+  await history.getByRole('button', {name: 'Обновить карточку заявки', exact: true}).click();
+  expect((await cards).status()).toBe(200);
+}
+
 function watchNavigationWrites(page: Page) {
   const writes: string[] = [];
   page.on('request', request => {
@@ -112,7 +119,10 @@ for (const path of ['one-to-two', 'workspace-to-business'] as const) {
       first = f.approval.request_id;
       second = f.expiring.request_id;
       const history = await openDialogue(page, conversation);
-      workspaceBefore = {...await readSelection(history.getByLabel('Сохранённая заявка'), 2),
+      const picker = history.getByLabel('Сохранённая заявка');
+      await readSelection(picker, 2);
+      await refreshWorkList(page, history, conversation);
+      workspaceBefore = {...await readSelection(picker, 2),
         visible: await history.getByTestId('service-request-id').allTextContents()};
       await pick(page, f.business);
     }
@@ -128,6 +138,9 @@ for (const path of ['one-to-two', 'workspace-to-business'] as const) {
     expect(before.selected).toBe('');
     expect(visibleBefore).toEqual([]);
     if (workspaceBefore) expect(workspaceBefore).toEqual({count: 2, selected: '', visible: []});
+    await refreshWorkList(page, history, conversation);
+    expect(await readSelection(picker, 2)).toEqual(before);
+    await expect(card).toHaveCount(0);
     const chosen = path === 'one-to-two' ? second : first;
     await picker.selectOption(chosen);
     await expect(card).toHaveText(chosen);

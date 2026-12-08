@@ -550,7 +550,7 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
   {waiting&&!busy&&<button type="button" onClick={()=>void open(undefined,waiting)}>
    {waiting.acceptedId?'Открыть сохранённую заявку':waiting.operation==='create'?'Повторить создание заявки':'Повторить изменение заявки'}
   </button>}
-  {!locked&&(draft||error)&&<button type="button" className="secondary" onClick={()=>void open(draft?.request_id??selectedRequest.current)}>Обновить карточку заявки</button>}
+  {!locked&&(readable||error)&&<button type="button" className="secondary" onClick={()=>void open(draft?.request_id??selectedRequest.current)}>Обновить карточку заявки</button>}
   {(revisionFacts.length>0||hasComplexity&&revisionSources.length>0)&&data&&draft&&<fieldset aria-label="Уточнение заявки" disabled={locked||revisionNeedsRead} style={{minWidth:0}}>
    <label htmlFor={revisionFieldId}>Уточняемое сведение</label>
    <select id={revisionFieldId} value={revision?.field??''} onChange={event=>{

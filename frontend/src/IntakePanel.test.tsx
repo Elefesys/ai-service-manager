@@ -303,6 +303,23 @@ it('opens a single work without saving a choice and ignores the earlier storage 
  expect(read).not.toHaveBeenCalled();
 });
 
+it('keeps the request refresh available while no work is selected',async()=>{
+ const a=draft(),b={...draft(),request_id:message};
+ vi.spyOn(intakeApi,'summary').mockResolvedValue(intake());
+ const list=vi.mocked(intakeApi.drafts);
+ render(<IntakePanel session={session()} scope={scope} expired={vi.fn()}/>);
+ const refresh=await screen.findByRole('button',{name:'Обновить карточку заявки'});
+ list.mockResolvedValue([listItem(b),listItem(a)]);
+ await userEvent.click(refresh);
+ const picker=await screen.findByLabelText('Сохранённая заявка');
+ expect(picker).toHaveValue('');
+ expect(within(picker).getAllByRole('option')).toHaveLength(3);
+ await userEvent.click(await screen.findByRole('button',{name:'Обновить карточку заявки'}));
+ expect(list).toHaveBeenCalledTimes(3);
+ expect(screen.queryByTestId('service-request-id')).not.toBeInTheDocument();
+ expect(intakeApi.draft).not.toHaveBeenCalled();
+});
+
 it('opens a selected card with GET after reload, retaining the exact scope and revision',async()=>{
  const owner=session(),a=draft(),b={...draft(),request_id:'018f0000-0000-7000-8000-000000000011'};
  b.facts[0].value='swallow';
