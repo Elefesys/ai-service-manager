@@ -29,6 +29,7 @@ it('shows exact versioned terms and keeps a late delivery read out of another re
  vi.mocked(intakeApi.draft).mockImplementation(async (_scope,id)=>id===b.request_id?b:a);
  vi.mocked(intakeApi.drafts).mockResolvedValue([listItem(a),listItem(b)]);
  render(<IntakePanel session={session()} scope={scope} expired={vi.fn()}/>);
+ await userEvent.selectOptions(await screen.findByLabelText('Сохранённая заявка'),a.request_id);
  const panel=within(await screen.findByRole('region',{name:'Предложение клиенту'}));
  expect(await panel.findByText('Окно ответа в канале закрыто.')).toBeVisible();
  expect(panel.getByRole('status')).toHaveTextContent('Отправка удержана');
@@ -56,6 +57,7 @@ it('opens the exact reply from the selected work and cancels navigation when it 
   ...quoteDelivery(a,'SENT'),reply_notice:{outcome:'DECLINED',message_id:message},
  });
  render(<IntakePanel session={session()} scope={scope} expired={vi.fn()} openMessage={openMessage}/>);
+ await userEvent.selectOptions(await screen.findByLabelText('Сохранённая заявка'),a.request_id);
  await userEvent.click(await screen.findByRole('link',{name:'Ответ клиента'}));
  expect(openMessage).toHaveBeenCalledExactlyOnceWith(message,expect.any(AbortSignal));
  const signal=openMessage.mock.calls[0][1];
@@ -181,8 +183,8 @@ it('keeps owner comparisons scoped to the exact visible summary and hides delaye
 it('repeats the exact draft command after a lost response and opens and verifies the stored sources',async()=>{
  const value=draft(),owner=session();
  vi.spyOn(intakeApi,'summary').mockResolvedValue(intake());
- const read=vi.mocked(intakeApi.draft);
- read.mockResolvedValueOnce(null).mockResolvedValueOnce(value);
+ const read=vi.mocked(intakeApi.draft).mockResolvedValue(value);
+ vi.mocked(intakeApi.drafts).mockResolvedValueOnce([]).mockResolvedValue([listItem(value)]);
  const save=vi.spyOn(intakeApi,'saveDraft').mockRejectedValueOnce(new TypeError('connection lost')).mockResolvedValueOnce({request_id:value.request_id});
  render(<IntakePanel session={owner} scope={scope} expired={vi.fn()}/>);
  await userEvent.selectOptions(await screen.findByLabelText('Начало работы'),message);
@@ -207,7 +209,8 @@ it('keeps the beginning and chosen facts after clarification and creates with a 
  const summary=lateSize(),card=draft();
  summary.facts.unshift(...intake().facts);
  vi.spyOn(intakeApi,'summary').mockResolvedValue(summary);
- vi.mocked(intakeApi.draft).mockResolvedValueOnce(null).mockResolvedValueOnce(card);
+ vi.mocked(intakeApi.draft).mockResolvedValue(card);
+ vi.mocked(intakeApi.drafts).mockResolvedValueOnce([]).mockResolvedValue([listItem(card)]);
  const create=vi.spyOn(intakeApi,'saveDraft').mockRejectedValueOnce(new IntakeError(409,'NEEDS_CLARIFICATION'))
   .mockResolvedValueOnce({request_id:card.request_id});
  render(<IntakePanel session={session()} scope={scope} expired={vi.fn()}/>);
@@ -263,14 +266,41 @@ it('suppresses a delayed draft when the client context is replaced',async()=>{
  const owner=session(),value=draft();
  vi.spyOn(intakeApi,'summary').mockResolvedValue(intake());
  let finish!:(value:ReturnType<typeof draft>)=>void;
- const read=vi.mocked(intakeApi.draft);
- read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const list=vi.mocked(intakeApi.drafts).mockResolvedValueOnce([listItem(value)]).mockResolvedValue([]);
+ const read=vi.mocked(intakeApi.draft).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
  const view=render(<IntakePanel session={owner} scope={scope} expired={vi.fn()}/>);
- await waitFor(()=>expect(read).toHaveBeenCalledWith(scope,undefined,expect.any(AbortSignal)));
+ await waitFor(()=>expect(read).toHaveBeenCalledWith(scope,value.request_id,expect.any(AbortSignal)));
  view.rerender(<IntakePanel session={owner} scope={{...scope,client:value.request_id}} expired={vi.fn()}/>);
- finish(value);
- await waitFor(()=>expect(read).toHaveBeenCalledTimes(2));
+ await act(async()=>finish(value));
+ await waitFor(()=>expect(list).toHaveBeenCalledTimes(2));
+ expect(read.mock.calls[0][2]?.aborted).toBe(true);
+ expect(read).toHaveBeenCalledTimes(1);
  expect(screen.queryByTestId('service-request-id')).not.toBeInTheDocument();
+});
+
+it('opens a single work without saving a choice and ignores the earlier storage format',async()=>{
+ const owner=session(),a=draft(),b={...draft(),request_id:message};
+ vi.spyOn(intakeApi,'summary').mockResolvedValue(intake());
+ const list=vi.mocked(intakeApi.drafts).mockResolvedValue([listItem(a)]);
+ const read=vi.mocked(intakeApi.draft).mockResolvedValue(a);
+ const panel=<IntakePanel session={owner} scope={scope} expired={vi.fn()} workNavigation/>;
+ const initial=render(panel);
+ expect(await screen.findByTestId('service-request-id')).toHaveTextContent(a.request_id);
+ expect(sessionStorage).toHaveLength(0);
+ initial.unmount();
+
+ const previousScope=JSON.stringify([scope.workspace,scope.business,scope.conversation,scope.client,owner.user_account_id,owner.csrf_token]);
+ const previousKey=await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(`asm:draft-selection:v1:${previousScope}`));
+ sessionStorage.setItem(`asm:draft-selection:${Buffer.from(previousKey).toString('hex')}`,a.request_id);
+ list.mockResolvedValue([listItem(b),listItem(a)]);
+ read.mockClear();
+ render(panel);
+ const picker=await screen.findByLabelText('Сохранённая заявка');
+ await waitFor(()=>expect(picker).toBeEnabled());
+ expect(picker).toHaveValue('');
+ expect(within(picker).getAllByRole('option')).toHaveLength(3);
+ expect(screen.queryByTestId('service-request-id')).not.toBeInTheDocument();
+ expect(read).not.toHaveBeenCalled();
 });
 
 it('opens a selected card with GET after reload, retaining the exact scope and revision',async()=>{
@@ -298,7 +328,8 @@ it('opens a selected card with GET after reload, retaining the exact scope and r
  expect(screen.getByTestId('service-request-revision')).toHaveTextContent('1');
  reopened.rerender(panel({...owner,csrf_token:'next-session'}));
  expect(screen.queryByTestId('service-request-id')).not.toBeInTheDocument();
- expect(await screen.findByTestId('service-request-id')).toHaveTextContent(b.request_id);
+ expect(await screen.findByLabelText('Сохранённая заявка')).toHaveValue('');
+ expect(read).toHaveBeenCalledTimes(1);
  expect(create).not.toHaveBeenCalled();
  expect(revise).not.toHaveBeenCalled();
 });
@@ -320,6 +351,7 @@ it('hides the price during summary refresh and discards its read after selecting
  vi.mocked(intakeApi.drafts).mockResolvedValue([listItem(a),listItem(b)]);
  vi.mocked(intakeApi.draft).mockImplementation(async (_scope,id)=>id===b.request_id?b:a);
  render(<IntakePanel session={session()} scope={scope} expired={vi.fn()}/>);
+ await userEvent.selectOptions(await screen.findByLabelText('Сохранённая заявка'),a.request_id);
  expect(await screen.findByText('3 500 ₽')).toBeVisible();
  await userEvent.click(screen.getByRole('button',{name:'Обновить сводку'}));
  await waitFor(()=>expect(priceRead).toHaveBeenCalledTimes(2));
@@ -366,6 +398,7 @@ it('shows archive provenance and exposes minutes only from a current explicitly 
  const owner=session(),card=draft(),value=assessment();
  vi.spyOn(intakeApi,'summary').mockResolvedValue(intake());
  vi.mocked(intakeApi.draft).mockResolvedValue(card);
+ vi.mocked(intakeApi.drafts).mockResolvedValue([listItem(card)]);
  vi.mocked(intakeApi.assessment).mockResolvedValue({...value,current:false});
  const evaluate=vi.spyOn(intakeApi,'assess').mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(value);
  render(<IntakePanel session={owner} scope={scope} expired={vi.fn()}/>);
@@ -396,6 +429,7 @@ it('does not display delayed minutes from another selected request in the same c
  });
  render(<IntakePanel session={session()} scope={scope} expired={vi.fn()}/>);
  const picker=await screen.findByLabelText('Сохранённая заявка');
+ await userEvent.selectOptions(picker,a.request_id);
  await waitFor(()=>expect(intakeApi.assessment).toHaveBeenCalledWith(scope,a.request_id,expect.any(AbortSignal)));
  await userEvent.selectOptions(picker,b.request_id);
  const panel=within(await screen.findByRole('region',{name:'Оценка заявки'}));

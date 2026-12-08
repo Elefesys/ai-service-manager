@@ -1,9 +1,11 @@
 import {execFile} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {promisify} from 'node:util';
-import {expect, test, type Page} from '@playwright/test';
+import {expect, test, type Locator, type Page} from '@playwright/test';
 import type {ApprovalCard} from '../src/escalation-api';
+import type {DraftCommand} from '../src/intake-api';
 
 type Work = {
   client_id: string; conversation_id: string; request_id: string; quote_id: string;
@@ -14,6 +16,7 @@ type Fixture = {
   foreignWorkspace: string; foreignBusiness: string; date: string; workLabel: string;
   a: Work & {appointment: string}; b: Work & {hold: string; deadline: string; paymentPath: string};
   review: string; unbound: string; receipt: string; approval: ApprovalCard; expiring: ApprovalCard;
+  growing: {conversation_id: string; first: string; path: string; second: DraftCommand};
   escalation: {id: string; conversation_id: string; client_id: string};
 };
 
@@ -51,6 +54,96 @@ function attention(page: Page) {
   return page.getByRole('region', {name: 'Требует внимания', exact: true});
 }
 
+async function openDialogue(page: Page, conversation: string) {
+  const dialogs = page.getByRole('region', {name: 'Диалоги', exact: true});
+  await dialogs.getByTestId(`conversation-${conversation}`).click();
+  const history = page.getByRole('region', {name: 'История сообщений', exact: true});
+  await expect(history).toHaveAttribute('id', `conversation-${conversation}`);
+  return history;
+}
+
+async function readSelection(picker: Locator, count: number) {
+  await expect(picker.locator('option')).toHaveCount(count + 1);
+  await expect(picker).toBeEnabled();
+  return {count, selected: await picker.inputValue()};
+}
+
+function watchNavigationWrites(page: Page) {
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/v1/workspaces/') && request.method() !== 'GET') writes.push(request.method());
+  });
+  return writes;
+}
+
+for (const path of ['one-to-two', 'workspace-to-business'] as const) {
+  test(`U2 R1 @narrow requires an explicit work choice on ${path}`, async ({page}) => {
+    test.skip(!fixturePath || !passwordPath, 'Requires the isolated PostgreSQL U2 fixture');
+    const f = fixture();
+    const writes = watchNavigationWrites(page);
+    await signIn(page, f);
+    const {conversation_id: conversation} = path === 'one-to-two' ? f.growing : f.approval;
+    let first: string;
+    let second: string;
+    let workspaceBefore: {count: number; selected: string; visible: string[]} | undefined;
+
+    if (path === 'one-to-two') {
+      await pick(page, f.business);
+      const history = await openDialogue(page, conversation);
+      const picker = history.getByLabel('Сохранённая заявка');
+      first = f.growing.first;
+      expect(await readSelection(picker, 1)).toEqual({count: 1, selected: first});
+      await expect(history.getByTestId('service-request-id')).toHaveText(first);
+
+      // Simulate the other owner action separately from all page navigation.
+      const session = await page.request.get('/api/v1/auth/session');
+      expect(session.status()).toBe(200);
+      const {csrf_token: csrf} = await session.json() as {csrf_token: string};
+      const created = await page.request.post(f.growing.path, {
+        headers: {'Origin': new URL(page.url()).origin, 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID()},
+        data: f.growing.second,
+      });
+      expect(created.status()).toBe(200);
+      second = (await created.json() as {request_id: string}).request_id;
+      await page.reload();
+      await pick(page, f.business);
+      await openDialogue(page, conversation);
+    } else {
+      first = f.approval.request_id;
+      second = f.expiring.request_id;
+      const history = await openDialogue(page, conversation);
+      workspaceBefore = {...await readSelection(history.getByLabel('Сохранённая заявка'), 2),
+        visible: await history.getByTestId('service-request-id').allTextContents()};
+      await pick(page, f.business);
+    }
+
+    const history = page.getByRole('region', {name: 'История сообщений', exact: true});
+    const picker = history.getByRole('region', {name: 'Работы клиента', exact: true}).getByLabel('Сохранённая заявка');
+    const card = history.getByTestId('service-request-id');
+    const before = await readSelection(picker, 2);
+    const visibleBefore = await card.allTextContents();
+    console.log('R1 before pick', JSON.stringify({path, viewport: page.viewportSize(), first, second, before, visibleBefore}));
+    expect(await picker.locator('option:not([disabled])').evaluateAll(options =>
+      options.map(option => (option as HTMLOptionElement).value).sort())).toEqual([first, second].sort());
+    expect(before.selected).toBe('');
+    expect(visibleBefore).toEqual([]);
+    if (workspaceBefore) expect(workspaceBefore).toEqual({count: 2, selected: '', visible: []});
+    const chosen = path === 'one-to-two' ? second : first;
+    await picker.selectOption(chosen);
+    await expect(card).toHaveText(chosen);
+    const opened = await card.textContent();
+
+    await page.reload();
+    await pick(page, f.business);
+    await openDialogue(page, conversation);
+    await expect(picker).toHaveValue(chosen);
+    await expect(card).toHaveText(chosen);
+    expect(writes).toEqual([]);
+    console.log('R1 result', JSON.stringify({path, viewport: page.viewportSize(), first, second, workspaceBefore, before, opened,
+      reloaded: await card.textContent(), pageWrites: writes.length}));
+  });
+}
+
 async function waitForDelayedRead(page: Page, path: string) {
   let release!: () => void;
   let captured!: (status: number) => void;
@@ -83,10 +176,7 @@ test('U2 @narrow reads the original client, work, visit, payment and decision ta
   expect(viewport).toEqual(info.project.name === 'chromium-narrow' ? {width:393, height:727} : {width:1280, height:720});
   expect(f.a.client_id).not.toBe(f.b.client_id);
   const root = `/api/v1/workspaces/${f.workspace}`;
-  const writes: string[] = [];
-  page.on('request', request => {
-    if (new URL(request.url()).pathname.startsWith('/api/v1/workspaces/') && request.method() !== 'GET') writes.push(request.method());
-  });
+  const writes = watchNavigationWrites(page);
   await signIn(page, f);
   const queue = await pick(page, f.business);
   const calendar = page.getByRole('region', {name: 'Календарь мастера'});

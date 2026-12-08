@@ -107,8 +107,22 @@ async def test_u2_browser(scheduling_pg, auth, payment_webhook, project, tmp_pat
             async with process(vite, cwd=ROOT / "frontend", log=tmp_path / "vite.log") as web:
                 await ready_http(web, "http://127.0.0.1:8080/")
                 await chromium(tmp_path, project, "reads the original", environment)
+                assert await counters(scheduling_pg, scenario.provider, scenario.worker) == before
+                await chromium(tmp_path, project, "requires an explicit", environment)
                 reviewed = await counters(scheduling_pg, scenario.provider, scenario.worker)
                 assert reviewed == before
+                print(
+                    "R1 PostgreSQL",
+                    json.dumps(
+                        {
+                            "project": project,
+                            "navigationEffects": {
+                                key: reviewed[key] - before[key] for key in before
+                            },
+                        }
+                    ),
+                    flush=True,
+                )
                 await chromium(tmp_path, project, "decides once", environment)
 
         approval = UUID(scenario.fixture["approval"]["approval_id"])

@@ -16,8 +16,11 @@ from m9_3_reminder_route_fixtures import shop
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_auth_postgres import LOGIN
-from test_m3_1_native_context_postgres import scalar
-from test_m5_intake_postgres import application
+from test_m3_1_native_context_postgres import claim_job, scalar
+from test_m5_intake_postgres import application, next_turn, summary
+from test_m6_pricing_postgres import draft_for_size
+from test_m6_service_requests_api_postgres import route
+from test_m6_service_requests_postgres import create_body
 from test_m7_scheduling_holds_postgres import offer, owner_get
 from test_m7_scheduling_owner_day_postgres import conflicts_route, day_route, shorten_hold_fixture
 from test_m7_scheduling_reschedule_postgres import initial_appointment, owner_booking
@@ -49,6 +52,26 @@ def browser_work(work):
         "bookingPath": work.booking_url(),
         "quotePath": work.url + "/quote",
         "quoteCode": work.agreement["quote"]["code"],
+    }
+
+
+async def growing_work(h, auth, token):
+    conversation, dialogue, model, delivery, first = await draft_for_size(h, auth, token, "20 mm")
+    await dialogue.execute(await claim_job(h, delivery["send_job_id"]))
+    model.values = {
+        "idea": "bird",
+        "placement": "shoulder",
+        "approximate_size": "21 mm",
+        "style": "linework",
+    }
+    model.switch = True
+    _, delivery = await next_turn(h, dialogue, "Separate bird shoulder, 21 mm, linework")
+    await dialogue.execute(await claim_job(h, delivery["send_job_id"]))
+    return {
+        "conversation_id": str(conversation),
+        "first": first,
+        "path": route(conversation),
+        "second": create_body(await summary(h, conversation)),
     }
 
 
@@ -105,6 +128,7 @@ async def client_work(h, auth, payment_webhook):
         (original_hold,) = (await owner_get(auth, conflicts_route(hold_id=hold.hold_id)))["entries"]
         assert original_hold["work_label"] == entry["work_label"]
         _, _, approval, expiring, *_ = await prepare_works(h, auth, enable=False, token=token)
+        growing = await growing_work(h, auth, token)
         _, _, _, _, handoff = await application(h, {"idea": "flower"}, category="COVER_UP")
         escalation = await owner_get(
             auth,
@@ -133,6 +157,7 @@ async def client_work(h, auth, payment_webhook):
             "receipt": receipt["id"],
             "approval": approval,
             "expiring": expiring,
+            "growing": growing,
             "escalation": {
                 "id": escalation["escalation_id"],
                 "conversation_id": escalation["conversation_id"],
