@@ -144,7 +144,7 @@ export function BillingPanel({ session, workspace, recover, expired, accessDenie
   const detached = pending && (!matching || !owner || view.denied);
   return <>
     {detached && <section className="panel alert" aria-label="Незавершённое сохранение"><p role="status">{pending.phase === 'confirmed' ? 'Команда в прежнем контексте подтверждена; текущее состояние недоступно. Повторной записи не будет.' : 'В прежнем контексте осталось сохранение с неподтверждённым результатом. Оно не будет перенесено или повторено в этом контексте.'}</p><button className="secondary" onClick={discard}>Завершить прежнее намерение без повтора</button></section>}
-    {owner && (view.denied ? <section className="panel alert" role="alert"><h2>Нет доступа к данным владельца</h2><p>Защищённые данные скрыты.</p><button onClick={recover}>Проверить доступ заново</button></section> : <section className="panel billing" aria-label="Панель владельца">
+    {owner && (view.denied ? <section className="panel alert" role="alert"><h2>Нет доступа к данным владельца</h2><p>Защищённые данные скрыты.</p><button onClick={recover}>Проверить доступ заново</button></section> : <section className="panel billing" id="owner-billing" tabIndex={-1} aria-label="Панель владельца">
       <div className="billing-heading"><div><span className="kicker">OWNER · LOCAL / TEST</span><h2>Подписка и возможности</h2></div><button className="secondary" disabled={view.readBusy || pending?.phase === 'sending'} onClick={() => { if (!readInFlight.current) void read(!!pending); }}>Обновить подписку</button></div>
       {view.readBusy && <p role="status">Загружаем подписку…</p>}
       {view.readError && <p role="alert">{view.readError}</p>}

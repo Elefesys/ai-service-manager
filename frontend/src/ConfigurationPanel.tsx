@@ -1,12 +1,14 @@
-import { FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Business, Session } from './api';
 import { ActiveProjection, Bundle, CommandBody, ConfigurationError, DraftState, FAQ, Operation, Preview, Rule, Service, ValidationIssue, configurationApi, validateCommand, KnowledgeState, KnowledgeOperation, KnowledgeBody, KnowledgeSource, SourceInput, SourceRevision, knowledgeApi, validateKnowledgeCommand } from './configuration-api';
 import { priceAmount, priceExample } from './configuration-api';
 import type { DurationPolicy, PricePolicy, SizeDurationRule, SizePriceFormula } from './configuration-api';
 import { PortfolioPanel } from './PortfolioPanel';
 import { OwnerState, PublishPortfolio, portfolioApi } from './portfolio-api';
+import type { PublishedSettings } from './OwnerSettingsOverview';
 
-type Props = { session: Session | null; workspace: string; business: Business | null; recover: () => void; expired: () => void; accessDenied?: () => void };
+type OverviewSettings = { published: PublishedSettings | null; loadingSettings: boolean; refreshSettings: () => void; openSources?: () => void };
+type Props = { session: Session | null; workspace: string; business: Business | null; recover: () => void; expired: () => void; accessDenied?: () => void; renderOverview?: (view: OverviewSettings) => ReactNode };
 type Intent = {scope:string;actor:string;key:string;phase:'sending'|'uncertain'|'confirmed'} & ({kind:'configuration';operation:Operation;body:CommandBody}|{kind:'knowledge';operation:KnowledgeOperation;body:KnowledgeBody;source?:string}|{kind:'portfolio';operation:'PORTFOLIO_PUBLISH';body:PublishPortfolio});
 type View = { scope: string; session: Session | null; draft: DraftState | null; active: ActiveProjection | null; preview: Preview | null; knowledge: KnowledgeState | null; portfolio: OwnerState | null; busy: boolean; error: string; notice: string; denied: boolean };
 type Release = { id: string; version: string; activation: string };
@@ -17,7 +19,7 @@ const newService = (): Service => ({ id: newId('service'), name: '', description
 const errors: Record<string, string> = { PORTFOLIO_BUILD_REQUIRED:'К настройкам подключено портфолио. Опубликуйте настройки, источники и работы совместно в разделе портфолио.', CSRF_REJECTED: 'Защита сессии изменилась. Проверьте сессию перед новой командой.', ORIGIN_DENIED: 'Сервер отклонил источник запроса.', STALE_STATE: 'Конфликт версии. Загрузите актуальное состояние и проверьте свой черновик перед новым сохранением.', IDEMPOTENCY_KEY_CONFLICT: 'Конфликт ключа команды. Проверьте актуальное состояние перед новой командой.', VALIDATION_FAILED: 'Публикация отклонена: в черновике есть ошибки. Обновите предпросмотр.', VERSION_EXHAUSTED: 'Достигнут предел версии. Новая команда недоступна.', KNOWLEDGE_BUILD_REQUIRED: 'К настройкам подключён набор источников. Выберите его и опубликуйте настройки совместно с ним.', ROLLBACK_NOT_ALLOWED: 'Этот откат недопустим: удалённые или изменённые сведения нельзя восстановить старой публикацией.', BODY_TOO_LARGE: 'Набор слишком большой. Сократите описания, FAQ или число элементов.', INVALID_INPUT: 'Проверьте значения и ссылки в форме.', INVALID_REQUEST: 'Проверьте значения в форме.', RATE_LIMITED: 'Слишком много запросов. Повторите позже.' };
 const errorText = (e: unknown) => e instanceof ConfigurationError && errors[e.code] ? errors[e.code] : 'Не удалось получить подтверждение сервера.';
 
-export function ConfigurationPanel({ session, workspace, business, recover, expired, accessDenied }: Props) {
+export function ConfigurationPanel({ session, workspace, business, recover, expired, accessDenied, renderOverview }: Props) {
   const permitted = !!session && !!business && business.workspace_id === workspace && session.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
   const scope = permitted ? `${session!.user_account_id}:${workspace}:${business!.id}` : '';
   const current = useRef({ session, workspace, business: business?.id, scope });
@@ -29,6 +31,7 @@ export function ConfigurationPanel({ session, workspace, business, recover, expi
   const [portfolioBusy,setPortfolioBusy]=useState(false);
   const [, redraw] = useState(0);
   const generation = useRef(0), mounted = useRef(true), controllers = useRef(new Set<AbortController>());
+  const knowledgeEditor = useRef<HTMLElement>(null);
   // Command intent survives a session recheck; it is never placed in browser storage.
   const intents = useRef(new Map<string, Intent>()), releases = useRef(new Map<string, Release[]>());
   const visible = view.scope === scope && view.session === session;
@@ -175,7 +178,14 @@ export function ConfigurationPanel({ session, workspace, business, recover, expi
   const ruleAt = (i: number, update: Partial<Rule>) => change({ rules: form.rules.map((r,j) => i===j ? { ...r, ...update } : r) });
   const faqAt = (i: number, update: Partial<FAQ>) => change({ faqs: form.faqs.map((f,j) => i===j ? { ...f, ...update } : f) });
   if (!permitted) return null;
-  return <section className="panel configuration" aria-label="Настройки бизнеса">
+  return <>
+    {renderOverview?.({
+      published: portfolioLoaded ? { active: view.active!, knowledge: view.knowledge!, portfolio: view.portfolio! } : null,
+      loadingSettings: !visible || view.busy,
+      refreshSettings: () => { if (!attached && !portfolioBusy) void load(dirty || sourceDirty); },
+      openSources: locked ? undefined : () => { openSources(); knowledgeEditor.current?.focus(); },
+    })}
+    <section className="panel configuration" id="owner-configuration" tabIndex={-1} aria-label="Настройки бизнеса">
     <div className="billing-heading"><div><span className="kicker">УСЛУГИ И ЗНАНИЯ</span><h2>Настройки: {business!.name}</h2><p>Опубликуйте подтверждённые сведения, которыми AI сможет пользоваться в разговоре.</p></div><button className="secondary" disabled={attached||(visible&&view.busy)} onClick={()=>void load(dirty)}>Обновить настройки</button></div>
     {(!visible||view.busy)&&<p role="status">Загружаем настройки…</p>}{visible&&view.error&&<p role="alert" className="error">{view.error}</p>}{visible&&view.denied&&<button onClick={recover}>Проверить доступ к настройкам</button>}{visible&&view.error===errors.CSRF_REJECTED&&<button onClick={recover}>Проверить сессию настроек</button>}
     {loaded&&<>
@@ -199,7 +209,7 @@ export function ConfigurationPanel({ session, workspace, business, recover, expi
       <section aria-label="Откат публикации"><h3>Откат</h3><p>Можно выбрать прежнюю публикацию, просмотренную в этой сессии страницы. Сервер проверит допустимость; активация всегда будет новой.</p><label>Предыдущая публикация<select value={rollback} disabled={locked||knownReleases.length===0} onChange={e=>setRollback(e.target.value)}><option value="">Выберите публикацию</option>{knownReleases.map(r=><option key={r.id} value={r.id}>Из черновика {r.version} · активация {r.activation}</option>)}</select></label><button className="secondary" disabled={locked||!knownReleases.some(r=>r.id===rollback)} onClick={()=>start('ROLLBACK')}>Откатить публикацию</button></section>
     </>}
 
-    {loaded&&<section aria-label="Источники для поиска" className="knowledge-sources">
+    {loaded&&<section ref={knowledgeEditor} tabIndex={-1} aria-label="Источники для поиска" className="knowledge-sources">
       <h3>Источники для поиска</h3><p>Подготовьте небольшой текст, проверьте его и подтвердите перед публикацией.</p>
       <button className="secondary" disabled={locked} onClick={openSources}>Посмотреть источники</button>
       {showSources&&!knowledgeLoaded&&<p role="status">Источники пока не загружены.</p>}
@@ -257,7 +267,8 @@ export function ConfigurationPanel({ session, workspace, business, recover, expi
     </section>}
     <PortfolioPanel session={session} workspace={workspace} business={business} data={visible?view.portfolio:null} draft={visible?view.draft:null} knowledge={visible?view.knowledge:null} valid={!!view.preview?.validation.valid} configurationDirty={dirty||sourceDirty} locked={!visible||view.busy||attached||view.denied} reload={()=>load(dirty||sourceDirty)} busyChanged={setPortfolioBusy} recover={recover} expired={expired} accessDenied={accessDenied}/>
     {visible&&view.notice&&<p role="status">{view.notice}</p>}{attached&&pending&&<div className="notice" aria-live="polite">{pending.phase==='sending'?<p>Выполняем команду. Повторный submit заблокирован.</p>:pending.phase==='confirmed'?<><p>Команда подтверждена. Нужно повторить только чтение состояния.</p><button onClick={()=>void load(false,true)}>Повторить чтение настроек</button></>:<><p>Результат команды неизвестен. Повтор использует исходные ключ и содержимое.</p><button onClick={recover}>Проверить сессию для команды</button><button onClick={()=>void send(pending)}>Повторить исходную команду</button></>}</div>}
-  </section>;
+    </section>
+  </>;
 }
 function PriceSettings({index,policy,change}:{index:number;policy:PricePolicy;change:(policy:PricePolicy)=>void}){
   const modeId=useId();
@@ -336,7 +347,14 @@ function PublishedPrice({policy}:{policy:PricePolicy}){
   </>;
   return <>{policyLabel[policy.mode]??policy.mode} · {policy.amount_minor===null?'неизвестна':`${policy.amount_minor/100} ₽`}{policy.formula_note?` · ${policy.formula_note}`:''}</>;
 }
-function BundleView({bundle}:{bundle:Bundle}){return <div className="configuration-facts"><p>Стиль: {({NEUTRAL:'Нейтральный',WARM:'Тёплый',CONCISE:'Краткий'} as Record<string,string>)[bundle.communication_style]??bundle.communication_style}</p><h4>Услуги</h4>{bundle.services.map((s,i)=><article key={i}><h5>{s.name} · {s.active?'Активна':'Неактивна'}</h5><p>{s.description}</p><ul><li>Цена: <PublishedPrice policy={s.price}/></li><li>Длительность: {s.duration.size_rule?<SizeRuleSummary rule={s.duration.size_rule}/>:<>{policyLabel[s.duration.mode]??s.duration.mode} · {s.duration.minutes===null?'неизвестна':`${s.duration.minutes} мин`}</>}{s.duration.rule_note?` · ${s.duration.rule_note}`:''}</li><li>Предоплата: {policyLabel[s.deposit.mode]??s.deposit.mode} · сумма {s.deposit.amount_minor===null?'неизвестна':`${s.deposit.amount_minor/100} ₽`} · процент {s.deposit.percent??'неизвестен'}</li></ul>{s.intake_fields.length>0&&<p>Уточнить: {s.intake_fields.map(f=>`${f.label}${f.required?' (обязательно)':''}`).join('; ')}</p>}</article>)}<h4>Правила</h4><ul>{bundle.rules.map((r,i)=><li key={i}>{ruleLabel(r,bundle)}</li>)}</ul><h4>FAQ</h4>{bundle.faqs.map((f,i)=><article key={i}><strong>{f.question}</strong><p className="message-text">{f.answer}</p><p className="muted">Источник: {f.source||'не указан'} · {f.confirmed?'подтверждено владельцем':'не подтверждено'}</p></article>)}</div>;}
+export function PublishedDuration({ policy }: { policy: DurationPolicy }) {
+  return <>{policy.size_rule ? <SizeRuleSummary rule={policy.size_rule}/>
+    : <>{policyLabel[policy.mode] ?? policy.mode} · {policy.minutes === null ? 'неизвестна' : `${policy.minutes} мин`}</>}
+    {policy.rule_note && ` · ${policy.rule_note}`}
+  </>;
+}
+
+function BundleView({bundle}:{bundle:Bundle}){return <div className="configuration-facts"><p>Стиль: {({NEUTRAL:'Нейтральный',WARM:'Тёплый',CONCISE:'Краткий'} as Record<string,string>)[bundle.communication_style]??bundle.communication_style}</p><h4>Услуги</h4>{bundle.services.map((s,i)=><article key={i}><h5>{s.name} · {s.active?'Активна':'Неактивна'}</h5><p>{s.description}</p><ul><li>Цена: <PublishedPrice policy={s.price}/></li><li>Длительность: <PublishedDuration policy={s.duration}/></li><li>Предоплата: {policyLabel[s.deposit.mode]??s.deposit.mode} · сумма {s.deposit.amount_minor===null?'неизвестна':`${s.deposit.amount_minor/100} ₽`} · процент {s.deposit.percent??'неизвестен'}</li></ul>{s.intake_fields.length>0&&<p>Уточнить: {s.intake_fields.map(f=>`${f.label}${f.required?' (обязательно)':''}`).join('; ')}</p>}</article>)}<h4>Правила</h4><ul>{bundle.rules.map((r,i)=><li key={i}>{ruleLabel(r,bundle)}</li>)}</ul><h4>FAQ</h4>{bundle.faqs.map((f,i)=><article key={i}><strong>{f.question}</strong><p className="message-text">{f.answer}</p><p className="muted">Источник: {f.source||'не указан'} · {f.confirmed?'подтверждено владельцем':'не подтверждено'}</p></article>)}</div>;}
 
 const policyLabel:Record<string,string>={FIXED:'Задано владельцем',CONFIGURED_FORMULA:'Формула владельца',OWNER_QUOTE:'Решение владельца',CONFIGURED_RULE:'Правило владельца',OWNER_DEFINED:'Решение владельца',NONE:'Без предоплаты',FIXED_DEPOSIT:'Фиксированная сумма',PERCENT_DEPOSIT:'Процент',FULL_PREPAYMENT:'Полная предоплата'};
 const ruleNames:Record<string,string>={MIN_AGE:'Минимальный возраст',OWNER_HANDOFF:'Решение владельца',MAX_SIZE_MM:'Максимальный размер'};

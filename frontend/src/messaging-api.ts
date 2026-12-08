@@ -1,6 +1,10 @@
 // Strict consumer of the accepted OpenAPI / messaging.http_models contract.
 // Auth/Business and billing parsers deliberately keep their existing boundaries.
 export type Connection = { connection_id: string; business_id: string; provider: 'CONTROLLED' | 'TELEGRAM'; state: 'AVAILABLE' | 'DISABLED' | 'RIGHTS_MISSING' | 'UNVERIFIED' | 'UNAVAILABLE'; observed_at: string | null; created_at: string; version: string };
+export const connectionState: Record<Connection['state'], string> = {
+  AVAILABLE: 'Доступно по наблюдению', DISABLED: 'Подключение отключено', RIGHTS_MISSING: 'Недостаточно прав',
+  UNVERIFIED: 'Требует проверки', UNAVAILABLE: 'Последняя проверка не удалась',
+};
 export type Conversation = { conversation_id: string; connection_id: string; business_id: string; client_id: string; created_at: string; version: string; reply_window_expires_at: string | null };
 export type FileError = 'INVALID_INPUT' | 'DEPENDENCY_TIMEOUT' | 'DEPENDENCY_UNAVAILABLE' | 'RETRY_EXHAUSTED';
 export type DeliveryError = FileError | 'NOT_ALLOWED' | 'UNKNOWN_EXTERNAL_RESULT';

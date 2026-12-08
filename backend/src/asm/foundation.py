@@ -55,9 +55,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0051"
-NATIVE_CONTEXT_PROFILE_SHA256 = "53c084d7c25612636907f5b394fca1f24131a0b06dfeef53fb46301dd51c0c0d"
-NATIVE_PROFILE_BODY_SHA256 = "6abab279bda10e508936b814312631d6886a55abbe02583fa92ef68ea6b3418e"
+DATABASE_SCHEMA_REVISION = "0052"
+NATIVE_CONTEXT_PROFILE_SHA256 = "3cffbc1cb38d51f36db354aca860144444b8166a76d1430e767a22c3d34b682f"
+NATIVE_PROFILE_BODY_SHA256 = "3adf5259d7dce9a6af3da1434b59ae81d929171516d541a009f8833c04473c21"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -94,7 +94,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.owner_reminder_task_expiry_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.owner_ai_usage_schema_profile()')
             """)
             )
         )
@@ -283,6 +283,7 @@ def create_app(
     portfolio_vision: "VisionClient | None" = None,
     portfolio_embeddings: "EmbeddingClient | None" = None,
 ) -> FastAPI:
+    from asm.ai.owner_usage_http import install_owner_ai_usage
     from asm.client_payments.http import install_client_payments
     from asm.client_payments.webhook import install_payment_webhook
     from asm.configuration.http import install_configuration
@@ -376,6 +377,7 @@ def create_app(
     install_auth(app, auth, config)
     install_billing(app, auth, config)
     install_configuration(app, auth, config)
+    install_owner_ai_usage(app, auth, config)
     install_intake(app, auth, config)
     install_service_requests(app, auth, config)
     install_scheduling(app, auth, config)

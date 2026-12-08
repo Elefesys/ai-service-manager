@@ -132,14 +132,15 @@ async function request<T>(workspace: string, path: string, parser: (value: unkno
     const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace)}/${path}`, { ...init, credentials: 'include', cache: 'no-store', signal: c.signal });
     let value: unknown;
     try { value = await response.json(); } catch { return invalid(); }
-    if (response.status !== 200) throw parseBillingError(value, response.status, path === 'billing');
+    if (response.status !== 200) throw parseBillingError(value, response.status, path.split('?', 1)[0] === 'billing');
     return parser(value);
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 export const billingApi = {
-  async read(workspace: string, signal?: AbortSignal) {
-    const result = await request(workspace, 'billing', parseBilling, {}, signal);
+  async read(workspace: string, signal?: AbortSignal, view: 'default' | 'plan' = 'default') {
+    const result = await request(workspace, view === 'plan' ? 'billing?include_product=true' : 'billing', parseBilling, {}, signal);
     if (result.workspace_id !== workspace) invalid();
+    if (view === 'plan' && (result.decisions.length !== 1 || result.decisions[0].key !== 'messaging.manual_send')) invalid();
     return result;
   },
   async save(workspace: string, body: ContactBody, key: string, csrf: string, signal?: AbortSignal) {
