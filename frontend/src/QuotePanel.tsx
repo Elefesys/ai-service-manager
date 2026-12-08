@@ -51,7 +51,7 @@ type CalendarAgreement = CalendarAvailability & {
 };
 type Props={
  scope:IntakeScope;draft:ServiceRequestDraft;refresh:string;csrf:string;
- approvalChange:ApprovalSelection|null;expired:()=>void;openMessage?:OpenMessage;calendar?:CalendarAgreement;
+ approvalChange:ApprovalSelection|null;expired:()=>void;accessDenied?:()=>void;openMessage?:OpenMessage;calendar?:CalendarAgreement;
  paymentReview?:PaymentBookingReview & {expected:SchedulingScope};
 };
 
@@ -91,7 +91,7 @@ const replyText:Record<QuoteReplyNotice['outcome'],string>={
  DECLINED:'Клиент отклонил предложение.',
 };
 
-function Agreement({agreement,draft,csrf,expired,calendar,paymentReview}: Pick<Props, 'draft'|'csrf'|'expired'|'calendar'|'paymentReview'> & {agreement:QuoteAgreement}){
+function Agreement({agreement,draft,csrf,expired,accessDenied,calendar,paymentReview}: Pick<Props, 'draft'|'csrf'|'expired'|'accessDenied'|'calendar'|'paymentReview'> & {agreement:QuoteAgreement}){
  const {source,quote}=agreement;
  const evidence=useRef<HTMLDetailsElement>(null);
  const evidenceId=useId();
@@ -118,13 +118,13 @@ function Agreement({agreement,draft,csrf,expired,calendar,paymentReview}: Pick<P
    <summary>Принятые условия · {quote.code}</summary>
    <QuoteTerms quote={quote} revision={draft.revision}/>
   </details>
-  <SessionBooking scope={schedulingScope} expired={expired} refresh={calendar?.refresh} csrf={csrf}
+  <SessionBooking scope={schedulingScope} expired={expired} accessDenied={accessDenied} refresh={calendar?.refresh} csrf={csrf}
    actions={calendar?.actions} paymentReview={paymentReview}/>
   {!paymentReview&&<SchedulingAvailability scope={schedulingScope} csrf={csrf} expired={expired} calendar={calendar} workName={draft.facts.find(fact=>fact.field==='idea')?.value}/>}
  </section>;
 }
 
-export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,openMessage,calendar,paymentReview}:Props){
+export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,accessDenied,openMessage,calendar,paymentReview}:Props){
  const [delivery,setDelivery]=useState<QuoteDelivery|null>(null);
  const [error,setError]=useState('');
  const replyNavigation=useRef<AbortController|null>(null);
@@ -170,6 +170,7 @@ export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,open
      setError('Не удалось обновить статус предложения.');
     }
     if(failure?.status===401)expired();
+    if(failure?.status===403)accessDenied?.();
    }
   }
 
@@ -192,7 +193,7 @@ export function QuotePanel({scope,draft,refresh,csrf,approvalChange,expired,open
   {delivery&&<DeliveryStatus status={delivery.status} reason={delivery.reason}/>}
   {delivery?.quote&&<QuoteTerms quote={delivery.quote} revision={draft.revision}/>}
   {expected&&delivery&&!selected&&<p role="alert">Согласованные условия сеанса изменились. Откройте работу {calendar?'из календаря':'из задачи о поступлении'} заново.</p>}
-  {agreement&&selected&&<Agreement key={agreement.acceptance_id} agreement={agreement} draft={draft} csrf={csrf} expired={expired}
+  {agreement&&selected&&<Agreement key={agreement.acceptance_id} agreement={agreement} draft={draft} csrf={csrf} expired={expired} accessDenied={accessDenied}
    calendar={calendar} paymentReview={paymentReview}/>}
   {reply&&<p role="status">{replyText[reply.outcome]}{' '}
    {expected?'Ответ клиента':<a href={`#message-${reply.message_id}`} onClick={event=>openReply(event,reply.message_id)}>Ответ клиента</a>}</p>}

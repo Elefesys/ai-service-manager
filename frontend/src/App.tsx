@@ -33,18 +33,30 @@ function Console() {
   const ownerSession = phase === 'authenticated' && !ownerBlocked ? session : null;
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
   const [selected, setSelected] = useState<Business | null>(null);
+  const [businessPending, setBusinessPending] = useState(false);
+  const [workspaceDialogSelected, setWorkspaceDialogSelected] = useState(false);
   const selectedId = selected?.id;
   const businessScope = useMemo(() => selectedId ? {workspace, business: selectedId} : null, [workspace, selectedId]);
   const [reminderTarget, setReminderTarget] = useState<ReminderTarget | null>(null);
   const attentionHeading = useRef<HTMLHeadingElement>(null);
-  const denyOwner = useCallback(() => {
-    if (session) setDeniedOwner({session, workspace});
-    setReminderTarget(null);
-  }, [session, workspace]);
   const [recheckingBusiness, setRecheckingBusiness] = useState(false);
   const [ownerDecision, setOwnerDecision] = useState<EscalationContext | null>(null);
   const [commercialApproval,setCommercialApproval] = useState<ApprovalSelection|null>(null);
   const [commercialDecision,setCommercialDecision] = useState<ApprovalSelection|null>(null);
+  const clearNavigation = useCallback(() => {
+    setReminderTarget(null);
+    setOwnerDecision(null);
+    setCommercialApproval(null);
+    setCommercialDecision(null);
+  }, []);
+  const denyOwner = useCallback(() => {
+    if (session) setDeniedOwner({session, workspace});
+    setWorkspaceDialogSelected(false);
+    clearNavigation();
+  }, [session, workspace, clearNavigation]);
+  const navigationSession = businessPending ? null : ownerSession;
+  const inboxSession = workspaceDialogSelected ? ownerSession : navigationSession;
+  const attention = businessScope && navigationSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const businessGeneration = useRef(0);
@@ -70,12 +82,11 @@ function Console() {
     businessControllers.current.clear();
     setSession(null); setWorkspace(''); setBusinesses(null); setSelected(null);
     setDeniedOwner(null);
+    setBusinessPending(false);
+    setWorkspaceDialogSelected(false);
     setRecheckingBusiness(false);
-    setOwnerDecision(null);
-    setReminderTarget(null);
-    setCommercialApproval(null);
-    setCommercialDecision(null);
-  }, []);
+    clearNavigation();
+  }, [clearNavigation]);
   const invalidateAuth = useCallback((notice: string) => {
     authSequence.current++;
     authControllers.current.forEach((controller) => controller.abort());
@@ -202,7 +213,11 @@ function Console() {
   }
   async function selectBusiness(id: string) {
     if (!session || !workspace) return;
-    setReminderTarget(null);
+    clearNavigation();
+    // A dialog explicitly opened in the Workspace inbox remains in that inbox
+    // when the owner first opens business settings.
+    if (selected) setWorkspaceDialogSelected(false);
+    setBusinessPending(true);
     const owner = ++businessGeneration.current;
     businessControllers.current.forEach(controller => controller.abort());
     businessControllers.current.clear();
@@ -219,6 +234,7 @@ function Console() {
       else setError(e instanceof ApiError && e.status === 404 ? 'Business не найден или недоступен.' : message(e));
     } finally {
       businessControllers.current.delete(c);
+      if (owner === businessGeneration.current && !c.signal.aborted) setBusinessPending(false);
     }
   }
 
@@ -228,7 +244,9 @@ function Console() {
     businessControllers.current.clear();
     setBusinesses(null);
     setSelected(null);
-    setReminderTarget(null);
+    setBusinessPending(false);
+    setWorkspaceDialogSelected(false);
+    clearNavigation();
     lastContext.current = {actor, workspace: id};
     setError('');
     setWorkspace(id);
@@ -239,6 +257,9 @@ function Console() {
     attentionHeading.current?.focus();
   }
 
+  const inboxExpired = workspaceDialogSelected ? expireCalendarSession : expireAttention;
+  const inboxDenied = workspaceDialogSelected ? denyOwner : denyAttention;
+
   return <Shell title="Business Console">
     <p className="lede">Безопасный LOCAL/TEST доступ к доступным Workspace и Business.</p>
     {(phase === 'checking' || phase === 'recovering') && <section className="panel center" aria-busy="true"><div className="spinner" /><h2>{phase === 'checking' ? 'Проверяем сессию' : 'Уточняем результат'}</h2><p>Защищённые данные пока скрыты.</p></section>}
@@ -248,28 +269,43 @@ function Console() {
     <div hidden={recheckingBusiness}>
     {phase === 'authenticated' && session && <><section className="identity"><div><span className="kicker">ACTIVE SESSION</span><h2>Рабочее пространство</h2><p className="mono">Пользователь {session.user_account_id}</p></div><div className="actions"><button className="secondary" disabled={busy} onClick={() => void rotate()}>Обновить защиту сессии</button><button className="danger" disabled={busy} onClick={() => void finishLogout()}>Выйти</button></div></section><section className="panel"><label htmlFor="workspace">Workspace</label><select id="workspace" value={workspace} onChange={event => changeWorkspace(event.target.value, session.user_account_id)}>{session.memberships.map((m) => <option value={m.workspace_id} key={m.workspace_id}>{m.workspace_id} · {m.role}</option>)}</select>{session.memberships.length === 0 && <p className="empty">Нет доступных memberships.</p>}<p className="muted">Сессия действует до: {session.expires_at} (решение об истечении принимает сервер).</p></section>{error && <p className="banner" role="alert">{error}</p>}<section className="panel"><h2>Business</h2>{businesses === null && workspace && <p role="status">Загружаем список…</p>}{businesses?.length === 0 && <p className="empty">В этом Workspace нет доступных Business.</p>}<div className="cards">{businesses?.map((b) => <button className="business" key={b.id} onClick={() => void selectBusiness(b.id)}><strong>{b.name}</strong><span>{b.status} · v{b.version}</span><span className="mono">{b.id}</span></button>)}</div>{selected && <article className="detail"><span className="kicker">DETAIL</span><h3>{selected.name}</h3><dl><dt>Status</dt><dd>{selected.status}</dd><dt>Version</dt><dd>{selected.version}</dd><dt>Business ID</dt><dd className="mono">{selected.id}</dd></dl></article>}</section></>}
     {phase === 'authenticated' && ownerBlocked && <section className="panel alert" role="alert"><h2>Нет доступа к данным владельца</h2><p>Подписка, Audit, переписка, изображения и запросы владельцу скрыты до проверки сессии.</p><button onClick={() => void checkSession(true)}>Проверить доступ заново</button></section>}
-    {businessScope && ownerSession?.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER') &&
-      <Fragment key={`${workspace}/${selectedId}`}>
-        <section className="panel owner-calendar" aria-labelledby="owner-attention">
+    <section className={attention ? 'panel owner-calendar' : undefined} aria-labelledby={attention ? 'owner-attention' : undefined}>
+      {attention && businessScope && navigationSession && <Fragment key={`${workspace}/${selectedId}`}>
           <h2 id="owner-attention" ref={attentionHeading} tabIndex={-1}>Требует внимания</h2>
           <div role="list" aria-labelledby="owner-attention">
-            <ReminderTasks scope={businessScope} actor={ownerSession.user_account_id} expired={expireAttention}
-              accessDenied={denyAttention} open={setReminderTarget}/>
+            <ReminderTasks scope={businessScope} actor={navigationSession.user_account_id} expired={expireAttention}
+              accessDenied={denyAttention} open={target=>{setWorkspaceDialogSelected(false);setReminderTarget(target);}}/>
             <PaymentReconciliationReview scope={businessScope} expired={expireAttention}
-              accessDenied={denyAttention} csrf={ownerSession.csrf_token}/>
+              accessDenied={denyAttention} csrf={navigationSession.csrf_token}/>
           </div>
-        </section>
-        <FiscalReceiptTasks scope={businessScope} expired={expireCalendarSession} csrf={ownerSession.csrf_token}/>
-        <OwnerCalendar scope={businessScope} csrf={ownerSession.csrf_token} expired={expireCalendarSession}/>
+          <FiscalReceiptTasks scope={businessScope} expired={expireAttention} accessDenied={denyAttention} csrf={navigationSession.csrf_token}/>
       </Fragment>}
+      <EscalationsPanel session={navigationSession} workspace={workspace} business={selectedId}
+        recover={() => void checkSession(true)} expired={expireAttention} accessDenied={denyAttention}
+        accepted={setOwnerDecision} approval={commercialApproval} approvalChanged={setCommercialDecision}/>
+    </section>
+    {attention && businessScope && navigationSession && <OwnerCalendar key={`${workspace}/${selectedId}`}
+      scope={businessScope} csrf={navigationSession.csrf_token} expired={expireAttention} accessDenied={denyAttention}/>}
     <ConfigurationPanel session={ownerSession} workspace={workspace} business={selected} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
     <BillingPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
-    <EscalationsPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} accepted={setOwnerDecision} approval={commercialApproval?.workspace===workspace?commercialApproval:null} approvalChanged={setCommercialDecision} />
     <DurationCasesPanel session={ownerSession} scope={selected?{workspace,business:selected.id}:null} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} />
     <MessagingPanel reminderTarget={reminderTarget} closeReminder={returnToAttention}
-      portfolio={(context,canAnalyse,refresh,openMessage)=><><IntakePanel approvalOpened={setCommercialApproval} approvalChanged={commercialDecision} refresh={refresh} openMessage={openMessage} session={ownerSession} scope={context?{workspace,business:context.business_id,conversation:context.conversation_id,client:context.client_id}:null} expired={expireCalendarSession} /><ReferencePortfolio session={ownerSession} workspace={workspace} context={context} canAnalyse={canAnalyse} refresh={refresh} recover={()=>void checkSession(true)} expired={expireCalendarSession} accessDenied={denyOwner}/></>}
-      session={ownerSession} workspace={workspace} ownerDecision={ownerDecision}
-      recover={() => void checkSession(true)} expired={expireCalendarSession} accessDenied={denyOwner} />
+      business={workspaceDialogSelected ? undefined : selectedId}
+      workspaceDialogOpened={() => setWorkspaceDialogSelected(true)}
+      openBusinessInbox={workspaceDialogSelected && businessScope ? () => setWorkspaceDialogSelected(false) : undefined}
+      portfolio={(context,canAnalyse,refresh,openMessage)=>{
+        const work = !businessScope || context?.business_id === businessScope.business ? context : null;
+        return <>
+          <IntakePanel approvalOpened={setCommercialApproval} approvalChanged={commercialDecision}
+            refresh={refresh} openMessage={openMessage} session={navigationSession}
+            scope={work?{workspace,business:work.business_id,conversation:work.conversation_id,client:work.client_id}:null}
+            expired={expireAttention} accessDenied={denyAttention} workNavigation={!!businessScope}/>
+          <ReferencePortfolio session={inboxSession} workspace={workspace} context={context} canAnalyse={canAnalyse}
+            refresh={refresh} recover={()=>void checkSession(true)} expired={inboxExpired} accessDenied={inboxDenied}/>
+        </>;
+      }}
+      session={inboxSession} workspace={workspace} ownerDecision={ownerDecision}
+      recover={() => void checkSession(true)} expired={inboxExpired} accessDenied={inboxDenied} />
     </div>
   </Shell>;
 }

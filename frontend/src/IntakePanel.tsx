@@ -9,7 +9,7 @@ import type {CaseMatch,DraftCommand,DraftListItem,DraftRevisionCommand,Fact,Fiel
 import type {OpenMessage} from './MessagingPanel';
 import {QuotePanel} from './QuotePanel';
 
-export function IntakePanel({session,scope,expired,refresh=0,approvalOpened,approvalChanged,openMessage}:{session:Session|null;scope:IntakeScope|null;expired:()=>void;refresh?:number;approvalOpened?:(selection:ApprovalSelection)=>void;approvalChanged?:ApprovalSelection|null;openMessage?:OpenMessage}){
+export function IntakePanel({session,scope,expired,accessDenied,workNavigation=false,refresh=0,approvalOpened,approvalChanged,openMessage}:{session:Session|null;scope:IntakeScope|null;expired:()=>void;accessDenied?:()=>void;workNavigation?:boolean;refresh?:number;approvalOpened?:(selection:ApprovalSelection)=>void;approvalChanged?:ApprovalSelection|null;openMessage?:OpenMessage}){
  const key=scope?JSON.stringify({...scope,refresh}):'',current=useRef({key,session,epoch:0});
  if(current.current.key!==key||current.current.session!==session)current.current={key,session,epoch:current.current.epoch+1};
  const [view,setView]=useState<{key:string;session:Session|null;value:Intake|null;error:string;busy:boolean}>({key:'',session:null,value:null,error:'',busy:false});
@@ -19,8 +19,21 @@ export function IntakePanel({session,scope,expired,refresh=0,approvalOpened,appr
  const intent=useRef<{key:string;scope:IntakeScope;operation:string;body:unknown}|null>(null);
  const visible=view.key===key&&view.session===session;const data=visible?view.value:null;
  const permitted=!!session&&!!scope&&session.memberships.some(m=>m.workspace_id===scope.workspace&&m.role==='OWNER');
- async function load(){if(!permitted||!scope)return;const epoch=current.current.epoch,c=new AbortController();controls.current.add(c);setSummaryRefresh(n=>n+1);setView({key,session,value:null,error:'',busy:true});
- try{const value=await intakeApi.summary(scope,c.signal);if(c.signal.aborted||epoch!==current.current.epoch)return;setView({key,session,value,error:'',busy:false});setEdits({});}catch(e){if(!c.signal.aborted&&epoch===current.current.epoch){setView({key,session,value:null,error:'Не удалось получить актуальную сводку.',busy:false});if(e instanceof IntakeError&&e.status===401)expired();}}finally{controls.current.delete(c);}}
+ async function load(){
+  if(!permitted||!scope)return;
+  const epoch=current.current.epoch,c=new AbortController();
+  controls.current.add(c);setSummaryRefresh(n=>n+1);setView({key,session,value:null,error:'',busy:true});
+  try{
+   const value=await intakeApi.summary(scope,c.signal);
+   if(c.signal.aborted||epoch!==current.current.epoch)return;
+   setView({key,session,value,error:'',busy:false});setEdits({});
+  }catch(e){
+   if(c.signal.aborted||epoch!==current.current.epoch)return;
+   setView({key,session,value:null,error:'Не удалось получить актуальную сводку.',busy:false});
+   if(e instanceof IntakeError&&e.status===401)expired();
+   if(e instanceof IntakeError&&e.status===403)accessDenied?.();
+  }finally{controls.current.delete(c);}
+ }
  useEffect(()=>{intent.current=null;setEdits({});void load();return()=>{current.current.epoch++;controls.current.forEach(c=>c.abort());controls.current.clear();};},[key,session]);
  async function save(fact:Fact){if(!scope||!session||!data||view.busy||intent.current)return;const value=edits[fact.field]??fact.value;intent.current={key:crypto.randomUUID(),scope,operation:value===fact.value?'confirm':'correct',body:{expected_version:data.version,expected_fingerprint:data.fingerprint,field:fact.field,value,source:fact.source}};await send();}
  async function send(){const p=intent.current;if(!p||!session||JSON.stringify({...p.scope,refresh})!==key)return;const epoch=current.current.epoch,c=new AbortController();controls.current.add(c);setView(v=>({...v,busy:true,error:''}));try{await intakeApi.command(p.scope,p.operation,p.body,p.key,session.csrf_token,c.signal);if(c.signal.aborted||epoch!==current.current.epoch)return;intent.current=null;await load();}catch(e){if(c.signal.aborted||epoch!==current.current.epoch)return;if(e instanceof IntakeError&&[403,404,409,422].includes(e.status)){intent.current=null;setView({key,session,value:null,busy:false,error:'Сводка изменилась или команда недоступна. Обновите сведения.'});}else setView(v=>({...v,busy:false,error:'Результат команды неизвестен. Можно проверить ту же команду.'}));if(e instanceof IntakeError&&e.status===401)expired();}finally{controls.current.delete(c);}}
@@ -29,7 +42,7 @@ export function IntakePanel({session,scope,expired,refresh=0,approvalOpened,appr
  if(!permitted||!scope||!session)return null;
  const draftScopeKey=JSON.stringify([scope.workspace,scope.business,scope.conversation,scope.client,session.user_account_id,session.csrf_token]);
  return <section className="intake-card" aria-label="Предварительный запрос"><div className="billing-heading"><h3>Предварительный запрос</h3><button className="secondary" onClick={()=>void load()} disabled={visible&&view.busy}>Обновить сводку</button></div><p>Мастер проверяет детали. Цена, длительность и запись ещё не согласованы.</p>{visible&&view.error&&<p role="alert">{view.error}</p>}{intent.current&&visible&&!view.busy&&<button onClick={()=>void send()}>Проверить ту же команду</button>}{data&&<><p role="status">{({NOT_STARTED:'Сбор ещё не начат',CLARIFY:'Нужно уточнение',OWNER_HANDOFF:'Требуется решение мастера',PRELIMINARILY_COMPLETE:'Предварительно собрано'})[data.status]}</p>{data.question&&<p>{data.question}</p>}{data.facts.map(f=><article key={f.field}><label>{labels[f.field]}<input disabled={view.busy||!!intent.current} maxLength={300} value={edits[f.field]??f.value} onChange={e=>setEdits(v=>({...v,[f.field]:e.target.value}))}/></label><p>{f.status==='owner-confirmed'?'Подтверждено мастером':f.status==='observed'?'Наблюдение изображения':'Со слов клиента'}{f.conflict?' · есть противоречие':''}</p><p className="muted">Источник: <a href={`#message-${f.source.message_id}`}>сообщение клиента</a> · {f.source.quote||'текущий анализ изображения'}</p><button disabled={view.busy||!!intent.current||!(edits[f.field]??f.value).trim()} onClick={()=>void save(f)}>Подтвердить поле {labels[f.field]}</button></article>)}{data.missing.length>0&&<p>Неизвестно: {data.missing.map(f=>labels[f]).join(', ')}</p>}<button className="secondary" disabled={compared&&comparisons.busy} onClick={()=>void compare()}>Сравнить с примерами мастера</button>{compared&&<div aria-label="Сравнение примеров мастера"><p>Время прошлых работ видно только мастеру. Это не оценка нового запроса.</p>{comparisons.error&&<p role="alert">{comparisons.error}</p>}{!comparisons.busy&&!comparisons.error&&comparisons.items.length===0&&<p>Подтверждённых текущих примеров нет.</p>}{comparisons.items.map(m=><article key={m.case.case_id}><h4>{m.case.data.description}</h4><p>Совпадает: {m.matches.map(f=>labels[f]??f).join(', ')||'нет'} · различается: {m.differences.map(f=>labels[f]??f).join(', ')||'нет'} · неизвестно: {m.unknown.map(f=>labels[f]??f).join(', ')||'нет'}</p><p>Источник: подтверждённый пример, версия {m.case.version}. Рабочее время: {m.case.data.working_minutes??'неизвестно'}, занятое: {m.case.data.occupied_minutes??'неизвестно'} мин.</p></article>)}</div>}</>}{scope.conversation&&
-  <RequestDraftPanel key={draftScopeKey} selectionScope={draftScopeKey} scope={scope} data={data} summaryRefresh={summaryRefresh} csrf={session.csrf_token} expired={expired} approvalOpened={approvalOpened} approvalChanged={approvalChanged} openMessage={openMessage}/>
+  <RequestDraftPanel key={`${draftScopeKey}/${workNavigation}`} selectionScope={draftScopeKey} scope={scope} data={data} summaryRefresh={summaryRefresh} csrf={session.csrf_token} expired={expired} accessDenied={accessDenied} workNavigation={workNavigation} approvalOpened={approvalOpened} approvalChanged={approvalChanged} openMessage={openMessage}/>
  }</section>;
 }
 
@@ -43,7 +56,8 @@ type DraftAttempt={key:string;acceptedId?:string}&(
 
 async function selectionKey(scope:string){
  try{
-  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`asm:draft-selection:v1:${scope}`));
+  // v1 stored automatically displayed cards as well as owner choices.
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`asm:draft-selection:v2:${scope}`));
   return `asm:draft-selection:${Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('')}`;
  }catch{return null;}
 }
@@ -340,7 +354,7 @@ function OpenOwnerApproval({scope,draft,csrf,locked,expired,opened,termsChanged}
  </div>;
 }
 
-function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expired,approvalOpened,approvalChanged,openMessage}:{scope:IntakeScope;selectionScope:string;data:Intake|null;summaryRefresh:number;csrf:string;expired:()=>void;approvalOpened?:(selection:ApprovalSelection)=>void;approvalChanged?:ApprovalSelection|null;openMessage?:OpenMessage}){
+function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expired,accessDenied,workNavigation,approvalOpened,approvalChanged,openMessage}:{scope:IntakeScope;selectionScope:string;data:Intake|null;summaryRefresh:number;csrf:string;expired:()=>void;accessDenied?:()=>void;workNavigation:boolean;approvalOpened?:(selection:ApprovalSelection)=>void;approvalChanged?:ApprovalSelection|null;openMessage?:OpenMessage}){
  const sourceId=useId();
  const cardId=useId();
  const revisionFieldId=useId();
@@ -357,9 +371,16 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
  const active=useRef<AbortController|null>(null);
  const pending=useRef<DraftAttempt|null>(null);
  const storeKey=useRef<string|null>(null);
- const desiredCard=useRef<string|undefined>(undefined);
+ const selectedRequest=useRef<string|undefined>(undefined);
+ const picker=useRef<HTMLSelectElement|null>(null);
+ const workHeading=useRef<HTMLHeadingElement|null>(null);
+ const focusWork=useRef(false);
 
- async function open(requestId?:string,attempt?:DraftAttempt){
+ useEffect(()=>{
+  if(workNavigation&&draft&&focusWork.current){focusWork.current=false;workHeading.current?.focus();}
+ },[workNavigation,draft?.request_id]);
+
+ async function open(requestId=selectedRequest.current,attempt?:DraftAttempt){
   if(active.current)return;
   const controller=new AbortController();
   active.current=controller;
@@ -378,19 +399,24 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
     }
     target=attempt.acceptedId;
    }
-   desiredCard.current=target;
-   const [result,items]=await Promise.all([intakeApi.draft(scope,target,signal),intakeApi.drafts(scope,signal)]);
+   const items=await intakeApi.drafts(scope,signal);
+   if(signal.aborted)return;
+   setCards(items);
+   setReadable(true);
+   target??=items.length===1?items[0].request_id:undefined;
+   const card=items.find(item=>item.request_id===target);
+   const result=card?await intakeApi.draft(scope,card.request_id,signal):null;
    if(signal.aborted)return;
    setDraft(result);
-   setCards(items);
+   if(target&&!result)setError('Заявка недоступна. Выберите другую работу или обновите список.');
    setTermsRefresh(n=>n+1);
-   setReadable(true);
    setChoice(null);
    setRevisionChoice(null);
    setRevisionNeedsRead(false);
    pending.current=null;
-   desiredCard.current=result?.request_id;
-   rememberRequest(storeKey.current,result?.request_id);
+   if(selectedRequest.current!==result?.request_id)selectedRequest.current=undefined;
+   if(attempt?.operation==='create')selectedRequest.current=result?.request_id;
+   rememberRequest(storeKey.current,selectedRequest.current);
   }catch(failure){
    if(signal.aborted)return;
    if(failure instanceof IntakeError&&[400,401,403,404,409,422].includes(failure.status)){
@@ -403,11 +429,13 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
      :draftError(failure));
     if(attempt?.operation==='revise'&&failure.code==='STALE_STATE')setRevisionNeedsRead(true);
     if([401,403,404].includes(failure.status)){
-     setDraft(null);setCards([]);setReadable(false);
-     desiredCard.current=undefined;
+     setDraft(null);
+     if(!workNavigation||failure.status!==404){setCards([]);setReadable(false);}
+     selectedRequest.current=undefined;
      rememberRequest(storeKey.current);
     }
     if(failure.status===401)expired();
+    if(failure.status===403)accessDenied?.();
    }else if(attempt){
     setError(attempt.acceptedId?'Заявка сохранена. Карточку можно открыть повторно.':
      attempt.operation==='create'?'Результат создания неизвестен. Можно повторить ту же команду.':'Результат изменения неизвестен. Можно повторить ту же команду.');
@@ -422,13 +450,14 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
   }
  }
 
- // The parent key is the exact authenticated conversation, independent of intake refresh.
+ // The parent key tracks the authenticated conversation and the inbox mode.
  useEffect(()=>{
   let mounted=true;
   void selectionKey(selectionScope).then(key=>{
    if(!mounted)return;
    storeKey.current=key;
-   void open(storedRequest(key));
+   selectedRequest.current=storedRequest(key);
+   void open();
   });
   return()=>{mounted=false;active.current?.abort();active.current=null;pending.current=null;};
  },[]);
@@ -483,30 +512,45 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
   void open(draft.request_id,attempt);
  }
 
+ function chooseWork(id:string){
+  if(!id||id===draft?.request_id)return;
+  selectedRequest.current=id;
+  focusWork.current=workNavigation;
+  setDraft(null);setRevisionChoice(null);void open();
+ }
+
+ function returnToWorks(){
+  setDraft(null);setRevisionChoice(null);setError('');focusWork.current=false;
+  selectedRequest.current=undefined;rememberRequest(storeKey.current);picker.current?.focus();
+ }
+
  return <>
-  {cards.length>0&&<section aria-label="Заявки диалога">
+  {cards.length>0&&<section aria-label={workNavigation?'Работы клиента':'Заявки диалога'}>
+   {workNavigation&&<h4>Работы клиента</h4>}
    <label htmlFor={cardId}>Сохранённая заявка</label>
-   <select id={cardId} value={draft?.request_id??''} disabled={locked} onChange={event=>{
-    const id=event.target.value;
-    if(id&&id!==draft?.request_id){setDraft(null);setRevisionChoice(null);void open(id);}
-   }}>
+   <select id={cardId} ref={picker} value={draft?.request_id??''} disabled={locked} onChange={event=>chooseWork(event.target.value)}>
     <option value="" disabled>Выберите заявку</option>
     {cards.map(card=><option key={card.request_id} value={card.request_id}>
      {card.idea||card.service_name} · #{card.request_id.slice(-6)}
     </option>)}
    </select>
+   {workNavigation&&cards.length===1&&!draft&&<button type="button" className="secondary" disabled={locked} onClick={()=>chooseWork(cards[0].request_id)}>Открыть работу</button>}
   </section>}
-  {draft&&<DraftCard draft={draft}>
-   <QuotePanel key={`quote:${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} refresh={`${summaryRefresh}:${termsRefresh}`} csrf={csrf} approvalChange={quoteApproval} expired={expired} openMessage={openMessage}/>
+  {workNavigation&&readable&&cards.length===0&&<p>В этом диалоге пока нет сохранённых заявок.</p>}
+  {draft&&<section aria-label={workNavigation?'Работа клиента':undefined}>
+   {workNavigation&&<div className="billing-heading"><h4 ref={workHeading} tabIndex={-1}>{draft.facts.find(fact=>fact.field==='idea')?.value??draft.service_name}</h4>
+    <button type="button" className="secondary" disabled={locked} onClick={returnToWorks}>К списку работ</button></div>}
+  <DraftCard draft={draft}>
+   <QuotePanel key={`quote:${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} refresh={`${summaryRefresh}:${termsRefresh}`} csrf={csrf} approvalChange={quoteApproval} expired={expired} accessDenied={accessDenied} openMessage={openMessage}/>
    <AssessmentPanel key={`${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} csrf={csrf} activation={data?.activation_version} locked={locked} expired={expired} termsChanged={termsChanged}/>
    <PricingPanel key={`price:${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} csrf={csrf} activation={data?.activation_version} summaryRefresh={summaryRefresh} locked={locked} expired={expired} termsChanged={termsChanged}/>
    {approvalOpened&&scope.conversation&&scope.client&&<OpenOwnerApproval key={'approval:'+draft.request_id+':'+draft.revision} scope={scope} draft={draft} csrf={csrf} locked={locked} expired={expired} opened={approvalOpened} termsChanged={termsChanged}/>}
-  </DraftCard>}
+  </DraftCard></section>}
   {error&&<p role="alert">{error}</p>}
-  {waiting&&!busy&&<button type="button" onClick={()=>void open(desiredCard.current,waiting)}>
+  {waiting&&!busy&&<button type="button" onClick={()=>void open(undefined,waiting)}>
    {waiting.acceptedId?'Открыть сохранённую заявку':waiting.operation==='create'?'Повторить создание заявки':'Повторить изменение заявки'}
   </button>}
-  {!locked&&(draft||error)&&<button type="button" className="secondary" onClick={()=>void open(desiredCard.current)}>Обновить карточку заявки</button>}
+  {!locked&&(readable||error)&&<button type="button" className="secondary" onClick={()=>void open()}>Обновить карточку заявки</button>}
   {(revisionFacts.length>0||hasComplexity&&revisionSources.length>0)&&data&&draft&&<fieldset aria-label="Уточнение заявки" disabled={locked||revisionNeedsRead} style={{minWidth:0}}>
    <label htmlFor={revisionFieldId}>Уточняемое сведение</label>
    <select id={revisionFieldId} value={revision?.field??''} onChange={event=>{

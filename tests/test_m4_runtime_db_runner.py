@@ -3821,6 +3821,11 @@ APPOINTMENT_PROOF_PATHS = HOLD_PROOF_PATHS | {
     "tests/test_m7_scheduling_appointments_postgres.py",
 }
 SCHEDULING_PROOF_PATHS = {
+    "client_work_navigation": {
+        "frontend/src/App.tsx",
+        "frontend/e2e/m10-client-work-navigation.spec.ts",
+        "tests/test_m10_client_work_navigation_browser.py",
+    },
     "owner_attention": {
         "frontend/src/App.tsx",
         "frontend/src/ReminderTasks.tsx",
@@ -3919,8 +3924,8 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature == "owner_attention":
-        return "M10_OWNER_ATTENTION"
+    if feature in {"owner_attention", "client_work_navigation"}:
+        return "M10_" + feature.upper()
     if feature in {
         "appointment_reminder",
         "appointment_reminder_policy",
@@ -3949,11 +3954,11 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is None or feature == "owner_attention":
-        existing = f.root / (
-            carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION
-            if feature == "owner_attention"
-            else carrier.M7_SCHEDULING_INTENTS_MIGRATION
-        )
+        prior_migration = {
+            "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
+            "client_work_navigation": carrier.M10_OWNER_ATTENTION_MIGRATION,
+        }
+        existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
         installed = "0050" if feature == "owner_attention" else revision
         existing.write_text(f"revision = '{installed}'\n")
@@ -3968,6 +3973,8 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path = f.root / document
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("C0 assignment\n")
+    if damage == "assignment_paths":
+        (f.root / "docs/unassigned.md").write_text("unassigned documentation\n")
     f.git("add", ".")
     f.git("commit", "-qm", "assign slice")
     monkeypatch.setattr(carrier, prefix + "_ASSIGNMENT", f.git("rev-parse", "HEAD"))
@@ -4025,14 +4032,22 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "frontend": "frontend/e2e/scheduling-holds.spec.ts",
         "unassigned_tests": "tests/test_m7_appointments.py",
         "product": "backend/src/asm/scheduling/conversation.py",
-        "applied_schema": carrier.M7_SCHEDULING_INTENTS_MIGRATION,
-        "new_schema": "migrations/versions/0038_scheduling.py",
+        "applied_schema": (
+            carrier.M10_OWNER_ATTENTION_MIGRATION
+            if feature == "client_work_navigation"
+            else carrier.M7_SCHEDULING_INTENTS_MIGRATION
+        ),
+        "new_schema": (
+            "migrations/versions/0052_navigation.py"
+            if feature == "client_work_navigation"
+            else "migrations/versions/0038_scheduling.py"
+        ),
     }.get(damage)
     if outside:
         path = f.root / outside
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not part of the assignment\n")
-    if damage is None or feature == "owner_attention":
+    if damage is None or feature in {"owner_attention", "client_work_navigation"}:
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -4058,6 +4073,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "payment_hold_warning",
             "scheduling_reminder_route",
             "owner_attention",
+            "client_work_navigation",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4108,6 +4124,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("payment_hold_warning", "0049"),
         ("scheduling_reminder_route", "0050"),
         ("owner_attention", "0051"),
+        ("client_work_navigation", "0051"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4367,6 +4384,41 @@ def test_m10_owner_attention_refuses_ineligible_source(
         monkeypatch,
         route,
         "owner_attention",
+        "0051",
+        protected=damage == "protected",
+        damage=damage,
+    )
+    with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not r11_event["boundary"]
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("route", "damage", "reason"),
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "pr_number", "M10_CLIENT_WORK_NAVIGATION_PR_NUMBER"),
+        ("same-repository-pr-merge", "base", "M10_CLIENT_WORK_NAVIGATION_EVENT"),
+        ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
+        ("same-repository-pr-merge", "protected", "M10_CLIENT_WORK_NAVIGATION_WRITE_SET"),
+        ("same-repository-pr-merge", "frontend", "M10_CLIENT_WORK_NAVIGATION_WRITE_SET"),
+        ("main-push", "assignment_tree", "M10_CLIENT_WORK_NAVIGATION_ASSIGNMENT_IDENTITY"),
+        ("main-push", "assignment_paths", "M10_CLIENT_WORK_NAVIGATION_ASSIGNMENT_WRITE_SET"),
+        ("main-push", "applied_schema", "M10_CLIENT_WORK_NAVIGATION_WRITE_SET"),
+        ("main-push", "new_schema", "M10_CLIENT_WORK_NAVIGATION_WRITE_SET"),
+        ("main-push", "single_parent", "M10_CLIENT_WORK_NAVIGATION_MERGE_PARENTS"),
+        ("main-push", "merge_tree", "M10_CLIENT_WORK_NAVIGATION_MERGE_TREE"),
+    ],
+)
+def test_m10_client_work_navigation_refuses_ineligible_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event,
+        monkeypatch,
+        route,
+        "client_work_navigation",
         "0051",
         protected=damage == "protected",
         damage=damage,

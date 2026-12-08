@@ -76,7 +76,7 @@ function PaidHoldWork({scope: {workspace, business}, review, csrf, expired, acce
     return () => controller.abort();
   }, [workspace, business, review, expired, accessDenied]);
 
-  return work ? <OwnerWork scope={work.scope} label={work.label} paymentReview={work.review} csrf={csrf} expired={expired} close={close}/> :
+  return work ? <OwnerWork scope={work.scope} label={work.label} paymentReview={work.review} csrf={csrf} expired={expired} accessDenied={accessDenied} close={close}/> :
     <section className="calendar-work" aria-label="Работа из поступления">
       {error ? <p role="alert">{error}</p> : <p role="status">Открываем работу…</p>}
       <button type="button" className="secondary" onClick={close}>Закрыть работу</button>
@@ -196,7 +196,7 @@ export function PaymentReconciliationReview({scope, expired, accessDenied, csrf}
       <PaidHoldWork key={selected.id} scope={scope} review={selected} csrf={csrf} expired={expired}
         accessDenied={accessDenied} close={close}/>}
     {selected && 'scope' in selected &&
-      <OwnerWork key={selected.id} scope={selected.scope} csrf={csrf} expired={expired} close={close}
+      <OwnerWork key={selected.id} scope={selected.scope} csrf={csrf} expired={expired} accessDenied={accessDenied} close={close}
         paymentReview={{target: selected, changed: () => setRevision(value => value + 1)}}/>}
   </section>;
 }

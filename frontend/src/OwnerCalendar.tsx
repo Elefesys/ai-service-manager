@@ -32,7 +32,7 @@ function readDelay(day: OwnerDay) {
   return Math.max(250, Math.min(4000, ...deadlines.map(ms => ms + 50)));
 }
 
-function useOwnerDay(scope: BusinessScope, date: string, refresh: number, expired: () => void) {
+function useOwnerDay(scope: BusinessScope, date: string, refresh: number, expired: () => void, accessDenied?: () => void) {
   const [reading, setReading] = useState<{key: string; day: OwnerDay | null; error: string} | null>(null);
   const key = `${scope.workspace}/${scope.business}/${date}`;
 
@@ -53,6 +53,7 @@ function useOwnerDay(scope: BusinessScope, date: string, refresh: number, expire
         if (signal.aborted) return;
         const status = cause instanceof IntakeError ? cause.status : null;
         if (status === 401) expired();
+        if (status === 403) accessDenied?.();
         const denied = status === 401 || status === 403 || status === 404;
         setReading({key, day: null, error: denied ? 'Календарь этого бизнеса недоступен.' : 'Не удалось прочитать день календаря.'});
         if (denied) return;
@@ -62,7 +63,7 @@ function useOwnerDay(scope: BusinessScope, date: string, refresh: number, expire
 
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [scope, key, date, refresh, expired]);
+  }, [scope, key, date, refresh, expired, accessDenied]);
 
   return reading?.key === key ? reading : null;
 }
@@ -135,14 +136,14 @@ function DayEntries({scope, day, csrf, changed, expired, open, follow}: {
   </>;
 }
 
-function CalendarPanel({scope, csrf, expired, id}: {
-  scope: BusinessScope; csrf: string; expired: () => void; id: string;
+function CalendarPanel({scope, csrf, expired, accessDenied, id}: {
+  scope: BusinessScope; csrf: string; expired: () => void; accessDenied?: () => void; id: string;
 }) {
   const [date, setDate] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [work, setWork] = useState<{id: string; scope: SchedulingScope; label: string} | null>(null);
   const [followed, setFollowed] = useState<string | null>(null);
-  const reading = useOwnerDay(scope, date, refresh, expired);
+  const reading = useOwnerDay(scope, date, refresh, expired, accessDenied);
   const day = reading?.day ?? null;
   const shownDate = date || day?.date || '';
   const changed = () => setRefresh(current => current + 1);
@@ -175,11 +176,11 @@ function CalendarPanel({scope, csrf, expired, id}: {
       open={open} follow={(row, nextDate, nextId) => { open(row); setDate(nextDate); setFollowed(nextId); }}/>}
     {work && shownDate && !reading?.error && <OwnerWork key={work.id} scope={work.scope} label={work.label}
       calendar={{date: shownDate, version: day ? JSON.stringify([day.schedule_version, day.entries]) : '', refresh, changed}}
-      csrf={csrf} expired={expired} close={() => setWork(null)}/>}
+      csrf={csrf} expired={expired} accessDenied={accessDenied} close={() => setWork(null)}/>}
   </div>;
 }
 
-export function OwnerCalendar({scope, csrf, expired}: {scope: BusinessScope; csrf: string; expired: () => void}) {
+export function OwnerCalendar({scope, csrf, expired, accessDenied}: {scope: BusinessScope; csrf: string; expired: () => void; accessDenied?: () => void}) {
   const [opened, setOpened] = useState(false);
   const id = useId();
   return <section className="panel owner-calendar" aria-label="Календарь мастера">
@@ -189,6 +190,6 @@ export function OwnerCalendar({scope, csrf, expired}: {scope: BusinessScope; csr
         {opened ? 'Закрыть календарь' : 'Открыть календарь'}
       </button>
     </div>
-    {opened && <CalendarPanel scope={scope} csrf={csrf} expired={expired} id={id}/>}
+    {opened && <CalendarPanel scope={scope} csrf={csrf} expired={expired} accessDenied={accessDenied} id={id}/>}
   </section>;
 }

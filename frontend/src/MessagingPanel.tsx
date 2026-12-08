@@ -3,7 +3,7 @@ import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } fr
 import { Session } from './api';
 import { EscalationContext } from './escalation-api';
 import { ConversationControl, ControlIntent } from './ConversationControl';
-import { Connection, Conversation, Message, MessagingError, Page, PortfolioMessage, ReadGrant, SendBody, SendReceipt, exactManualText, messagingApi, currentImageEligible, currentPortfolioEligible } from './messaging-api';
+import { Connection, Conversation, Message, MessagingError, PortfolioMessage, ReadGrant, SendBody, SendReceipt, exactManualText, messagingApi, currentImageEligible, currentPortfolioEligible } from './messaging-api';
 import { PortfolioError, portfolioApi } from './portfolio-api';
 import { clientLabel } from './owner-calendar-api';
 import type { ReminderTarget } from './ReminderTasks';
@@ -28,13 +28,23 @@ function merge<T extends { created_at: string }>(old: T[], next: T[], id: (v: T)
 }
 
 // Page lifetime includes login/recovery. No storage, polling, or write on mount.
-export function MessagingPanel({ session, workspace, recover, expired, accessDenied, ownerDecision, reminderTarget, closeReminder, portfolio }: { session: Session | null; workspace: string; recover: () => void; expired: () => void; accessDenied?: () => void; ownerDecision?: EscalationContext | null; reminderTarget?: ReminderTarget | null; closeReminder?: () => void; portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null, canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode }) {
+type Props = {
+  session: Session | null; workspace: string; business?: string;
+  recover: () => void; expired: () => void; accessDenied?: () => void;
+  ownerDecision?: EscalationContext | null; reminderTarget?: ReminderTarget | null; closeReminder?: () => void;
+  workspaceDialogOpened?: () => void; openBusinessInbox?: () => void;
+  portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null,
+    canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode;
+};
+
+export function MessagingPanel({ session, workspace, business, recover, expired, accessDenied, ownerDecision,
+  reminderTarget, closeReminder, workspaceDialogOpened, openBusinessInbox, portfolio }: Props) {
   const owner = !!session && !!workspace && session.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
-  const scope = useRef({ session, workspace, owner, generation: 0 });
+  const scope = useRef({ session, workspace, business, owner, generation: 0 });
   const selection = useRef({ id: '', epoch: 0 });
   const openedReminder = useRef<ReminderTarget | null>(null);
-  if (scope.current.session !== session || scope.current.workspace !== workspace || scope.current.owner !== owner) {
-    scope.current = { session, workspace, owner, generation: scope.current.generation + 1 };
+  if (scope.current.session !== session || scope.current.workspace !== workspace || scope.current.business !== business || scope.current.owner !== owner) {
+    scope.current = { session, workspace, business, owner, generation: scope.current.generation + 1 };
     selection.current = { id: '', epoch: selection.current.epoch + 1 };
   }
   const generation = scope.current.generation;
@@ -97,16 +107,15 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
     try {
       const page = await messagingApi[kind](workspace, cursor, c.signal);
       if (!current() || seq !== sequence.current[kind]) return;
+      const items = page.items.filter(item => !business || item.business_id === business);
       setView(v => {
         if (kind === 'connections') {
-          const p = page as Page<Connection>;
-          return { ...v, connections: { items: merge(cursor === null ? [] : v.connections.items ?? [], p.items, x => x.connection_id), cursor: p.next_cursor, busy: false, error: '' } };
+          return { ...v, connections: { items: merge(cursor === null ? [] : v.connections.items ?? [], items as Connection[], x => x.connection_id), cursor: page.next_cursor, busy: false, error: '' } };
         }
-        const p = page as Page<Conversation>;
-        return { ...v, conversations: { items: merge(cursor === null ? [] : v.conversations.items ?? [], p.items, x => x.conversation_id), cursor: p.next_cursor, busy: false, error: '' } };
+        return { ...v, conversations: { items: merge(cursor === null ? [] : v.conversations.items ?? [], items as Conversation[], x => x.conversation_id), cursor: page.next_cursor, busy: false, error: '' } };
       });
-      if (kind === 'conversations' && !selection.current.id && selection.current.epoch === selectedEpoch && page.items.length) {
-        const conversations = page.items as Conversation[];
+      if (kind === 'conversations' && !selection.current.id && selection.current.epoch === selectedEpoch && items.length) {
+        const conversations = items as Conversation[];
         const p = intent.current ?? controlIntent.current ?? humanIntent.current;
         const original = p && sameActor(p) ? conversations.find(v => v.conversation_id === p.conversation) : undefined;
         choose((original ?? conversations[0]).conversation_id);
@@ -342,7 +351,9 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
     {(control, controlPending) => <>
     {detached && <section className="panel alert" aria-label="Незавершённый ответ"><p role="status">В прежнем контексте осталось намерение ответа. Оно не переносится и не отправляется в этом контексте.</p><button onClick={discard}>Завершить ответ без повтора</button></section>}
     {owner && (view.denied ? <section className="panel alert" role="alert"><h2>Нет доступа к переписке</h2><p>История и изображения скрыты.</p><button onClick={recover}>Проверить доступ к переписке</button></section> : <section className="panel messaging" aria-label="Переписка">
-      <div className="billing-heading"><div><span className="kicker">OWNER</span><h2>Переписка</h2></div></div>
+      <div className="billing-heading"><div><span className="kicker">OWNER</span><h2>Переписка</h2></div>
+        {openBusinessInbox&&<button type="button" className="secondary" onClick={openBusinessInbox}>Диалоги выбранного бизнеса</button>}
+      </div>
       <section aria-label="Подключения"><div className="billing-heading"><h3>Подключения</h3><button className="secondary" disabled={view.connections.busy} onClick={() => void list('connections')}>Обновить подключения</button></div>
         <p className="muted">Это наблюдение. Права, окно ответа и разрешение на отправку проверяются сервером заново.</p>
         {view.connections.busy && <p role="status">Загружаем подключения…</p>}{view.connections.error && <p role="alert">{view.connections.error}</p>}
@@ -352,8 +363,11 @@ export function MessagingPanel({ session, workspace, recover, expired, accessDen
       </section>
       <div className="messaging-columns"><section aria-label="Диалоги"><div className="billing-heading"><h3>Диалоги</h3><button className="secondary" disabled={view.conversations.busy} onClick={() => void list('conversations')}>Обновить диалоги</button></div>
         {view.conversations.busy && <p role="status">Загружаем диалоги…</p>}{view.conversations.error && <p role="alert">{view.conversations.error}</p>}
-        {view.conversations.items?.length === 0 && <p>Диалогов пока нет.</p>}
-        <ul className="conversation-list">{view.conversations.items?.map(c => <li key={c.conversation_id}><button className="secondary" aria-pressed={view.selected === c.conversation_id} data-testid={`conversation-${c.conversation_id}`} onClick={() => choose(c.conversation_id)}>Клиент {c.client_id.slice(0,8)}<small className="mono">Диалог {c.conversation_id.slice(0,8)}</small></button></li>)}</ul>
+        {view.conversations.items?.length === 0 && <p>{view.conversations.cursor ? 'На этой странице нет диалогов выбранного бизнеса.' : 'Диалогов пока нет.'}</p>}
+        <ul className="conversation-list">{view.conversations.items?.map(c => <li key={c.conversation_id}><button className="secondary" aria-pressed={view.selected === c.conversation_id} data-testid={`conversation-${c.conversation_id}`} onClick={() => {
+          if (!business) workspaceDialogOpened?.();
+          choose(c.conversation_id);
+        }}>{clientLabel(c.client_id)}<small>Диалог от <time dateTime={c.created_at}>{new Date(c.created_at).toLocaleString('ru-RU')}</time></small></button></li>)}</ul>
         {view.conversations.cursor && <button disabled={view.conversations.busy} onClick={() => void list('conversations', view.conversations.cursor)}>Ещё диалоги</button>}
       </section>
       <section aria-label="История сообщений" id={view.selected ? `conversation-${view.selected}` : undefined} tabIndex={-1}><div className="billing-heading"><h3>История сообщений</h3><button className="secondary" disabled={!view.selected || view.messages.busy || p?.phase === 'sending'} onClick={() => void history()}>Обновить сообщения</button></div>
