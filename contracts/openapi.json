@@ -9028,6 +9028,221 @@
         "title": "OverpaymentReview",
         "type": "object"
       },
+      "OwnerAIUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "business_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Business Id",
+            "type": "string"
+          },
+          "costs": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerAIUsageCost"
+            },
+            "title": "Costs",
+            "type": "array"
+          },
+          "coverage": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerAIUsageCoverage"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Coverage",
+            "type": "array"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "observed_calls": {
+            "description": "Calls supported by stored provider evidence.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Observed Calls",
+            "type": "integer"
+          },
+          "pending_reservations": {
+            "description": "Unfinished attempts with a reservation.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Pending Reservations",
+            "type": "integer"
+          },
+          "period": {
+            "$ref": "#/components/schemas/OwnerAIUsagePeriod"
+          },
+          "source": {
+            "const": "POSTGRESQL",
+            "title": "Source",
+            "type": "string"
+          },
+          "unknown_cost_calls": {
+            "description": "Observed calls with no usable stored cost.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Unknown Cost Calls",
+            "type": "integer"
+          },
+          "unverified_attempts": {
+            "description": "Finished attempts whose stored evidence does not establish a provider call.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Unverified Attempts",
+            "type": "integer"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observed_calls",
+          "unknown_cost_calls",
+          "pending_reservations",
+          "unverified_attempts",
+          "workspace_id",
+          "business_id",
+          "period",
+          "generated_at",
+          "source",
+          "coverage",
+          "costs"
+        ],
+        "title": "OwnerAIUsage",
+        "type": "object"
+      },
+      "OwnerAIUsageCost": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "Exact decimal sum of recorded costs in this currency and status.",
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,9})?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "calls": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "CONFIRMED",
+              "ESTIMATE"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "currency",
+          "amount",
+          "calls"
+        ],
+        "title": "OwnerAIUsageCost",
+        "type": "object"
+      },
+      "OwnerAIUsageCoverage": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "DIALOGUE",
+              "VISION",
+              "EMBEDDING"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "observed_calls": {
+            "description": "Calls supported by stored provider evidence.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Observed Calls",
+            "type": "integer"
+          },
+          "pending_reservations": {
+            "description": "Unfinished attempts with a reservation.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Pending Reservations",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "AI_PROVIDER_CALLS",
+              "VISION_ANALYSES",
+              "KNOWLEDGE_EMBEDDING_CALLS"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unknown_cost_calls": {
+            "description": "Observed calls with no usable stored cost.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Unknown Cost Calls",
+            "type": "integer"
+          },
+          "unverified_attempts": {
+            "description": "Finished attempts whose stored evidence does not establish a provider call.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Unverified Attempts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observed_calls",
+          "unknown_cost_calls",
+          "pending_reservations",
+          "unverified_attempts",
+          "kind",
+          "source"
+        ],
+        "title": "OwnerAIUsageCoverage",
+        "type": "object"
+      },
+      "OwnerAIUsagePeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "Inclusive UTC bound.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "title": "From",
+            "type": "string"
+          },
+          "to": {
+            "description": "Exclusive UTC bound.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "OwnerAIUsagePeriod",
+        "type": "object"
+      },
       "OwnerDay": {
         "additionalProperties": false,
         "properties": {
@@ -16133,7 +16348,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/billing": {
       "get": {
-        "description": "OWNER billing:read. No query parameters. One DB-time snapshot of local state.",
+        "description": "OWNER billing:read. One DB-time snapshot of local state. With include_product=true, decisions describes the product capability for manual messaging.",
         "operationId": "billing_api_v1_workspaces__workspace_id__billing_get",
         "parameters": [
           {
@@ -16145,6 +16360,15 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_product",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
             }
           }
         ],
@@ -16685,6 +16909,128 @@
         "summary": "Business",
         "tags": [
           "businesses"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/businesses/{business_id}/ai-usage": {
+      "get": {
+        "description": "Read stored PostgreSQL facts for the selected active Business as Workspace OWNER. Completed observations and unverified attempts use their completion time. Unfinished attempts with a reservation use their reservation time. Both use [from, to). Dialogue coverage uses stored output, tool, refusal and truncation results. Vision and embedding coverage uses stored success, provider request identifiers, confirmed costs or validated response token counts. Cost totals describe provider usage.",
+        "operationId": "owner_ai_usage_api_v1_workspaces__workspace_id__businesses__business_id__ai_usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive timestamp with a timezone offset.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "Inclusive timestamp with a timezone offset.",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+              "title": "From",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive timestamp with a timezone offset.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "description": "Exclusive timestamp with a timezone offset.",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+              "title": "To",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerAIUsage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Owner Ai Usage",
+        "tags": [
+          "owner-ai-usage"
         ]
       }
     },

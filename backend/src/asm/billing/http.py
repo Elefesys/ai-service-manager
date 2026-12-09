@@ -80,12 +80,26 @@ def install_billing(app: FastAPI, auth: AuthService, settings: AuthSettings) -> 
         "/{workspace_id}/billing",
         response_model=BillingResponse,
         responses={503: {"model": CommonError | BillingStateError}},
-        description="OWNER billing:read. No query parameters. One DB-time snapshot of local state.",
+        description="OWNER billing:read. One DB-time snapshot of local state. With include_product=true, decisions describes the product capability for manual messaging.",
+        openapi_extra={
+            "parameters": [
+                {
+                    "in": "query",
+                    "name": "include_product",
+                    "required": False,
+                    "schema": {"type": "boolean", "default": False},
+                }
+            ]
+        },
     )
     async def billing(request: Request, workspace_id: CanonicalUUID) -> BillingResponse:
-        no_query(request)
+        query = request.query_params.multi_items()
+        if query and query not in ([("include_product", "true")], [("include_product", "false")]):
+            raise BillingError("INVALID_REQUEST", 422)
         async with auth.workspace(required_cookie(request, settings), UUID(workspace_id)) as unit:
-            result = await BillingRepository(unit).billing()
+            result = await BillingRepository(unit).billing(
+                include_product=query == [("include_product", "true")]
+            )
         return result
 
     @router.patch(

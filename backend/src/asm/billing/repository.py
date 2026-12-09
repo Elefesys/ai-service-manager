@@ -16,7 +16,7 @@ from asm.billing.models import (
     ContactResult,
 )
 from asm.billing.permissions import BillingPermission, require
-from asm.billing.service import EntitlementService
+from asm.billing.service import MANUAL_SEND_KEY, EntitlementService
 from asm.billing.validation import contact_fingerprint, encode_cursor, timestamp
 from asm.tenancy import TenancyError, TenantUnitOfWork
 
@@ -27,14 +27,26 @@ class BillingRepository:
     def __init__(self, unit: TenantUnitOfWork) -> None:
         self.unit = unit
 
-    async def billing(self) -> BillingResponse:
+    async def billing(self, *, include_product: bool = False) -> BillingResponse:
         await require(self.unit, BillingPermission.READ)
         try:
             observed = await self.unit.billing_snapshot()
         except (SQLAlchemyError, TenancyError):
             # Facts were not observed. Never manufacture empty/missing state.
             raise BillingUnavailable("DATABASE_UNAVAILABLE") from None
-        return EntitlementService().evaluate(self.unit.context.workspace_id, dict(observed))
+        workspace = self.unit.context.workspace_id
+        snapshot = dict(observed)
+        entitlements = EntitlementService()
+        result = entitlements.evaluate(workspace, snapshot)
+        if include_product:
+            return result.model_copy(
+                update={
+                    "decisions": [
+                        entitlements.evaluate_product(workspace, snapshot, MANUAL_SEND_KEY)
+                    ],
+                }
+            )
+        return result
 
     async def change_contact(self, body: ContactPatch, key: str) -> ContactResult:
         await require(self.unit, BillingPermission.MANAGE)

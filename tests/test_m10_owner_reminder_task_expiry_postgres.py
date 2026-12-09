@@ -67,17 +67,24 @@ async def test_m10_populated_0050_upgrade_retains_owner_task_expiry(scheduling_p
             h, "SELECT visit_start FROM app.appointments WHERE id=:id", id=appointment_id
         )
         assert appointment["expires_at"] < visit_start
-    finally:
+
         await _migrate("upgrade", "0051")
+        profile = await scalar(h, "SELECT platform.owner_reminder_task_expiry_schema_profile()")
+        assert profile["schema_revision"] == "0051" and profile["valid"]
+        before = await auth.client.get(TASKS)
+        explicit_legacy = await auth.client.get(TASKS + "?include_expiry=false")
+        assert before.status_code == explicit_legacy.status_code == 200
+        assert before.content == explicit_legacy.content == default.content
+
+        expiry_by_kind = {"APPOINTMENT": appointment, "DATE_QUESTION": question}
+        expanded = [
+            item | {"expires_at": expiry_wire(expiry_by_kind[item["kind"]])} for item in legacy
+        ]
+        assert (await owner_get(auth, TASKS + EXPIRY))["items"] == expanded
+    finally:
+        await _migrate("upgrade", "0052")
 
     await h.runtime.check()
-    before = await auth.client.get(TASKS)
-    explicit_legacy = await auth.client.get(TASKS + "?include_expiry=false")
-    assert before.status_code == explicit_legacy.status_code == 200
-    assert before.content == explicit_legacy.content == default.content
-
-    expiry_by_kind = {"APPOINTMENT": appointment, "DATE_QUESTION": question}
-    expanded = [item | {"expires_at": expiry_wire(expiry_by_kind[item["kind"]])} for item in legacy]
     assert (await owner_get(auth, TASKS + EXPIRY))["items"] == expanded
     assert (await owner_get(auth, TASKS.replace(str(BA), str(BA2)) + EXPIRY))["items"] == []
     foreign = await auth.client.get(

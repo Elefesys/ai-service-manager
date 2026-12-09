@@ -372,7 +372,7 @@ async def fresh_worker(wire, provider, *, barrier=None, via_factory=False):
         adapter = ControlledAdapter(environment="TEST", barrier=barrier)
         if via_factory:
             worker, _ = application(
-                SimpleNamespace(kernel=database, schema_revision="0051"),
+                SimpleNamespace(kernel=database, schema_revision="0052"),
                 adapter=adapter,
                 telegram=transport,
             )
@@ -727,7 +727,7 @@ async def test_m9_upgrade_preserves_existing_appointment_with_reminders_off(sche
             before = await facts(h, appt)
         finally:
             await _migrate("upgrade", "0046")
-            await _migrate("upgrade", "0051")
+            await _migrate("upgrade", "0052")
         assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
         assert await facts(h, appt) == before
         assert await scalar(h, "SELECT count(*) FROM platform.appointment_reminders") == 0

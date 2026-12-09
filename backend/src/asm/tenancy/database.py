@@ -192,6 +192,13 @@ class TenantUnitOfWork:
             self._failed = True
             raise
 
+    async def owner_ai_usage(self, business: UUID, start: datetime, end: datetime) -> object:
+        return await self._service_request_execute(
+            "SELECT platform.owner_ai_usage(:business,CAST(:period_from AS timestamptz),"
+            "CAST(:period_to AS timestamptz))",
+            {"business": business, "period_from": start, "period_to": end},
+        )
+
     async def service_request_owner_create(
         self, business: UUID, conversation: UUID, key: str, body: dict[str, object]
     ) -> Any:

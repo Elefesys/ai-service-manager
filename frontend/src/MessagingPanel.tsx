@@ -3,7 +3,7 @@ import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } fr
 import { Session } from './api';
 import { EscalationContext } from './escalation-api';
 import { ConversationControl, ControlIntent } from './ConversationControl';
-import { Connection, Conversation, Message, MessagingError, PortfolioMessage, ReadGrant, SendBody, SendReceipt, exactManualText, messagingApi, currentImageEligible, currentPortfolioEligible } from './messaging-api';
+import { Connection, Conversation, Message, MessagingError, PortfolioMessage, ReadGrant, SendBody, SendReceipt, exactManualText, messagingApi, currentImageEligible, currentPortfolioEligible, connectionState } from './messaging-api';
 import { PortfolioError, portfolioApi } from './portfolio-api';
 import { clientLabel } from './owner-calendar-api';
 import type { ReminderTarget } from './ReminderTasks';
@@ -18,7 +18,6 @@ type View = { generation: number; connections: Collection<Connection>; conversat
 const empty = <T,>(): Collection<T> => ({ items: null, cursor: null, busy: false, error: '' });
 const blank = (generation: number): View => ({ generation, connections: empty(), conversations: empty(), messages: empty(), selected: '', draft: '', notice: '', denied: false, image: null, portfolioImage: null, receipt: null });
 const portfolioSource = (m: PortfolioMessage) => [m.version,m.portfolio.item_id,m.portfolio.revision_id,m.portfolio.asset_id,m.portfolio.asset_version_id,m.portfolio.source_sha256].join(':');
-const connectionState: Record<Connection['state'], string> = { AVAILABLE: 'Доступно по наблюдению', DISABLED: 'Подключение отключено', RIGHTS_MISSING: 'Недостаточно прав', UNVERIFIED: 'Требует проверки', UNAVAILABLE: 'Последняя проверка не удалась' };
 const deliveryState: Record<NonNullable<Message['delivery']>['status'], string> = { PENDING: 'В очереди', DISPATCHING: 'Отправка начата', SENT: 'Канал принял', FAILED: 'Отправка отклонена', UNKNOWN: 'Результат неизвестен — повтора нет' };
 const failure = (e: unknown) => e instanceof MessagingError && e.code === 'BILLING_STATE_UNAVAILABLE' ? `Состояние подписки недоступно: ${e.stateReason}.` : e instanceof MessagingError && e.code === 'RATE_LIMITED' ? 'Слишком много запросов. Повторите позже.' : e instanceof MessagingError && e.code === 'INVALID_REQUEST' ? 'Страница недоступна. Обновите список с начала.' : 'Не удалось получить данные. Повторите чтение.';
 function merge<T extends { created_at: string }>(old: T[], next: T[], id: (v: T) => string): T[] {
