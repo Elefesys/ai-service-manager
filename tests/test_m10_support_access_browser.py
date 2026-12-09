@@ -35,6 +35,7 @@ async def test_u5_chromium(db, project, tmp_path):
             json.dumps(
                 {
                     "workspaceLabel": pilot.platform.label,
+                    "neighborLabel": pilot.platform.neighbor_label,
                     "businessName": BUSINESS_NAME,
                     "ownerLogin": OWNER_LOGIN,
                     "operatorLogin": OPS_LOGIN,

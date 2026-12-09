@@ -2078,7 +2078,7 @@ def test_native_host_checks_actual_clean_git_bytes_and_all_component_profiles(
     approval = provisioning.NativeHostApproval.model_validate(approved)
     if damage is None:
         _, profile = provisioning.native_host_source(approval)
-        assert len(profile["functions"]) == 566 and len(profile["columns"]) == 123
+        assert len(profile["functions"]) == 575 and len(profile["columns"]) == 125
     else:
         with pytest.raises(provisioning.ProvisioningError, match="^POLICY_PREREQUISITE_FAILED$"):
             provisioning.native_host_source(approval)
@@ -2190,7 +2190,7 @@ async def test_current_durable_fingerprint_requires_0034_and_all_current_tables(
         assert reads == []
     else:
         fingerprint = await current_durable_fingerprint(connection)
-        assert set(fingerprint) == tables and len(reads) == len(set(reads)) == 123
+        assert set(fingerprint) == tables and len(reads) == len(set(reads)) == 125
         for name in tables:
             expected = "\n".join(
                 sorted(json.dumps(row, sort_keys=True, separators=(",", ":")) for row in rows[name])

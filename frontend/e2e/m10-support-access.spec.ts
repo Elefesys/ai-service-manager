@@ -8,7 +8,7 @@ test.skip(!fixturePath || !ownerSecret || !opsSecret, 'Requires the isolated U5 
 test.use({timezoneId: 'Asia/Novosibirsk'});
 
 type Fixture = {
-  workspaceLabel: string; businessName: string; ownerLogin: string; operatorLogin: string;
+  workspaceLabel: string; neighborLabel: string; businessName: string; ownerLogin: string; operatorLogin: string;
   request: string; otherRequest: string; conversation: string; ownerURL: string; otherOwnerURL: string;
   markers: string[]; reason: string;
 };
@@ -60,9 +60,9 @@ async function confirmAccess(page: Page, fixture: Fixture, minutes: number) {
   return grant;
 }
 
-async function openOpsWorkspace(page: Page, fixture: Fixture) {
+async function openOpsWorkspace(page: Page, label: string) {
   await page.getByRole('region', {name: 'Рабочие пространства'})
-    .getByRole('button', {name: new RegExp(fixture.workspaceLabel)}).click();
+    .getByRole('button', {name: new RegExp(label)}).click();
   await page.getByRole('button', {name: 'Разрешённые заявки'}).click();
   return page.getByRole('region', {name: 'Доступ поддержки'});
 }
@@ -71,6 +71,31 @@ function deferred() {
   let release!: () => void;
   const ready = new Promise<void>(resolve => {release = resolve;});
   return {ready, release};
+}
+
+async function holdRead(page: Page, path: string) {
+  const arrived = deferred();
+  const release = deferred();
+  const finished = deferred();
+  let status = 0;
+  await page.route(url => url.pathname === path, async route => {
+    try {
+      const saved = await route.fetch();
+      status = saved.status();
+      arrived.release();
+      await release.ready;
+      await route.fulfill({response: saved});
+    } catch {
+      // A new read or selection can abort this previously authorized response.
+    } finally {
+      arrived.release();
+      finished.release();
+    }
+  }, {times: 1});
+  return {
+    async wait() { await arrived.ready; expect(status).toBe(200); },
+    async finish() { release.release(); await finished.ready; },
+  };
 }
 
 test('@narrow U5 owner issues access, revokes it, and a second grant expires on the server', async ({browser, baseURL}, info) => {
@@ -88,7 +113,7 @@ test('@narrow U5 owner issues access, revokes it, and a second grant expires on 
     await login(owner, '/', f.ownerLogin, ownerSecret!, 'Войти');
     await ownerGrantControls(owner, f);
     await login(ops, '/ops/', f.operatorLogin, opsSecret!, 'Войти в Platform Ops');
-    const controls = await openOpsWorkspace(ops, f);
+    const controls = await openOpsWorkspace(ops, f.workspaceLabel);
     const card = controls.getByRole('region', {name: 'Сведения о заявке'});
     const item = controls.getByRole('button', {name: 'Заявка #' + f.request.slice(-12)});
     const refresh = controls.getByRole('button', {name: 'Обновить разрешения'});
@@ -120,7 +145,7 @@ test('@narrow U5 owner issues access, revokes it, and a second grant expires on 
 
     async function reloadClosed(path: string) {
       await ops.reload();
-      await openOpsWorkspace(ops, f);
+      await openOpsWorkspace(ops, f.workspaceLabel);
       await expect(controls.getByText('Нет действующих разрешений.')).toBeVisible();
       await expect(card).toHaveCount(0);
       expect((await ops.request.get(path)).status()).toBe(403);
@@ -132,43 +157,33 @@ test('@narrow U5 owner issues access, revokes it, and a second grant expires on 
     expect((await ops.request.get(other)).status()).toBe(403);
     expect((await owner.request.get(originalPath)).status()).toBe(403);
 
+    const switching = await holdRead(ops, originalPath);
+    try {
+      await read.click();
+      await switching.wait();
+      await openOpsWorkspace(ops, f.neighborLabel);
+      await expect(controls.getByText('Нет действующих разрешений.')).toBeVisible();
+    } finally { await switching.finish(); }
+    await expect(card).toHaveCount(0);
+    await openOpsWorkspace(ops, f.workspaceLabel);
+    await open(revokeGrant);
+
     await owner.reload();
     const ownerControls = await ownerGrantControls(owner, f);
     const granted = ownerControls.getByRole('list', {name: 'Выданные разрешения'});
     await expect(granted).toContainText(f.operatorLogin);
     await expect(granted).toContainText(f.reason);
     await expect(granted.locator('time')).toHaveAttribute('datetime', revokeGrant.expires_at);
-    const arrived = deferred();
-    const release = deferred();
-    const finished = deferred();
-    let intercepted = 0;
-    await ops.route(url => url.pathname === originalPath, async route => {
-      try {
-        const saved = await route.fetch();
-        intercepted = saved.status();
-        arrived.release();
-        await release.ready;
-        await route.fulfill({response: saved});
-      } catch {
-        // The tab can abort this already authorized response while it starts a new read.
-      } finally {
-        arrived.release();
-        finished.release();
-      }
-    }, {times: 1});
+    const revoking = await holdRead(ops, originalPath);
     try {
       await read.click();
-      await arrived.ready;
-      expect(intercepted).toBe(200);
+      await revoking.wait();
       const revoked = received(owner, f.ownerURL + '/' + revokeGrant.id + '/revoke', 'POST');
       await granted.getByRole('button', {name: 'Отозвать доступ'}).click();
       expect((await revoked).status()).toBe(200);
       await expect(granted).toContainText('Отозван');
       await expectClosed(originalPath);
-    } finally {
-      release.release();
-      await finished.ready;
-    }
+    } finally { await revoking.finish(); }
     await expect(card).toHaveCount(0);
     await reloadClosed(originalPath);
 

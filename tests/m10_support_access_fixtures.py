@@ -256,7 +256,25 @@ async def snapshot(pilot):
                 {"a": pilot.a.request, "b": pilot.b.request, "foreign": pilot.foreign.request},
             )
         ).all()
-    return await effects(pilot.migrator, pilot.platform) | {"revisions": dict(values)}
+        operations = (
+            (
+                await connection.execute(
+                    text("""
+                  SELECT
+                    (SELECT count(*) FROM app.payment_movements WHERE workspace_id IN (:a,:b)) AS payment_movements,
+                    (SELECT count(*) FROM platform.payment_refund_intents WHERE workspace_id IN (:a,:b)) AS refunds
+                """),
+                    {"a": pilot.a.workspace, "b": pilot.foreign.workspace},
+                )
+            )
+            .mappings()
+            .one()
+        )
+    return (
+        await effects(pilot.migrator, pilot.platform)
+        | dict(operations)
+        | {"revisions": dict(values)}
+    )
 
 
 async def audit(pilot):

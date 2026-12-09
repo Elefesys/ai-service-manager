@@ -143,6 +143,17 @@ async def test_owner_grants_one_subject_and_audits_each_support_outcome(support,
         allowed = await ops.get(a.ops_url(grant_id))
         assert allowed.status_code == 200 and allowed.headers["cache-control"] == "no-store"
         assert allowed.json() == {"request_id": str(a.request), "state": "DRAFT", "revision": "2"}
+        revision_url = (
+            f"{API}/workspaces/{a.workspace}/businesses/{a.business}/intake"
+            f"/conversations/{a.conversation}/service-requests/{a.request}"
+        )
+        denied(
+            await ops.patch(
+                revision_url, headers=ops_headers | {"Idempotency-Key": "ops-revise"}, json={}
+            ),
+            401,
+            "SESSION_REQUIRED",
+        )
         for client, path in (
             (ops, b.ops_url(grant_id)),
             (other, a.ops_url(grant_id)),
