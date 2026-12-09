@@ -1787,6 +1787,13 @@ async def test_real_schema_matches_contract_and_constraints(db):
     _, migrator = db
     contract = json.loads(Path("contracts/tenancy.v1.json").read_text())
     async with migrator.connect() as connection:
+        revision = (
+            await connection.execute(text("SELECT version_num FROM platform.alembic_version"))
+        ).scalar_one()
+        if revision >= "0053":
+            # The tenancy.v1 snapshot describes 0003. Migration 0053 adds a nullable Ops label.
+            contract["columns"]["platform.workspaces"].append("ops_label")
+            contract["nullable_columns"].setdefault("platform.workspaces", []).append("ops_label")
 
         def verify(sync):
             inspector = inspect(sync)
