@@ -709,8 +709,10 @@ async def read_native_context_policy(
         raise ProvisioningError("ACCESS_DENIED") from None
     engine = None
     try:
-        async with asyncio.timeout(3):
+        # Source replay can take longer than the database read as the catalogue grows.
+        async with asyncio.timeout(10):
             runner, expected = await asyncio.to_thread(native_host_source, approval)
+        async with asyncio.timeout(3):
             engine = create_async_engine(
                 url,
                 hide_parameters=True,
@@ -801,8 +803,8 @@ async def commit_native_context_policy(
                 ):
                     raise ProvisioningError("INVALID_INPUT")
             receipt = validated  # commit must complete before any accepted result escapes
-            current = await read_native_context_policy(request, database_url, approval)
-            return CommittedNativePolicy(receipt, current)
+        current = await read_native_context_policy(request, database_url, approval)
+        return CommittedNativePolicy(receipt, current)
     except Exception as error:
         if receipt is not None:
             return CommittedNativePolicy(
