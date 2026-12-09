@@ -52,8 +52,18 @@ def denied(response, status, code):
     assert response.headers["cache-control"] == "no-store"
 
 
-async def test_u4_metadata_scope_and_separate_session_authority(pilot):
+async def test_u4_metadata_scope_and_separate_session_authority(pilot, monkeypatch):
+    from httpx import AsyncHTTPTransport
+
     f, operator, runtime, migration, oldest, oldest_inbox = pilot
+    outbound_requests = 0
+
+    async def external_request(_transport, _request):
+        nonlocal outbound_requests
+        outbound_requests += 1
+        raise AssertionError("Unexpected outbound HTTP from U4")
+
+    monkeypatch.setattr(AsyncHTTPTransport, "handle_async_request", external_request)
     settings = Settings(auth_origins=(ORIGIN,))
     async with browser_session(settings) as owner, browser_session(settings) as ops:
         ready = await ops.get("/health/ready")
@@ -241,7 +251,7 @@ async def test_u4_metadata_scope_and_separate_session_authority(pilot):
         for path in endpoints:
             denied(await ops.get(path), 401, "SESSION_REQUIRED")
         after = await effects(migration, f)
-        assert before == after
+        assert before == after and outbound_requests == 0
         print(
             "U4",
             json.dumps(
@@ -254,6 +264,7 @@ async def test_u4_metadata_scope_and_separate_session_authority(pilot):
                     "revoked": 403,
                     "ended": 401,
                     "unavailable_source": 503,
+                    "outbound_http_requests": outbound_requests,
                     "draft": original_draft["draft_version"],
                     "before": before,
                     "after": after,

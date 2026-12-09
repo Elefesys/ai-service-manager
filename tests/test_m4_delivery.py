@@ -586,8 +586,8 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     body = current["functions"]["platform.platform_ops_health_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": 559,
-        "tables": 122,
+        "other_functions": 565,
+        "tables": 123,
         "result": "PASS",
     }
     assert (
