@@ -9,6 +9,7 @@ from sqlalchemy import text
 from asm.auth.crypto import csrf_value, new_token, token_verifier
 from asm.auth.models import AuthCode, AuthError, BootstrapResponse
 from asm.auth.service import AuthService
+from asm.ops.models import OpsBootstrapResponse
 from asm.ops.repository import call_ops
 
 
@@ -30,17 +31,28 @@ class OpsAuth:
             raise AuthError(AuthCode.ACCESS_DENIED, 403)
         raise AuthError(AuthCode.SESSION_REQUIRED, 401)
 
-    async def bootstrap(self, token: str | None) -> tuple[BootstrapResponse, str | None]:
+    async def bootstrap(self, token: str | None) -> tuple[OpsBootstrapResponse, str | None]:
         async with self.auth.store.transaction() as connection:
             if token is not None:
-                expires = (
-                    await connection.execute(
-                        text("SELECT expires_at FROM platform.auth_session(:hash)"),
-                        {"hash": ops_verifier(token)},
+                session = (
+                    (
+                        await connection.execute(
+                            text("""
+                                SELECT user_account_id IS NOT NULL AS authenticated, expires_at
+                                  FROM platform.auth_session(:hash)
+                            """),
+                            {"hash": ops_verifier(token)},
+                        )
                     )
-                ).scalar_one_or_none()
-                if expires is not None:
-                    return BootstrapResponse(csrf_token=csrf_value(token), expires_at=expires), None
+                    .mappings()
+                    .one_or_none()
+                )
+                if session is not None:
+                    return OpsBootstrapResponse(
+                        csrf_token=csrf_value(token),
+                        expires_at=session["expires_at"],
+                        authenticated=session["authenticated"],
+                    ), None
             fresh = new_token()
             expires = (
                 await connection.execute(
@@ -51,7 +63,9 @@ class OpsAuth:
                     },
                 )
             ).scalar_one()
-        return BootstrapResponse(csrf_token=csrf_value(fresh), expires_at=expires), fresh
+        return OpsBootstrapResponse(
+            csrf_token=csrf_value(fresh), expires_at=expires, authenticated=False
+        ), fresh
 
     async def login(self, token: str, login: str, password: str) -> tuple[BootstrapResponse, str]:
         previous = ops_verifier(token)

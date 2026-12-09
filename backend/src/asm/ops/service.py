@@ -5,10 +5,10 @@ from pydantic import TypeAdapter, ValidationError
 from asm.auth.models import AuthCode, AuthError
 from asm.auth.store import AuthStore
 from asm.ops.auth import ops_verifier
-from asm.ops.models import OpsWorkspace, OpsWorkspaces, WorkspaceHealth
+from asm.ops.models import OpsWorkspaceListItem, OpsWorkspaces, WorkspaceHealth
 from asm.ops.repository import call_ops
 
-_workspace_rows = TypeAdapter(list[OpsWorkspace])
+_workspace_rows = TypeAdapter(list[OpsWorkspaceListItem])
 
 
 async def workspaces(store: AuthStore, token: str, query: str, after: UUID | None) -> OpsWorkspaces:

@@ -4,7 +4,11 @@ from uuid import UUID
 
 from pydantic import Field
 
-from asm.auth.models import StrictModel
+from asm.auth.models import BootstrapResponse, StrictModel
+
+
+class OpsBootstrapResponse(BootstrapResponse):
+    authenticated: bool
 
 
 class OpsWorkspace(StrictModel):
@@ -13,8 +17,12 @@ class OpsWorkspace(StrictModel):
     status: Literal["ACTIVE", "ARCHIVED"]
 
 
+class OpsWorkspaceListItem(OpsWorkspace):
+    has_dead_jobs: bool
+
+
 class OpsWorkspaces(StrictModel):
-    items: list[OpsWorkspace] = Field(max_length=50)
+    items: list[OpsWorkspaceListItem] = Field(max_length=50)
     next_after: UUID | None
 
 

@@ -1,7 +1,8 @@
 import { ApiError, jsonPost, parseBootstrap, request } from './api';
 
 export type OpsWorkspace = { id: string; label: string; status: 'ACTIVE' | 'ARCHIVED' };
-type OpsWorkspaces = { items: OpsWorkspace[]; next_after: string | null };
+export type OpsWorkspaceListItem = OpsWorkspace & { has_dead_jobs: boolean };
+type OpsWorkspaces = { items: OpsWorkspaceListItem[]; next_after: string | null };
 export type QueueHealth = {
   source: 'platform.inbox_events' | 'app.outbox_events';
   depth: number;
@@ -31,7 +32,14 @@ export type WorkspaceHealth = {
 
 export const opsApi = {
   async bootstrap(signal: AbortSignal) {
-    return parseBootstrap(await (await request('/ops/auth/bootstrap', jsonPost({ 'X-CSRF-Bootstrap': '1' }), signal)).json());
+    const response = await request('/ops/auth/bootstrap', jsonPost({ 'X-CSRF-Bootstrap': '1' }), signal);
+    const value: unknown = await response.json();
+    if (typeof value !== 'object' || value === null || !('authenticated' in value) ||
+        typeof value.authenticated !== 'boolean') {
+      throw new ApiError(502, 'INVALID_RESPONSE');
+    }
+    const { authenticated, ...challenge } = value;
+    return { ...parseBootstrap(challenge), authenticated };
   },
   async login(login: string, password: string, csrf: string, signal: AbortSignal) {
     return parseBootstrap(await (await request('/ops/auth/login', jsonPost({ 'X-CSRF-Token': csrf }, { login, password }), signal)).json());

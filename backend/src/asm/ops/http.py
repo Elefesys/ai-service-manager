@@ -17,7 +17,7 @@ from asm.auth.models import (
 from asm.auth.service import AuthService
 from asm.ops import service
 from asm.ops.auth import OpsAuth
-from asm.ops.models import OpsWorkspaces, WorkspaceHealth
+from asm.ops.models import OpsBootstrapResponse, OpsWorkspaces, WorkspaceHealth
 
 
 def install_ops(
@@ -41,7 +41,7 @@ def install_ops(
     @router.post("/auth/bootstrap")
     async def ops_bootstrap(
         request: Request, body: EmptyRequest, response: Response
-    ) -> BootstrapResponse:
+    ) -> OpsBootstrapResponse:
         if request.headers.getlist("x-csrf-bootstrap") != ["1"]:
             raise AuthError(AuthCode.CSRF_REJECTED, 403)
         result, fresh = await ops_auth.bootstrap(ops_cookie(request))

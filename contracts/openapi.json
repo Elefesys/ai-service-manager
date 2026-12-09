@@ -9079,6 +9079,31 @@
         "title": "OpenCheckout",
         "type": "object"
       },
+      "OpsBootstrapResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "authenticated": {
+            "title": "Authenticated",
+            "type": "boolean"
+          },
+          "csrf_token": {
+            "title": "Csrf Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "csrf_token",
+          "expires_at",
+          "authenticated"
+        ],
+        "title": "OpsBootstrapResponse",
+        "type": "object"
+      },
       "OpsWorkspace": {
         "additionalProperties": false,
         "properties": {
@@ -9108,12 +9133,46 @@
         "title": "OpsWorkspace",
         "type": "object"
       },
+      "OpsWorkspaceListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "has_dead_jobs": {
+            "title": "Has Dead Jobs",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ACTIVE",
+              "ARCHIVED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "status",
+          "has_dead_jobs"
+        ],
+        "title": "OpsWorkspaceListItem",
+        "type": "object"
+      },
       "OpsWorkspaces": {
         "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/OpsWorkspace"
+              "$ref": "#/components/schemas/OpsWorkspaceListItem"
             },
             "maxItems": 50,
             "title": "Items",
@@ -16532,7 +16591,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BootstrapResponse"
+                  "$ref": "#/components/schemas/OpsBootstrapResponse"
                 }
               }
             },

@@ -19,6 +19,7 @@ from scripts.provision_local_ops import provision
 
 OWNER_LOGIN = "u4.synthetic.owner"
 OPS_LOGIN = "u4.synthetic.operator"
+SUCCESSOR_LOGIN = "u4.synthetic.successor"
 OPS_PREFIX = "/api/v1/ops"
 MARKERS = {
     "text": "U4-PRIVATE-CLIENT-TEXT",
@@ -42,7 +43,10 @@ class Pilot:
     unavailable_connection: UUID = field(default_factory=uuid4)
     dead_job: UUID = field(default_factory=uuid4)
     expired_job: UUID = field(default_factory=uuid4)
+    label: str = "pilot-a"
+    neighbor_label: str = "pilot-b"
     password: str = field(default_factory=new_token, repr=False)
+    successor_password: str = field(default_factory=new_token, repr=False)
 
     @property
     def draft_path(self):
@@ -71,10 +75,15 @@ async def seed_owner(connection, pilot, revision):
     if revision == "0053":
         await connection.execute(
             text("""
-              UPDATE platform.workspaces SET ops_label=CASE WHEN id=:workspace THEN 'pilot-a' ELSE 'pilot-b' END
+              UPDATE platform.workspaces SET ops_label=CASE WHEN id=:workspace THEN :label ELSE :neighbor_label END
                WHERE id IN (:workspace,:neighbor)
             """),
-            account | {"neighbor": pilot.neighbor},
+            account
+            | {
+                "neighbor": pilot.neighbor,
+                "label": pilot.label,
+                "neighbor_label": pilot.neighbor_label,
+            },
         )
     await connection.execute(
         text("""
@@ -278,13 +287,12 @@ async def effects(migrator, pilot):
         )
 
 
-async def cleanup(migrator, pilot, operator=None):
+async def cleanup(migrator, pilot, operators=()):
     async with migrator.begin() as connection:
         ids = {
             "a": pilot.workspace,
             "b": pilot.neighbor,
-            "owner": pilot.owner,
-            "operator": operator,
+            "accounts": [pilot.owner, *operators],
         }
         for table in (
             "platform.messaging_jobs",
@@ -308,30 +316,39 @@ async def cleanup(migrator, pilot, operator=None):
         await connection.execute(text("DELETE FROM platform.workspaces WHERE id IN (:a,:b)"), ids)
         for table in ("auth_sessions", "platform_role_assignments", "auth_credentials"):
             await connection.execute(
-                text(f"DELETE FROM platform.{table} WHERE user_account_id IN (:owner,:operator)"),
+                text(f"DELETE FROM platform.{table} WHERE user_account_id=ANY(:accounts)"),
                 ids,
             )
         await connection.execute(
-            text("DELETE FROM platform.user_accounts WHERE id IN (:owner,:operator)"), ids
+            text("DELETE FROM platform.user_accounts WHERE id=ANY(:accounts)"), ids
         )
+
+
+@asynccontextmanager
+async def prepared_pilot(db, pilot):
+    runtime, migrator = db
+    async with migrator.begin() as connection:
+        await seed_owner(connection, pilot, "0053")
+        oldest, oldest_inbox = await seed_queues(connection, pilot)
+    operators = []
+    try:
+        for login, password in (
+            (OPS_LOGIN, pilot.password),
+            (SUCCESSOR_LOGIN, pilot.successor_password),
+        ):
+            provisioned = await provision(
+                "TEST", os.environ["ASM_MIGRATION_DATABASE_URL"], login, password
+            )
+            operators.append(UUID(provisioned["user_account_id"]))
+        yield pilot, tuple(operators), runtime, migrator, oldest, oldest_inbox
+    finally:
+        await cleanup(migrator, pilot, operators)
 
 
 @pytest_asyncio.fixture
 async def pilot(db):
-    runtime, migrator = db
-    pilot = Pilot()
-    async with migrator.begin() as connection:
-        await seed_owner(connection, pilot, "0053")
-        oldest, oldest_inbox = await seed_queues(connection, pilot)
-    operator = None
-    try:
-        provisioned = await provision(
-            "TEST", os.environ["ASM_MIGRATION_DATABASE_URL"], OPS_LOGIN, pilot.password
-        )
-        operator = UUID(provisioned["user_account_id"])
-        yield pilot, operator, runtime, migrator, oldest, oldest_inbox
-    finally:
-        await cleanup(migrator, pilot, operator)
+    async with prepared_pilot(db, Pilot()) as prepared:
+        yield prepared
 
 
 async def revoke(migrator, operator):

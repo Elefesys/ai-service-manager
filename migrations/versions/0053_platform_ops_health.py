@@ -71,8 +71,13 @@ DEFINITIONS = {
           RAISE EXCEPTION 'INVALID_REQUEST' USING ERRCODE='P3201';
         END IF;
         RETURN (
-          SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'label',label,'status',status)
-            ORDER BY id),'[]'::jsonb)
+          SELECT coalesce(jsonb_agg(jsonb_build_object(
+            'id',matches.id,'label',matches.label,'status',matches.status,
+            'has_dead_jobs',EXISTS(
+              SELECT 1 FROM platform.messaging_jobs jobs
+              WHERE jobs.workspace_id=matches.id AND jobs.status='DEAD'
+            )
+          ) ORDER BY matches.id),'[]'::jsonb)
           FROM (
             SELECT id,status,coalesce(ops_label,'Workspace '||upper(right(id::text,12))) AS label
             FROM platform.workspaces

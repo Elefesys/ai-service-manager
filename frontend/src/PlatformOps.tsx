@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, type Bootstrap } from './api';
-import { opsApi, type JobFaults, type OpsWorkspace, type QueueHealth, type WorkspaceHealth } from './ops-api';
+import { ApiError } from './api';
+import { opsApi, type JobFaults, type OpsWorkspaceListItem, type QueueHealth, type WorkspaceHealth } from './ops-api';
 
-type Phase = 'checking' | 'signed-out' | 'active' | 'denied' | 'unavailable';
+type Phase = 'checking' | 'signed-out' | 'active' | 'denied' | 'handover' | 'unavailable';
 const sessionRecheckMs = 10_000;
 const denial = 'Доступ к диагностике закрыт. Требуется действующая сессия оператора.';
 const sourceUnavailable = 'Источник диагностики PostgreSQL недоступен.';
@@ -17,7 +17,6 @@ function rememberWorkspace(id: string | null) {
 
 export function PlatformOps() {
   const [phase, setPhase] = useState<Phase>('checking');
-  const [session, setSession] = useState<Bootstrap | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
@@ -33,9 +32,13 @@ export function PlatformOps() {
     pending.current?.abort();
     rememberWorkspace(null);
     if (isAccessFailure(failure)) {
-      setPhase(failure.status === 403 ? 'denied' : 'signed-out');
-      setError(failure.status === 403 ? denial : '');
-      if (failure.status === 401) setSession(null);
+      if (failure.status === 401) {
+        setPhase('signed-out');
+        setError('');
+      } else {
+        setPhase((current) => current === 'active' || current === 'handover' ? 'handover' : 'denied');
+        setError(denial);
+      }
     } else {
       setPhase('unavailable');
       setError(sourceUnavailable);
@@ -46,9 +49,8 @@ export function PlatformOps() {
   const recheck = useCallback(async () => {
     const controller = begin();
     try {
-      const current = await opsApi.session(controller.signal);
+      await opsApi.session(controller.signal);
       if (controller.signal.aborted) return;
-      setSession(current);
       setPhase('active');
       setError('');
     } catch (failure) {
@@ -80,9 +82,13 @@ export function PlatformOps() {
     setError('');
     try {
       const challenge = await opsApi.bootstrap(controller.signal);
-      const current = await opsApi.login(login, password, challenge.csrf_token, controller.signal);
       if (controller.signal.aborted) return;
-      setSession(current);
+      if (challenge.authenticated) {
+        setPhase('handover');
+        return;
+      }
+      await opsApi.login(login, password, challenge.csrf_token, controller.signal);
+      if (controller.signal.aborted) return;
       setPhase('active');
     } catch (failure) {
       if (controller.signal.aborted) return;
@@ -107,10 +113,10 @@ export function PlatformOps() {
     try {
       // Read the current cookie's CSRF so a lost login response can still be followed by logout.
       const current = await opsApi.bootstrap(controller.signal);
-      await opsApi.logout(current.csrf_token, controller.signal);
+      if (controller.signal.aborted) return;
+      if (current.authenticated) await opsApi.logout(current.csrf_token, controller.signal);
       if (controller.signal.aborted) return;
       setPhase('signed-out');
-      setSession(null);
     } catch (failure) {
       if (!controller.signal.aborted) closeDetails(failure);
     } finally {
@@ -131,8 +137,16 @@ export function PlatformOps() {
     </>}
     {phase === 'unavailable' && <button className="secondary" type="button" onClick={() => void recheck()}>Проверить сессию</button>}
     {phase !== 'active' && phase !== 'checking' && <>
-      <OperatorLogin onLogin={signIn} busy={busy} />
-      {(session || phase === 'denied') && <button className="secondary" type="button" disabled={busy} onClick={() => void signOut()}>Завершить сессию оператора</button>}
+      {phase === 'handover'
+        ? <section className="panel ops-login" aria-labelledby="ops-handover">
+          <h2 id="ops-handover">Смена оператора</h2>
+          <p>Завершите прежнюю сессию, чтобы войти под другой учётной записью.</p>
+          <button type="button" disabled={busy} onClick={() => void signOut()}>Завершить сессию оператора</button>
+        </section>
+        : <>
+          <OperatorLogin onLogin={signIn} busy={busy} />
+          {phase !== 'signed-out' && <button className="secondary" type="button" disabled={busy} onClick={() => void signOut()}>Завершить сессию оператора</button>}
+        </>}
     </>}
   </>;
 }
@@ -186,7 +200,7 @@ function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: 
   const [request, setRequest] = useState<{ query: string; after: string | null }>({ query: '', after: null });
   const [selected, setSelected] = useState<string | null>(() =>
     typeof window.history.state?.opsWorkspace === 'string' ? window.history.state.opsWorkspace : null);
-  const [items, setItems] = useState<OpsWorkspace[]>([]);
+  const [items, setItems] = useState<OpsWorkspaceListItem[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [listing, setListing] = useState(true);
   const [listError, setListError] = useState('');
@@ -264,7 +278,9 @@ function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: 
       {items.length > 0 && <ul className="ops-list">
         {items.map((item) => <li key={item.id}>
           <button type="button" className="business" aria-pressed={selected === item.id} onClick={() => select(item.id)}>
-            {item.label}{item.status === 'ARCHIVED' && <small>Архив</small>}
+            <span>{item.label}</span>
+            {item.has_dead_jobs && <small className="error">Ошибка задания (DEAD)</small>}
+            {item.status === 'ARCHIVED' && <small>Архив</small>}
           </button>
         </li>)}
       </ul>}

@@ -15,6 +15,7 @@ from m10_platform_ops_fixtures import (
     OPS_LOGIN,
     OPS_PREFIX,
     OWNER_LOGIN,
+    SUCCESSOR_LOGIN,
     WORKER_MARKER,
     Pilot,
     browser_session,
@@ -33,15 +34,21 @@ pytestmark = pytest.mark.integration
 ORIGIN = "http://127.0.0.1:8000"
 
 
-async def login(client, prefix, login_name, password):
-    headers = {"Origin": ORIGIN}
-    bootstrap = await client.post(
-        f"{prefix}/bootstrap", headers=headers | {"X-CSRF-Bootstrap": "1"}, json={}
+async def bootstrap(client, prefix):
+    response = await client.post(
+        f"{prefix}/bootstrap", headers={"Origin": ORIGIN, "X-CSRF-Bootstrap": "1"}, json={}
     )
-    assert bootstrap.status_code == 200
+    assert response.status_code == 200
+    return response.json()
+
+
+async def login(client, prefix, login_name, password):
+    challenge = await bootstrap(client, prefix)
+    if prefix == f"{OPS_PREFIX}/auth":
+        assert challenge["authenticated"] is False
     return await client.post(
         f"{prefix}/login",
-        headers=headers | {"X-CSRF-Token": bootstrap.json()["csrf_token"]},
+        headers={"Origin": ORIGIN, "X-CSRF-Token": challenge["csrf_token"]},
         json={"login": login_name, "password": password},
     )
 
@@ -55,7 +62,7 @@ def denied(response, status, code):
 async def test_u4_metadata_scope_and_separate_session_authority(pilot, monkeypatch):
     from httpx import AsyncHTTPTransport
 
-    f, operator, runtime, migration, oldest, oldest_inbox = pilot
+    f, (operator, _), runtime, migration, oldest, oldest_inbox = pilot
     outbound_requests = 0
 
     async def external_request(_transport, _request):
@@ -121,9 +128,19 @@ async def test_u4_metadata_scope_and_separate_session_authority(pilot, monkeypat
             denied(await separate.get(f.health()), 401, "SESSION_REQUIRED")
 
         rows = (await ops.get(directory, params={"q": "PILOT"})).json()
-        assert {row["label"]: row["id"] for row in rows["items"]} == {
-            "pilot-a": str(f.workspace),
-            "pilot-b": str(f.neighbor),
+        assert {row["label"]: row for row in rows["items"]} == {
+            "pilot-a": {
+                "id": str(f.workspace),
+                "label": "pilot-a",
+                "status": "ACTIVE",
+                "has_dead_jobs": True,
+            },
+            "pilot-b": {
+                "id": str(f.neighbor),
+                "label": "pilot-b",
+                "status": "ACTIVE",
+                "has_dead_jobs": False,
+            },
         }
         assert rows["next_after"] is None
         assert (await ops.get(directory, params={"q": "pilot-b"})).json()["items"][0]["id"] == str(
@@ -240,16 +257,24 @@ async def test_u4_metadata_scope_and_separate_session_authority(pilot, monkeypat
         await revoke(migration, operator)
         for path in (*endpoints, f"{OPS_PREFIX}/auth/session"):
             denied(await ops.get(path), 403, "ACCESS_DENIED")
+        previous_challenge = await bootstrap(ops, f"{OPS_PREFIX}/auth")
+        assert previous_challenge == ops_login.json() | {"authenticated": True}
         assert (
             await ops.post(
                 f"{OPS_PREFIX}/auth/logout",
-                headers={"Origin": ORIGIN, "X-CSRF-Token": ops_login.json()["csrf_token"]},
+                headers={"Origin": ORIGIN, "X-CSRF-Token": previous_challenge["csrf_token"]},
                 json={},
             )
         ).status_code == 204
-        ops.cookies.set("asm_ops_session_local", ops_token)
-        for path in endpoints:
-            denied(await ops.get(path), 401, "SESSION_REQUIRED")
+        successor_login = await login(
+            ops, f"{OPS_PREFIX}/auth", SUCCESSOR_LOGIN, f.successor_password
+        )
+        assert successor_login.status_code == 200
+        assert (await ops.get(directory, params={"q": "PILOT"})).json() == rows
+        async with browser_session(settings) as previous:
+            previous.cookies.set("asm_ops_session_local", ops_token)
+            for path in endpoints:
+                denied(await previous.get(path), 401, "SESSION_REQUIRED")
         after = await effects(migration, f)
         assert before == after and outbound_requests == 0
         print(
@@ -263,6 +288,7 @@ async def test_u4_metadata_scope_and_separate_session_authority(pilot, monkeypat
                     "owner": 403,
                     "revoked": 403,
                     "ended": 401,
+                    "successor_login": 200,
                     "unavailable_source": 503,
                     "outbound_http_requests": outbound_requests,
                     "draft": original_draft["draft_version"],
