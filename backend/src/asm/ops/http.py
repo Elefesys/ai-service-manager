@@ -18,6 +18,7 @@ from asm.auth.service import AuthService
 from asm.ops import service
 from asm.ops.auth import OpsAuth
 from asm.ops.models import OpsBootstrapResponse, OpsWorkspaces, WorkspaceHealth
+from asm.ops.support_access import install_ops_support_access, install_owner_support_access
 
 
 def install_ops(
@@ -88,4 +89,6 @@ def install_ops(
     async def ops_workspace_health(request: Request, workspace_id: UUID) -> WorkspaceHealth:
         return await service.workspace_health(auth.store, await read_token(request), workspace_id)
 
+    install_ops_support_access(router, auth.store, read_token)
     app.include_router(router)
+    install_owner_support_access(app, auth.store, settings)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from './api';
+import { SupportAccess } from './SupportAccess';
 import { opsApi, type JobFaults, type OpsWorkspaceListItem, type QueueHealth, type WorkspaceHealth } from './ops-api';
 
 type Phase = 'checking' | 'signed-out' | 'active' | 'denied' | 'handover' | 'unavailable';
@@ -291,6 +292,7 @@ function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: 
       {detailError && <p role="alert">{detailError}</p>}
       {detail?.workspace.id === selected ? <HealthCard health={detail} /> : !detailError && <p role="status">Загружаем диагностику…</p>}
     </section>}
+    {selected && <SupportAccess key={selected} workspace={selected} onSessionFailure={onAccessFailure}/>}
   </>;
 }
 
