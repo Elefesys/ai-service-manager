@@ -148,56 +148,22 @@ async def complete_usage_embedding(h, reserved, client):
     assert receipt["state"] == outcome["kind"]
 
 
-async def record_owner_usage_response_cases(h):
-    """Record real completion states on a controlled transport for U3 and OWNER HTTP."""
-    provider_calls = dict.fromkeys(("vision", "embedding", "unknown", "disabled"), 0)
+def usage_transport(provider_calls, kind, body=None):
+    def send(request):
+        provider_calls[kind] += 1
+        assert provider_calls[kind] == 1 and request.method == "POST"
+        if body is None:
+            raise httpx.ReadTimeout("Controlled missing model response")
+        return wire_response(body)
 
-    def transport(kind, body=None):
-        def send(request):
-            provider_calls[kind] += 1
-            assert provider_calls[kind] == 1 and request.method == "POST"
-            if body is None:
-                raise httpx.ReadTimeout("Controlled missing model response")
-            return wire_response(body)
+    return httpx.MockTransport(send)
 
-        return httpx.MockTransport(send)
 
-    vision_response = vision_body()
-    del vision_response["usage"]["cost"]
-    vision = await reserve_usage_vision(h, BA)
-    await complete_usage_vision(h, BA, vision, VisionClient(transport("vision", vision_response)))
-
-    embedding_response = embedding_body()
-    del embedding_response["usage"]["cost"]
-    embedding = await reserve_usage_embedding(h, BA, "Synthetic source with valid usage counters.")
-    await complete_usage_embedding(
-        h, embedding, EmbeddingClient(transport("embedding", embedding_response))
-    )
-
-    disabled = await reserve_usage_vision(h, BA2)
-    # A default-off client must return without even entering its transport layer.
-    with patch(
-        "asm.ai.vision._bounded_http", side_effect=AssertionError("Disabled transport")
-    ) as send:
-        await complete_usage_vision(h, BA2, disabled, VisionClient())
-        provider_calls["disabled"] = send.call_count
-        send.assert_not_called()
-
-    unknown = await reserve_usage_embedding(h, BA2, "Controlled timeout with no response.")
-    await complete_usage_embedding(h, unknown, EmbeddingClient(transport("unknown")))
-    pending = await reserve_usage_vision(h, BA2)
-
+async def read_usage_cases(h, cases):
     def period(start, end):
         return {"from": start.isoformat(), "to": end.isoformat()}
 
     facts, fact_at = {}, {}
-    cases = (
-        ("vision", BA, "vision_analyses", "completion", vision["analysis_id"]),
-        ("embedding", BA, "knowledge_embedding_calls", "outcome", embedding["call_id"]),
-        ("disabled", BA2, "vision_analyses", "completion", disabled["analysis_id"]),
-        ("unknown", BA2, "knowledge_embedding_calls", "outcome", unknown["call_id"]),
-        ("pending", BA2, "vision_analyses", "completion", pending["analysis_id"]),
-    )
     for kind, business, table, data, identifier in cases:
         fact = await scalar(
             h,
@@ -212,6 +178,57 @@ async def record_owner_usage_response_cases(h):
         assert fact["id"] == identifier
         fact_at[kind] = datetime.fromisoformat(fact.pop("at")).astimezone(UTC)
         facts[kind] = fact
+    start = min(fact_at.values()).replace(second=0, microsecond=0)
+    end = max(fact_at.values()).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    return {
+        "period": period(start, end),
+        "case_periods": {kind: period(at, at + TICK) for kind, at in fact_at.items()},
+        "facts": facts,
+    }
+
+
+async def record_owner_usage_response_cases(h):
+    """Record real completion states on a controlled transport for U3 and OWNER HTTP."""
+    provider_calls = dict.fromkeys(("vision", "embedding", "unknown", "disabled"), 0)
+
+    vision_response = vision_body()
+    del vision_response["usage"]["cost"]
+    vision = await reserve_usage_vision(h, BA)
+    await complete_usage_vision(
+        h, BA, vision, VisionClient(usage_transport(provider_calls, "vision", vision_response))
+    )
+
+    embedding_response = embedding_body()
+    del embedding_response["usage"]["cost"]
+    embedding = await reserve_usage_embedding(h, BA, "Synthetic source with valid usage counters.")
+    await complete_usage_embedding(
+        h, embedding, EmbeddingClient(usage_transport(provider_calls, "embedding", embedding_response))
+    )
+
+    disabled = await reserve_usage_vision(h, BA2)
+    # A default-off client must return without even entering its transport layer.
+    with patch(
+        "asm.ai.vision._bounded_http", side_effect=AssertionError("Disabled transport")
+    ) as send:
+        await complete_usage_vision(h, BA2, disabled, VisionClient())
+        provider_calls["disabled"] = send.call_count
+        send.assert_not_called()
+
+    unknown = await reserve_usage_embedding(h, BA2, "Controlled timeout with no response.")
+    await complete_usage_embedding(
+        h, unknown, EmbeddingClient(usage_transport(provider_calls, "unknown"))
+    )
+    pending = await reserve_usage_vision(h, BA2)
+
+    cases = (
+        ("vision", BA, "vision_analyses", "completion", vision["analysis_id"]),
+        ("embedding", BA, "knowledge_embedding_calls", "outcome", embedding["call_id"]),
+        ("disabled", BA2, "vision_analyses", "completion", disabled["analysis_id"]),
+        ("unknown", BA2, "knowledge_embedding_calls", "outcome", unknown["call_id"]),
+        ("pending", BA2, "vision_analyses", "completion", pending["analysis_id"]),
+    )
+    observed = await read_usage_cases(h, cases)
+    facts = observed["facts"]
     for kind, state, code, tokens in (
         ("vision", "ERROR", "COST_UNKNOWN", {"input_tokens": 100, "output_tokens": 50}),
         ("embedding", "ERROR", "COST_LIMIT", {"prompt_tokens": 8, "total_tokens": 8}),
@@ -230,16 +247,118 @@ async def record_owner_usage_response_cases(h):
             else {"status": "UNKNOWN", "amount": None, "currency": "RUB"},
         }
     assert provider_calls == {"vision": 1, "embedding": 1, "unknown": 1, "disabled": 0}
-    start = min(fact_at.values()).replace(second=0, microsecond=0)
-    end = max(fact_at.values()).replace(second=0, microsecond=0) + timedelta(minutes=1)
-    return {
-        "period": period(start, end),
-        "response_period": period(start, end),
+    return observed | {
+        "response_period": observed["period"],
         "control_business": str(BA2),
-        "case_periods": {kind: period(at, at + TICK) for kind, at in fact_at.items()},
-        "facts": facts,
         "provider_calls": provider_calls,
     }
+
+
+def vision_body_with_usage_details(cached_tokens, *, cost=None):
+    response = vision_body()
+    response["usage"] = {
+        "prompt_tokens": 57,
+        "completion_tokens": 11,
+        "total_tokens": 68,
+        "prompt_tokens_details": {"cached_tokens": cached_tokens},
+    }
+    if cost is not None:
+        response["usage"]["cost"] = cost
+    return response
+
+
+async def record_owner_usage_detail_cases(h):
+    """Record accepted and rejected details through the same controlled adapters."""
+    provider_calls = dict.fromkeys(
+        ("accepted_vision", "accepted_embedding", "rejected_vision", "rejected_embedding"), 0
+    )
+    cases = []
+    for label, business, cached in (("accepted", BA, 2), ("rejected", BA2, -1)):
+        vision = await reserve_usage_vision(h, business)
+        vision_key = f"{label}_vision"
+        await complete_usage_vision(
+            h,
+            business,
+            vision,
+            VisionClient(
+                usage_transport(provider_calls, vision_key, vision_body_with_usage_details(cached))
+            ),
+        )
+        cases.append((vision_key, business, "vision_analyses", "completion", vision["analysis_id"]))
+
+        embedding = await reserve_usage_embedding(h, business, "Synthetic source for token details.")
+        embedding_key = f"{label}_embedding"
+        response = embedding_body()
+        response["usage"] = {
+            "prompt_tokens": 13,
+            "completion_tokens": 0,
+            "total_tokens": 13,
+            "prompt_tokens_details": {"cached_tokens": cached},
+        }
+        await complete_usage_embedding(
+            h, embedding, EmbeddingClient(usage_transport(provider_calls, embedding_key, response))
+        )
+        cases.append(
+            (embedding_key, business, "knowledge_embedding_calls", "outcome", embedding["call_id"])
+        )
+
+    observed = await read_usage_cases(h, cases)
+    unknown_cost = {"status": "UNKNOWN", "amount": None, "currency": "RUB"}
+    for label, cached, vision_error, embedding_error in (
+        ("accepted", 2, "COST_UNKNOWN", "COST_LIMIT"),
+        ("rejected", -1, "USAGE_INVALID", "USAGE_INVALID"),
+    ):
+        vision_fact = observed["facts"][f"{label}_vision"]
+        assert vision_fact == {
+            "id": vision_fact["id"],
+            "state": "ERROR",
+            "request_id": None,
+            "usage": {"input_tokens": 57, "output_tokens": 11},
+            "cost": unknown_cost,
+            "error_code": vision_error,
+        }
+        embedding_fact = observed["facts"][f"{label}_embedding"]
+        assert embedding_fact == {
+            "id": embedding_fact["id"],
+            "state": "ERROR",
+            "request_id": None,
+            "usage": {
+                "prompt_tokens": 13,
+                "completion_tokens": 0,
+                "total_tokens": 13,
+                "prompt_tokens_details": {"cached_tokens": cached},
+            },
+            "cost": unknown_cost,
+            "error_code": embedding_error,
+        }
+    assert provider_calls == dict.fromkeys(provider_calls, 1)
+    return observed | {
+        "business": str(BA),
+        "control_business": str(BA2),
+        "provider_calls": provider_calls,
+    }
+
+
+async def record_rejected_vision_with_cost(h):
+    provider_calls = {"vision": 0}
+    response = vision_body_with_usage_details(-1, cost="0.01")
+    vision = await reserve_usage_vision(h, BA2)
+    await complete_usage_vision(
+        h, BA2, vision, VisionClient(usage_transport(provider_calls, "vision", response))
+    )
+    observed = await read_usage_cases(
+        h, [("vision", BA2, "vision_analyses", "completion", vision["analysis_id"])]
+    )
+    assert observed["facts"]["vision"] == {
+        "id": vision["analysis_id"],
+        "state": "ERROR",
+        "request_id": None,
+        "usage": {"input_tokens": 57, "output_tokens": 11},
+        "cost": {"status": "CONFIRMED", "amount": "0.01", "currency": "RUB"},
+        "error_code": "USAGE_INVALID",
+    }
+    assert provider_calls == {"vision": 1}
+    return observed | {"provider_calls": provider_calls}
 
 
 async def seed_owner_ai_usage(connection, *, workspace, business, actor, start, end):

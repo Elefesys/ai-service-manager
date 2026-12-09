@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { OwnerUsage, UsagePeriod } from '../src/owner-settings-api';
 
 const fixtureFile = process.env.ASM_BROWSER_M101C_FIXTURE;
@@ -204,8 +205,18 @@ test('U3 keeps the published consultation separate from its draft @narrow', asyn
   console.log('U3 scope', JSON.stringify({ lastCheck: fixture.lastCheck, foreignWorkspace: 403, foreignBusiness: 404, revokedOwner: 403, staleResponseVisible: false, browserWrites }));
 });
 
-test('R1 counts received model responses with unknown costs @narrow', async ({ page }) => {
-  test.skip(!fixtureFile || !passwordFile || baseline, 'requires the prepared PostgreSQL R1 fixture');
+type UsageEvidence = {
+  total: number[];
+  vision: number[];
+  embedding: number[];
+};
+
+const received: UsageEvidence = { total: [2, 2, 0, 0], vision: [1, 1, 0, 0], embedding: [1, 1, 0, 0] };
+const rejected: UsageEvidence = { total: [0, 0, 0, 2], vision: [0, 0, 0, 1], embedding: [0, 0, 0, 1] };
+const controls: UsageEvidence = { total: [0, 0, 1, 2], vision: [0, 0, 1, 1], embedding: [0, 0, 0, 1] };
+
+async function checkRecordedUsage(page: Page, revision: 'R1' | 'R2') {
+  test.skip(!fixtureFile || !passwordFile || baseline, `requires the prepared PostgreSQL ${revision} fixture`);
   test.setTimeout(60_000);
   const fixture = JSON.parse(readFileSync(fixtureFile!, 'utf8')) as {
     workspace: string; a: string; b: string; login: string; period: UsagePeriod;
@@ -214,6 +225,13 @@ test('R1 counts received model responses with unknown costs @narrow', async ({ p
   const usage = overview.getByRole('region', { name: 'Использование ИИ' });
   const from = fixture.period.from.slice(0, 16);
   const to = fixture.period.to.slice(0, 16);
+  const writes: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(`/api/v1/workspaces/${fixture.workspace}/`) && request.method() !== 'GET') {
+      writes.push(`${request.method()} ${path}`);
+    }
+  });
 
   async function choose(label: 'A' | 'A2') {
     await page.getByRole('button').filter({ has: page.getByText(label, { exact: true }) }).click();
@@ -221,7 +239,7 @@ test('R1 counts received model responses with unknown costs @narrow', async ({ p
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   }
 
-  async function readUsage(stage: string, business: string, expected: number[], refresh = false) {
+  async function readUsage(stage: string, business: string, expected: UsageEvidence, refresh = false) {
     if (!refresh) {
       await usage.getByLabel('Начало периода (UTC)').fill(from);
       await usage.getByLabel('Конец периода (UTC)').fill(to);
@@ -238,38 +256,62 @@ test('R1 counts received model responses with unknown costs @narrow', async ({ p
     const response = await pending;
     expect(response.status()).toBe(200);
     const result = await response.json() as OwnerUsage;
+    expect(result.business_id).toBe(business);
     await expect(usage.locator('time').last()).toHaveAttribute('datetime', result.generated_at);
     const actual = [result.observed_calls, result.unknown_cost_calls,
       result.pending_reservations, result.unverified_attempts];
     const visible = await usage.locator('dl dd').allTextContents();
     const costs = await usage.getByRole('list', { name: 'Стоимость вызовов' }).count();
     const empty = await usage.getByText('За этот период подтверждённых вызовов нет.').isVisible();
-    const coverage = result.coverage.map(({ kind, observed_calls, unknown_cost_calls }) =>
-      [kind, observed_calls, unknown_cost_calls]);
-    console.log('R1 OWNER', JSON.stringify({ stage, viewport: page.viewportSize(), business, period: result.period,
-      status: response.status(), actual, visible, costs: result.costs.length, visibleCosts: costs, empty, coverage }));
-    expect.soft(actual, stage).toEqual(expected);
-    expect.soft(visible, stage).toEqual(expected.map(String));
+    const coverage = result.coverage.map(part => [part.kind, part.observed_calls, part.unknown_cost_calls,
+      part.pending_reservations, part.unverified_attempts]);
+    const details = usage.locator('details');
+    if (await details.getAttribute('open') === null) await details.getByText('Покрытие сводки').click();
+    const visibleCoverage = await details.getByRole('listitem').allTextContents();
+    console.log(`${revision} OWNER`, JSON.stringify({ stage, viewport: page.viewportSize(), business, period: result.period,
+      status: response.status(), actual, visible, costs: result.costs.length, visibleCosts: costs, empty, coverage,
+      visibleCoverage }));
+    expect.soft(actual, stage).toEqual(expected.total);
+    expect.soft(visible, stage).toEqual(expected.total.map(String));
     expect.soft([result.costs.length, costs], stage).toEqual([0, 0]);
-    const count = business === fixture.a ? 1 : 0;
-    expect.soft(empty, stage).toBe(count === 0);
-    expect.soft(coverage, stage).toEqual([['DIALOGUE', 0, 0], ['VISION', count, count], ['EMBEDDING', count, count]]);
+    expect.soft(empty, stage).toBe(expected.total[0] === 0);
+    expect.soft(coverage, stage).toEqual([['DIALOGUE', 0, 0, 0, 0],
+      ['VISION', ...expected.vision], ['EMBEDDING', ...expected.embedding]]);
+    for (const [label, numbers] of [['Анализ изображений', expected.vision], ['Эмбеддинги', expected.embedding]] as const) {
+      const [calls, unknown, reserved, unverified] = numbers;
+      const summary = `${label} · вызовов ${calls} · без известной стоимости ${unknown}`
+        + ` · резервов ${reserved} · без подтверждения ${unverified}`;
+      await expect.soft(details.getByText(summary, { exact: true })).toBeVisible({ timeout: 1_000 });
+    }
+  }
+
+  async function repeatReads(label: 'A' | 'A2', business: string, prefix: string, expected: UsageEvidence) {
+    await choose(label);
+    await readUsage(`${prefix}initial`, business, expected);
+    await readUsage(`${prefix}refresh`, business, expected, true);
+    await page.reload();
+    await choose(label);
+    await readUsage(`${prefix}reload`, business, expected);
   }
 
   await page.goto('/');
   await page.getByLabel('Логин').fill(fixture.login);
   await page.getByLabel('Пароль').fill(readFileSync(passwordFile!, 'utf8'));
   await page.getByRole('button', { name: 'Войти', exact: true }).click();
-  await choose('A');
-  await readUsage('initial', fixture.a, [2, 2, 0, 0]);
-  await usage.getByText('Покрытие сводки', { exact: true }).click();
-  await expect.soft(usage).toContainText('Анализ изображений · вызовов 1 · без известной стоимости 1', { timeout: 1_000 });
-  await expect.soft(usage).toContainText('Эмбеддинги · вызовов 1 · без известной стоимости 1', { timeout: 1_000 });
-  await readUsage('refresh', fixture.a, [2, 2, 0, 0], true);
-  await page.reload();
-  await choose('A');
-  await readUsage('reload', fixture.a, [2, 2, 0, 0]);
-  await choose('A2');
-  await readUsage('controls', fixture.b, [0, 0, 1, 2]);
-  await expect(usage).toContainText('За этот период подтверждённых вызовов нет.');
+  await repeatReads('A', fixture.a, revision === 'R2' ? 'accepted-' : '', received);
+  if (revision === 'R2') {
+    await repeatReads('A2', fixture.b, 'rejected-', rejected);
+  } else {
+    await choose('A2');
+    await readUsage('controls', fixture.b, controls);
+  }
+  expect(writes).toEqual([]);
+}
+
+test('R1 counts received model responses with unknown costs @narrow', async ({ page }) => {
+  await checkRecordedUsage(page, 'R1');
+});
+
+test('R2 counts only responses with validated usage or independent evidence @narrow', async ({ page }) => {
+  await checkRecordedUsage(page, 'R2');
 });

@@ -1,4 +1,4 @@
-"""Run U3 and M10.1C-R1 against PostgreSQL 18.6 and the locked Chromium projects.
+"""Run U3 and the M10.1C usage regressions on PostgreSQL 18.6 and Chromium.
 
 With TEST database/Storage settings and the Playwright browser installed:
     python tests/test_m10_owner_settings_overview_browser.py -q -s
@@ -156,14 +156,9 @@ async def test_u3_browser(portfolio_runtime_pg, auth, project, tmp_path):
     )
 
 
-@pytest.mark.parametrize("project", ["chromium-desktop", "chromium-narrow"])
-async def test_r1_browser(portfolio_runtime_pg, auth, project, tmp_path):
-    if os.getenv("ASM_BROWSER_M101C_BASELINE") == "1":
-        pytest.skip("R1 uses the existing 0052 OWNER route")
-    from test_m10_owner_ai_usage_postgres import ledger, record_owner_usage_response_cases
+async def check_recorded_usage_browser(h, auth, project, tmp_path, cases, revision):
+    from test_m10_owner_ai_usage_postgres import ledger
 
-    h = portfolio_runtime_pg
-    cases = await record_owner_usage_response_cases(h)
     fixture = {
         "workspace": str(A),
         "a": str(BA),
@@ -175,7 +170,7 @@ async def test_r1_browser(portfolio_runtime_pg, auth, project, tmp_path):
     facts_before = (await ledger(h))[:3]
     provider_before = cases["provider_calls"].copy()
     try:
-        await run_owner_settings_browser(fixture, auth, project, tmp_path, "R1 counts")
+        await run_owner_settings_browser(fixture, auth, project, tmp_path, f"{revision} counts")
     finally:
         after = await effects(h)
         provider_after = cases["provider_calls"]
@@ -183,7 +178,7 @@ async def test_r1_browser(portfolio_runtime_pg, auth, project, tmp_path):
         assert (await ledger(h))[:3] == facts_before
         assert provider_after == provider_before
         print(
-            "R1 PostgreSQL",
+            f"{revision} PostgreSQL",
             json.dumps(
                 {
                     "project": project,
@@ -196,3 +191,27 @@ async def test_r1_browser(portfolio_runtime_pg, auth, project, tmp_path):
             ),
             flush=True,
         )
+
+
+@pytest.mark.parametrize("project", ["chromium-desktop", "chromium-narrow"])
+async def test_r1_browser(portfolio_runtime_pg, auth, project, tmp_path):
+    if os.getenv("ASM_BROWSER_M101C_BASELINE") == "1":
+        pytest.skip("R1 uses the existing 0052 OWNER route")
+    from test_m10_owner_ai_usage_postgres import record_owner_usage_response_cases
+
+    h = portfolio_runtime_pg
+    await check_recorded_usage_browser(
+        h, auth, project, tmp_path, await record_owner_usage_response_cases(h), "R1"
+    )
+
+
+@pytest.mark.parametrize("project", ["chromium-desktop", "chromium-narrow"])
+async def test_r2_browser(portfolio_runtime_pg, auth, project, tmp_path):
+    if os.getenv("ASM_BROWSER_M101C_BASELINE") == "1":
+        pytest.skip("R2 uses the existing 0052 OWNER route")
+    from test_m10_owner_ai_usage_postgres import record_owner_usage_detail_cases
+
+    h = portfolio_runtime_pg
+    await check_recorded_usage_browser(
+        h, auth, project, tmp_path, await record_owner_usage_detail_cases(h), "R2"
+    )

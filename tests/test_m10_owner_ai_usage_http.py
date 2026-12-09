@@ -18,7 +18,9 @@ from test_m10_owner_ai_usage_postgres import (
     clear_seed_owner_ai_usage,
     counts,
     ledger,
+    record_owner_usage_detail_cases,
     record_owner_usage_response_cases,
+    record_rejected_vision_with_cost,
     seed_owner_ai_usage,
     usage_payload,
 )
@@ -39,6 +41,28 @@ def assert_error(response, status, code):
     assert response.status_code == status
     assert response.json() == {"error": {"code": code}}
     assert response.headers["cache-control"] == "no-store"
+
+
+async def read_usage_twice(h, auth, cases, windows):
+    baseline = await ledger(h)
+    provider_calls = dict(cases["provider_calls"])
+    reads = []
+    for _ in range(2):
+        snapshot = []
+        for business, period in windows:
+            response = await auth.client.get(path(business=business), params=period)
+            assert response.status_code == 200
+            data = response.json()
+            assert {k: datetime.fromisoformat(v) for k, v in data.pop("period").items()} == {
+                k: datetime.fromisoformat(v) for k, v in period.items()
+            }
+            data.pop("generated_at")
+            snapshot.append(data)
+        reads.append(snapshot)
+    assert await ledger(h) == baseline
+    assert cases["provider_calls"] == provider_calls
+    assert reads[0] == reads[1]
+    return reads[0]
 
 
 def test_owner_ai_usage_openapi_snapshot():
@@ -195,8 +219,6 @@ async def test_owner_ai_usage_http_counts_responses_without_price(portfolio_runt
     h = portfolio_runtime_pg
     cases = await record_owner_usage_response_cases(h)
     assert (await login(auth)).status_code == 200
-    baseline = await ledger(h)
-    provider_calls = dict(cases["provider_calls"])
 
     separate = cases["case_periods"]
     projections = (
@@ -209,23 +231,32 @@ async def test_owner_ai_usage_http_counts_responses_without_price(portfolio_runt
     expected = [
         usage_payload(coverage, [], business=business) for business, _, *coverage in projections
     ]
-    reads = []
-    for _ in range(2):
-        snapshot = []
-        for business, period, *_ in projections:
-            response = await auth.client.get(path(business=business), params=period)
-            assert response.status_code == 200
-            data = response.json()
-            assert {k: datetime.fromisoformat(v) for k, v in data.pop("period").items()} == {
-                k: datetime.fromisoformat(v) for k, v in period.items()
-            }
-            data.pop("generated_at")
-            snapshot.append(data)
-        reads.append(snapshot)
-    assert await ledger(h) == baseline
-    assert cases["provider_calls"] == provider_calls
-    assert reads[0] == reads[1]
-    assert reads[0] == expected
+    windows = [(business, period) for business, period, *_ in projections]
+    assert await read_usage_twice(h, auth, cases, windows) == expected
+
+
+@pytest.mark.integration
+async def test_owner_ai_usage_http_requires_validated_token_details(portfolio_runtime_pg, auth):
+    h = portfolio_runtime_pg
+    cases = await record_owner_usage_detail_cases(h)
+    assert (await login(auth)).status_code == 200
+
+    windows = [(business, cases["period"]) for business in (BA, BA2)]
+    reads = await read_usage_twice(h, auth, cases, windows)
+    assert reads == [
+        usage_payload((counts(), counts(1, 1), counts(1, 1)), [], business=BA),
+        usage_payload((counts(), counts(unverified=1), counts(unverified=1)), [], business=BA2),
+    ], cases["facts"]
+
+    cost_case = await record_rejected_vision_with_cost(h)
+    window = [(BA2, cost_case["case_periods"]["vision"])]
+    assert await read_usage_twice(h, auth, cost_case, window) == [
+        usage_payload(
+            (counts(), counts(1), counts()),
+            [{"status": "CONFIRMED", "currency": "RUB", "amount": "0.01", "calls": 1}],
+            business=BA2,
+        )
+    ]
 
 
 @pytest.mark.integration

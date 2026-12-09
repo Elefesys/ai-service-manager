@@ -42,7 +42,10 @@ OWNER_AI_USAGE = r"""CREATE FUNCTION platform.owner_ai_usage(p_business uuid,p_f
           UNION ALL
           SELECT 'VISION',a.completed_at,a.completion->'cost',
             a.completion->>'kind'='SUCCESS' OR a.completion->>'request_id' IS NOT NULL
-            OR (jsonb_typeof(a.completion#>'{usage,input_tokens}')='number'
+            -- Vision stores the token pair before validating usage details.
+            -- COST_UNKNOWN indicates the response passed those checks.
+            OR (a.completion->>'kind'='ERROR' AND a.completion->>'error_code'='COST_UNKNOWN'
+              AND jsonb_typeof(a.completion#>'{usage,input_tokens}')='number'
               AND a.completion#>>'{usage,input_tokens}' ~ '^[1-9][0-9]{0,5}$'
               AND a.completion#>'{usage,input_tokens}'<='128000'::jsonb
               AND jsonb_typeof(a.completion#>'{usage,output_tokens}')='number'
