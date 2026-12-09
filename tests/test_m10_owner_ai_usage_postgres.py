@@ -202,7 +202,9 @@ async def record_owner_usage_response_cases(h):
     del embedding_response["usage"]["cost"]
     embedding = await reserve_usage_embedding(h, BA, "Synthetic source with valid usage counters.")
     await complete_usage_embedding(
-        h, embedding, EmbeddingClient(usage_transport(provider_calls, "embedding", embedding_response))
+        h,
+        embedding,
+        EmbeddingClient(usage_transport(provider_calls, "embedding", embedding_response)),
     )
 
     disabled = await reserve_usage_vision(h, BA2)
@@ -286,7 +288,9 @@ async def record_owner_usage_detail_cases(h):
         )
         cases.append((vision_key, business, "vision_analyses", "completion", vision["analysis_id"]))
 
-        embedding = await reserve_usage_embedding(h, business, "Synthetic source for token details.")
+        embedding = await reserve_usage_embedding(
+            h, business, "Synthetic source for token details."
+        )
         embedding_key = f"{label}_embedding"
         response = embedding_body()
         response["usage"] = {
