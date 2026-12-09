@@ -34,6 +34,8 @@ async def test_u5_chromium(db, project, tmp_path):
         fixture.write_text(
             json.dumps(
                 {
+                    "workspace": str(pilot.platform.workspace),
+                    "operator": str(pilot.operator),
                     "workspaceLabel": pilot.platform.label,
                     "neighborLabel": pilot.platform.neighbor_label,
                     "businessName": BUSINESS_NAME,
@@ -56,8 +58,12 @@ async def test_u5_chromium(db, project, tmp_path):
             file.write_text(pilot.platform.password, encoding="utf-8")
 
         env = os.environ | {
+            "PYTHONPATH": os.pathsep.join(
+                str(p) for p in (ROOT / "backend/src", ROOT, ROOT / "tests")
+            ),
             "ASM_BROWSER_BASE_URL": "http://127.0.0.1:8080",
             "ASM_BROWSER_U5_FIXTURE": str(fixture),
+            "ASM_BROWSER_U5_PYTHON": sys.executable,
             "ASM_BROWSER_U5_OWNER_PASSWORD_FILE": str(owner_secret),
             "ASM_BROWSER_U5_OPS_PASSWORD_FILE": str(ops_secret),
             "ASM_AUTH_PEER_LIMIT": "400",
@@ -94,7 +100,9 @@ async def test_u5_chromium(db, project, tmp_path):
         rows = await audit(pilot)
         revoked = [row for row in rows if row["action"] == "REVOKED"]
         expired = [row for row in rows if row["reason_code"] == "GRANT_EXPIRED"]
+        role_denials = [row for row in rows if row["reason_code"] == "ROLE_REQUIRED"]
         assert len(revoked) == 1 and len(expired) >= 2
+        assert {row["actor_id"] for row in role_denials} == {pilot.operator}
         assert all(row["grant_id"] != revoked[0]["grant_id"] for row in expired)
         assert {row["actor_id"] for row in expired} == {pilot.operator}
         for marker in MARKERS:

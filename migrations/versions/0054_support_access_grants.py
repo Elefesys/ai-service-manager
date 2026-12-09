@@ -104,7 +104,13 @@ DEFINITIONS = {
         'scope',p_grant.scope,'reason',p_grant.reason,'issued_at',p_grant.issued_at,
         'expires_at',p_grant.expires_at,'revoked_at',p_grant.revoked_at,
         'status',CASE WHEN p_grant.revoked_at IS NOT NULL THEN 'REVOKED'
-          WHEN p_grant.expires_at<=clock_timestamp() THEN 'EXPIRED' ELSE 'ACTIVE' END)
+          WHEN p_grant.expires_at<=clock_timestamp() THEN 'EXPIRED'
+          WHEN NOT EXISTS (
+            SELECT 1 FROM platform.platform_role_assignments r
+            WHERE r.user_account_id=p_grant.operator_id AND r.role='PLATFORM_OPERATOR'
+              AND r.granted_at=p_grant.operator_granted_at AND r.revoked_at IS NULL
+          ) THEN 'ROLE_INACTIVE'
+          ELSE 'ACTIVE' END)
       $$""",
     STAFF: """CREATE FUNCTION platform.support_access_staff(
       p_hash text,p_workspace uuid,p_business uuid,p_request uuid,p_login text)
@@ -351,6 +357,17 @@ def upgrade():
 
 
 def downgrade():
+    # Serialize the empty-history check with grant and audit writers until the migration commits.
+    op.execute(
+        "LOCK TABLE platform.support_access_grants, platform.support_access_audit "
+        "IN ACCESS EXCLUSIVE MODE"
+    )
+    op.execute("""DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM platform.support_access_grants)
+        OR EXISTS (SELECT 1 FROM platform.support_access_audit)
+      THEN RAISE EXCEPTION 'SUPPORT_ACCESS_DURABLE_DATA' USING ERRCODE='55000';
+      END IF;
+    END $$""")
     _, _, callers, _ = previous_sql()
     for sql in callers.values():
         op.execute(sql)

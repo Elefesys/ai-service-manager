@@ -10193,7 +10193,8 @@
             "enum": [
               "ACTIVE",
               "EXPIRED",
-              "REVOKED"
+              "REVOKED",
+              "ROLE_INACTIVE"
             ],
             "title": "Status",
             "type": "string"

@@ -153,6 +153,16 @@ def test_auth_machine_contract_and_generated_c5_api_have_no_drift():
         f"GET {intake_prefix}/duration-cases/search",
         f"POST {intake_prefix}/duration-cases/{{operation}}",
     ]
+    support_access_prefix = (
+        "/api/v1/workspaces/{workspace_id}/businesses/{business_id}"
+        "/service-requests/{request_id}/support-access"
+    )
+    support_access_endpoints = [
+        f"GET {support_access_prefix}",
+        f"POST {support_access_prefix}",
+        f"GET {support_access_prefix}/staff",
+        f"POST {support_access_prefix}/{{grant_id}}/revoke",
+    ]
     assert len(contract["endpoints"]) == 7
     assert actual_endpoints == sorted(
         contract["endpoints"]
@@ -165,6 +175,7 @@ def test_auth_machine_contract_and_generated_c5_api_have_no_drift():
         + knowledge_endpoints
         + portfolio_endpoints
         + intake_endpoints
+        + support_access_endpoints
         + ["GET /api/v1/workspaces/{workspace_id}/businesses/{business_id}/ai-usage"]
     )
     assert contract["schema_revision"] == "0003" and contract["down_revision"] == "0002"

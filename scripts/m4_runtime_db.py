@@ -2308,6 +2308,7 @@ M10_SUPPORT_ACCESS_PATHS = {
     "tests/m5_knowledge_search_fixtures.py",
     "tests/m5_portfolio_fixtures.py",
     "tests/m7_scheduling_fixtures.py",
+    "tests/test_auth_contract.py",
     "tests/test_foundation.py",
     "tests/test_m10_owner_ai_usage_postgres.py",
     "tests/test_m10_owner_reminder_task_expiry_postgres.py",

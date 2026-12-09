@@ -43,7 +43,7 @@ class OwnerSupportGrant(StrictModel):
     issued_at: datetime
     expires_at: datetime
     revoked_at: datetime | None
-    status: Literal["ACTIVE", "EXPIRED", "REVOKED"]
+    status: Literal["ACTIVE", "EXPIRED", "REVOKED", "ROLE_INACTIVE"]
 
 
 class OwnerSupportGrants(StrictModel):

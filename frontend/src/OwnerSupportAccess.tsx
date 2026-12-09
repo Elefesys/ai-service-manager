@@ -4,7 +4,9 @@ import { accessTime, ownerSupportApi } from './support-access-api';
 import type { OwnerSupportGrant, SupportCommand, SupportStaff, SupportSubject } from './support-access-api';
 
 type Props = {subject: SupportSubject; csrf: string; expired: () => void};
-const grantStatus = { ACTIVE: 'Действует', EXPIRED: 'Истёк', REVOKED: 'Отозван' };
+const grantStatus: Record<OwnerSupportGrant['status'], string> = {
+  ACTIVE: 'Действует', EXPIRED: 'Истёк', REVOKED: 'Отозван', ROLE_INACTIVE: 'Доступ сотрудника прекращён',
+};
 
 export function OwnerSupportAccess(props: Props) {
   const [expanded, setExpanded] = useState(false);
@@ -102,7 +104,8 @@ function OwnerGrantForm({subject, csrf, expired}: Props) {
         <strong>{grant.operator_login ?? grant.operator_id}</strong>
         <span>До <time dateTime={grant.expires_at}>{accessTime(grant.expires_at)}</time> · {grantStatus[grant.status]}</span>
         <span>Причина · {grant.reason}</span>
-        {grant.status === 'ACTIVE' && <button type="button" className="secondary" disabled={busy || pending !== null}
+        {(grant.status === 'ACTIVE' || grant.status === 'ROLE_INACTIVE') &&
+          <button type="button" className="secondary" disabled={busy || pending !== null}
           onClick={() => void act(async signal => {
             const updated = await ownerSupportApi.revoke(subject, grant.id, csrf, signal);
             if (!signal.aborted) storeGrant(updated);

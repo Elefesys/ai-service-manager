@@ -1,13 +1,18 @@
+import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {expect, test, type Page} from '@playwright/test';
 
 const fixturePath = process.env.ASM_BROWSER_U5_FIXTURE;
 const ownerSecret = process.env.ASM_BROWSER_U5_OWNER_PASSWORD_FILE;
 const opsSecret = process.env.ASM_BROWSER_U5_OPS_PASSWORD_FILE;
-test.skip(!fixturePath || !ownerSecret || !opsSecret, 'Requires the isolated U5 PostgreSQL fixture');
+const python = process.env.ASM_BROWSER_U5_PYTHON;
+const revokeFixture = fileURLToPath(new URL('../../tests/m10_platform_ops_fixtures.py', import.meta.url));
+test.skip(!fixturePath || !ownerSecret || !opsSecret || !python, 'Requires the isolated U5 PostgreSQL fixture');
 test.use({timezoneId: 'Asia/Novosibirsk'});
 
 type Fixture = {
+  workspace: string; operator: string;
   workspaceLabel: string; neighborLabel: string; businessName: string; ownerLogin: string; operatorLogin: string;
   request: string; otherRequest: string; conversation: string; ownerURL: string; otherOwnerURL: string;
   markers: string[]; reason: string;
@@ -98,7 +103,7 @@ async function holdRead(page: Page, path: string) {
   };
 }
 
-test('@narrow U5 owner issues access, revokes it, and a second grant expires on the server', async ({browser, baseURL}, info) => {
+test('@narrow U5 shows owner revocation, expiry, and loss of the operator assignment', async ({browser, baseURL}, info) => {
   test.setTimeout(105_000);
   const f: Fixture = JSON.parse(readFileSync(fixturePath!, 'utf8'));
   const viewport = info.project.name === 'chromium-narrow'
@@ -198,11 +203,38 @@ test('@narrow U5 owner issues access, revokes it, and a second grant expires on 
     const expired = await ownerGrantControls(owner, f);
     await expect(expired.getByRole('list', {name: 'Выданные разрешения'})).toContainText('Истёк');
     await expect(expired.getByRole('list', {name: 'Выданные разрешения'})).toContainText('Отозван');
+
+    const roleGrant = await confirmAccess(owner, f, 15);
+    const rolePath = await open(roleGrant);
+    await expect(expired.getByRole('listitem').filter({hasText: 'Действует'}).locator('time'))
+      .toHaveAttribute('datetime', roleGrant.expires_at);
+    execFileSync(python!, [revokeFixture, 'revoke', f.operator], {stdio: 'pipe'});
+    const directory = `/api/v1/ops/workspaces/${f.workspace}/support-access`;
+    expect((await ops.request.get(directory)).status()).toBe(403);
+    expect((await ops.request.get(rolePath)).status()).toBe(403);
+    await ops.reload();
+    await expect(card).toHaveCount(0);
+    await owner.reload();
+    const afterRole = await ownerGrantControls(owner, f);
+    const list = afterRole.getByRole('list', {name: 'Выданные разрешения'});
+    const inactive = list.getByRole('listitem').filter({hasText: 'Доступ сотрудника прекращён'});
+    await expect(inactive).toContainText(f.operatorLogin);
+    await expect(inactive.locator('time')).toHaveAttribute('datetime', roleGrant.expires_at);
+    await expect(list.getByRole('listitem').filter({hasText: 'Действует'})).toHaveCount(0);
+    await expect(list).toContainText('Отозван');
+    await expect(list).toContainText('Истёк');
+    const fresh = await owner.request.get(f.ownerURL);
+    expect(fresh.status()).toBe(200);
+    const grants: {items: (Grant & {status: string; revoked_at: string | null})[]} = await fresh.json();
+    expect(grants.items.find(item => item.id === roleGrant.id))
+      .toMatchObject({id: roleGrant.id, expires_at: roleGrant.expires_at, status: 'ROLE_INACTIVE', revoked_at: null});
+
     expect(ops.viewportSize()).toEqual(viewport);
     expect(owner.viewportSize()).toEqual(viewport);
     expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-    expect(await expired.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    expect(await afterRole.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(viewport.width);
     console.info('U5', info.project.name, viewport, '15 min issued; DRAFT / revision 2; other request 403; revoke and natural expiry 403; late response ignored; reload closed');
+    console.info('U5 R1', info.project.name, viewport, 'Ops 403; OWNER after reload ROLE_INACTIVE; original ID and expiry retained', roleGrant.id, roleGrant.expires_at);
   } finally {
     await ownerContext.close();
     await opsContext.close();

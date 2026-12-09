@@ -18,7 +18,7 @@ export type OwnerSupportGrant = {
   issued_at: string;
   expires_at: string;
   revoked_at: string | null;
-  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'ROLE_INACTIVE';
 };
 export type OpsSupportGrant = {
   id: string;

@@ -187,9 +187,28 @@ async def test_owner_grants_one_subject_and_audits_each_support_outcome(support,
         assert (await ops.get(directory)).json() == {"items": []}
 
         roles = await issue(owner, a, owner_headers, "role-revocation", body)
+        assert roles["status"] == "ACTIVE" and roles["revoked_at"] is None
         await revoke(support.migrator, support.operator)
         denied(await ops.get(a.ops_url(roles["id"])), 403, "ACCESS_DENIED")
         denied(await ops.get(directory), 403, "ACCESS_DENIED")
+        reloaded = await owner.get(a.owner_url)
+        assert reloaded.status_code == 200
+        grants = {item["id"]: item for item in reloaded.json()["items"]}
+        assert grants[roles["id"]] == roles | {"status": "ROLE_INACTIVE"}
+        assert grants[grant_id]["status"] == "REVOKED"
+        assert grants[expires["id"]]["status"] == "EXPIRED"
+        print(
+            "U5 R1 role revocation",
+            json.dumps(
+                {
+                    "id": roles["id"],
+                    "expires_at": roles["expires_at"],
+                    "owner": grants[roles["id"]]["status"],
+                    "ops": 403,
+                }
+            ),
+            flush=True,
+        )
         assert (await other.get(f.health())).status_code == 200
 
     rows = await audit(support)
@@ -263,6 +282,72 @@ async def test_owner_grants_one_subject_and_audits_each_support_outcome(support,
     )
 
 
+@pytest.mark.parametrize("with_grant", [True, False], ids=["grant-and-audit", "audit-only"])
+@pytest.mark.asyncio
+async def test_0054_refuses_downgrade_with_support_access_history(support, with_grant):
+    f, a = support.platform, support.a
+    settings = Settings(auth_origins=(ORIGIN,))
+    async with browser_session(settings) as ops:
+        await sign_in(ops, OPS_LOGIN, f.password, ops=True)
+        if with_grant:
+            async with browser_session(settings) as owner:
+                headers = await sign_in(owner, OWNER_LOGIN, f.password)
+                grant = await issue(
+                    owner, a, headers, "downgrade-protection", command(support.operator)
+                )
+            assert (await ops.get(a.ops_url(grant["id"]))).status_code == 200
+        else:
+            denied(await ops.get(a.ops_url(uuid4())), 403, "ACCESS_DENIED")
+
+    history = text("""
+      SELECT version_num,
+        (SELECT COALESCE(jsonb_agg(to_jsonb(g) ORDER BY g.id), '[]'::jsonb)
+         FROM platform.support_access_grants g) AS grants,
+        (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.occurred_at,a.correlation_id), '[]'::jsonb)
+         FROM platform.support_access_audit a) AS audit
+      FROM platform.alembic_version
+    """)
+    async with support.migrator.connect() as connection:
+        before = (await connection.execute(history)).mappings().one()
+    assert before["version_num"] == "0054"
+    if with_grant:
+        saved = before["grants"][0]
+        assert len(before["grants"]) == 1 and saved["id"] == grant["id"]
+        assert datetime.fromisoformat(saved["expires_at"]) == datetime.fromisoformat(
+            grant["expires_at"]
+        )
+        assert [row["reason_code"] for row in before["audit"]] == [
+            "OWNER_CONFIRMED",
+            "ACTIVE_GRANT",
+        ]
+    else:
+        assert before["grants"] == []
+        assert [row["reason_code"] for row in before["audit"]] == ["GRANT_REQUIRED"]
+
+    with pytest.raises(AssertionError, match="SUPPORT_ACCESS_DURABLE_DATA"):
+        await _migrate("downgrade", "0053")
+
+    async with support.migrator.connect() as connection:
+        after = (await connection.execute(history)).mappings().one()
+    assert after == before
+    print(
+        "U5 R1 downgrade refused",
+        json.dumps(
+            {
+                "revision": after["version_num"],
+                "grants": [
+                    {"id": row["id"], "expires_at": row["expires_at"]} for row in after["grants"]
+                ],
+                "audit": [
+                    {"correlation_id": row["correlation_id"], "reason": row["reason_code"]}
+                    for row in after["audit"]
+                ],
+            }
+        ),
+        flush=True,
+    )
+
+
 @pytest.mark.asyncio
 async def test_upgrade_populated_0053_preserves_sessions_requests_and_u4(support):
     f = support.platform
@@ -273,6 +358,12 @@ async def test_upgrade_populated_0053_preserves_sessions_requests_and_u4(support
         business_hash = token_verifier(owner.cookies.get(settings.auth_cookie_name))
         ops_hash = ops_verifier(ops.cookies.get("asm_ops_session_local"))
         before = await snapshot(support)
+        counts = text("""
+          SELECT (SELECT count(*) FROM platform.support_access_grants),
+                 (SELECT count(*) FROM platform.support_access_audit)
+        """)
+        async with support.migrator.connect() as connection:
+            assert (await connection.execute(counts)).one() == (0, 0)
         await support.runtime.engine.dispose()
         await _migrate("downgrade", "0053")
         try:
@@ -299,11 +390,7 @@ async def test_upgrade_populated_0053_preserves_sessions_requests_and_u4(support
         await support.runtime.check()
         async with support.migrator.connect() as connection:
             await assert_current_schema(connection)
-            assert (
-                await connection.execute(
-                    text("SELECT count(*) FROM platform.support_access_grants")
-                )
-            ).scalar_one() == 0
+            assert (await connection.execute(counts)).one() == (0, 0)
         assert (await owner.get(f"{API}/auth/session")).json()["user_account_id"] == str(f.owner)
         assert (await owner.get(support.a.owner_url)).json() == {"items": []}
         assert (await ops.get(f"{OPS}/auth/session")).status_code == 200
@@ -321,6 +408,6 @@ async def test_upgrade_populated_0053_preserves_sessions_requests_and_u4(support
         assert after_job | {"occurred_at": before_job["occurred_at"]} == before_job
         assert await snapshot(support) == before
         print(
-            "U5 populated 0053 → 0054: retained business and Ops sessions, assigned role, requests and U4 facts, 0 grants",
+            "U5 empty history 0054 → 0053 → 0054: both tables empty, sessions, role, requests and U4 facts retained",
             flush=True,
         )
