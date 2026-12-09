@@ -22,7 +22,7 @@ from asm.auth.models import (
     MembershipResponse,
     SessionResponse,
 )
-from asm.auth.store import AuthStore
+from asm.auth.store import AuthStore, Credentials
 from asm.tenancy import AuthenticatedAccount, MembershipRole, TenantDatabase, TenantUnitOfWork
 from asm.tenancy.types import permissions_for
 
@@ -88,18 +88,22 @@ class AuthService:
         async with self.store.transaction() as connection:
             return await self._current(connection, token)
 
+    async def verify_credentials(self, login: str, password: str) -> Credentials:
+        credentials = await self.store.lookup(normalize_login(login))
+        encoded = credentials.password_hash if credentials is not None else self._dummy_hash
+        # Both DB checkouts have ended before the costly high-level hash call.
+        verified = await self.hash_budget.run(lambda: verify_password(encoded, password))
+        if not verified or credentials is None:
+            raise AuthError(AuthCode.INVALID_CREDENTIALS, 401)
+        return credentials
+
     async def login(self, token: str, login: str, password: str) -> tuple[SessionResponse, str]:
         login = normalize_login(login)
         async with self.store.transaction() as connection:
             previous = await self.store.session(connection, token)
             if previous is None or previous.user_account_id is not None:
                 raise AuthError(AuthCode.SESSION_REQUIRED, 401)
-        credentials = await self.store.lookup(login)
-        encoded = credentials.password_hash if credentials is not None else self._dummy_hash
-        # Both DB checkouts have ended before the costly high-level hash call.
-        verified = await self.hash_budget.run(lambda: verify_password(encoded, password))
-        if not verified or credentials is None:
-            raise AuthError(AuthCode.INVALID_CREDENTIALS, 401)
+        credentials = await self.verify_credentials(login, password)
         fresh = new_token()
         async with self.store.transaction() as connection:
             expires = (

@@ -134,6 +134,9 @@ OWNER_DECISION_WAIT_NONFUNCTION_SHA256 = (
 PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256 = (
     "18790fe9d6a425be6ca8fdcc3a3c42ecdbd7040e730e14c9e2480685bf759110"
 )
+PLATFORM_OPS_HEALTH_NONFUNCTION_SHA256 = (
+    "d4e2f35799e8a588d6430986953b038b1d74987a1b87912d8cc4319e2e0cd17f"
+)
 CLIENT_QUESTION_FOLLOWUP_NONFUNCTION_SHA256 = (
     "3ffa54461ce3ae68ef4a9ada77dc4090a55973c634e5abe44b7e5505f126a559"
 )
@@ -379,6 +382,7 @@ def capture_source(root, revision="0013"):
             "0050",
             "0051",
             "0052",
+            "0053",
         },
         "Unsupported catalog revision",
     )
@@ -672,13 +676,25 @@ def source_catalog(root, revision="0013"):
             "0050": 556,
             "0051": 558,
             "0052": 560,
+            "0053": 566,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
     )
     require(not any(public.values()), "Source leaves PUBLIC EXECUTE")
+    ops_columns = (
+        {
+            "platform.auth_sessions": ["purpose"],
+            "platform.workspaces": ["ops_label"],
+        }
+        if revision >= "0053"
+        else {}
+    )
     require(
-        all(columns[t] == list(c) for t, c in modules["0013"]["NATIVE_COLUMNS"].items())
+        all(
+            columns[t] == list(c) + ops_columns.get(t, [])
+            for t, c in modules["0013"]["NATIVE_COLUMNS"].items()
+        )
         and len(columns)
         == {
             "0013": 45,
@@ -721,6 +737,7 @@ def source_catalog(root, revision="0013"):
             "0050": 122,
             "0051": 122,
             "0052": 122,
+            "0053": 123,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -887,6 +904,7 @@ def source_catalog(root, revision="0013"):
                 if revision >= "0049"
                 else set()
             )
+            | ({"platform.platform_role_assignments"} if revision >= "0053" else set())
         ),
         "Independent source column replay differs",
     )
@@ -1018,11 +1036,14 @@ def compare_embedded_profile(expected):
             "0050",
             "0051",
             "0052",
+            "0053",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.owner_ai_usage_schema_profile()"
+        "platform.platform_ops_health_schema_profile()"
+        if revision == "0053"
+        else "platform.owner_ai_usage_schema_profile()"
         if revision == "0052"
         else "platform.owner_reminder_task_expiry_schema_profile()"
         if revision == "0051"
@@ -1157,6 +1178,7 @@ def compare_embedded_profile(expected):
             "0050": 555,
             "0051": 557,
             "0052": 559,
+            "0053": 565,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1227,6 +1249,7 @@ def compare_embedded_profile(expected):
             "0050": 122,
             "0051": 122,
             "0052": 122,
+            "0053": 123,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1366,6 +1389,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0050",
             "0051",
             "0052",
+            "0053",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1409,6 +1433,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0050": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
                 "0051": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
                 "0052": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
+                "0053": PLATFORM_OPS_HEALTH_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3525,7 +3550,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0052"),
+            source_catalog(ROOT, "0053"),
         )
 
     def persist_partition(self, work):
@@ -3709,7 +3734,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0052"
+            and source["expected_revision"] == "0053"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

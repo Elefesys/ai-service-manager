@@ -277,9 +277,24 @@ describe('Business Console auth', () => {
   });
 });
 
-describe('Ops shell', () => {
-  it('keeps readiness and contains no tenant data', async () => { vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'ok', component: 'database' }))); render(<App pathname="/ops/" />); expect(await screen.findByText('Проверка готовности пройдена')).toBeVisible(); expect(screen.queryByText(uid)).not.toBeInTheDocument(); });
-  it('does not accept invalid readiness or offline responses', async () => { vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'invented' }))); render(<App pathname="/ops/" />); expect(await screen.findByText('Сервис недоступен или не готов')).toBeVisible(); });
+describe('Platform Ops shell', () => {
+  it('keeps readiness visible while declining a Business session', async () => {
+    const fetch = vi.fn().mockImplementation((path: string) => Promise.resolve(path === '/health/ready'
+      ? ok({ status: 'ok', component: 'database' })
+      : new Response(JSON.stringify({ error: { code: 'ACCESS_DENIED' } }), { status: 403 })));
+    vi.stubGlobal('fetch', fetch);
+    render(<App pathname="/ops/" />);
+    expect(await screen.findByText('Проверка готовности пройдена')).toBeVisible();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Доступ к диагностике закрыт');
+    expect(screen.queryByRole('heading', { name: 'Рабочие пространства' })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual(['/api/v1/ops/auth/session', '/health/ready']);
+  });
+
+  it('treats an invalid readiness response as unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok({ status: 'invented' })));
+    render(<App pathname="/ops/" />);
+    expect(await screen.findByText('База данных недоступна')).toBeVisible();
+  });
 });
 
 describe('payment reviews for the selected business', () => {

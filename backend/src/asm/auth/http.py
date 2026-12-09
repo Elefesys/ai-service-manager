@@ -51,13 +51,20 @@ def error_response(code: AuthCode, status: int, retry_after: int = 60) -> JSONRe
     return JSONResponse({"error": {"code": code.value}}, status_code=status, headers=headers)
 
 
-def session_cookie(request: Request, settings: AuthSettings, required: bool = True) -> str | None:
+def session_cookie(
+    request: Request,
+    settings: AuthSettings,
+    required: bool = True,
+    *,
+    cookie_name: str | None = None,
+) -> str | None:
+    cookie_name = cookie_name or settings.auth_cookie_name
     # A cookie parser alone silently accepts ambiguous duplicate cookie names.
     values = []
     for header in request.headers.getlist("cookie"):
         for item in header.split(";"):
             name, separator, value = item.strip().partition("=")
-            if name == settings.auth_cookie_name and separator:
+            if name == cookie_name and separator:
                 values.append(value)
     if len(values) > 1:
         raise AuthError(AuthCode.SESSION_REQUIRED, 401)
@@ -69,15 +76,19 @@ def session_cookie(request: Request, settings: AuthSettings, required: bool = Tr
     return values[0]
 
 
-def required_cookie(request: Request, settings: AuthSettings) -> str:
-    token = session_cookie(request, settings)
+def required_cookie(
+    request: Request, settings: AuthSettings, *, cookie_name: str | None = None
+) -> str:
+    token = session_cookie(request, settings, cookie_name=cookie_name)
     if token is None:
         raise AuthError(AuthCode.SESSION_REQUIRED, 401)
     return token
 
 
-def mutation_token(request: Request, settings: AuthSettings) -> str:
-    token = required_cookie(request, settings)
+def mutation_token(
+    request: Request, settings: AuthSettings, *, cookie_name: str | None = None
+) -> str:
+    token = required_cookie(request, settings, cookie_name=cookie_name)
     values = request.headers.getlist("x-csrf-token")
     if len(values) != 1:
         raise AuthError(AuthCode.CSRF_REJECTED, 403)
@@ -85,9 +96,16 @@ def mutation_token(request: Request, settings: AuthSettings) -> str:
     return token
 
 
-def set_cookie(response: Response, token: str, expires: datetime, settings: AuthSettings) -> None:
+def set_cookie(
+    response: Response,
+    token: str,
+    expires: datetime,
+    settings: AuthSettings,
+    *,
+    cookie_name: str | None = None,
+) -> None:
     response.set_cookie(
-        settings.auth_cookie_name,
+        cookie_name or settings.auth_cookie_name,
         token,
         max_age=max(1, int((expires - datetime.now(UTC)).total_seconds())),
         # HTTP cookie dates require datetime.UTC, not merely a zero-offset ZoneInfo.
@@ -106,7 +124,7 @@ class AuthBoundary:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
         if scope["type"] != "http" or not (
-            path.startswith("/api/v1/auth/") or path.startswith("/api/v1/workspaces/")
+            path.startswith(("/api/v1/auth/", "/api/v1/workspaces/", "/api/v1/ops/"))
         ):
             await self.app(scope, receive, send)
             return
@@ -260,7 +278,7 @@ class AuthBoundary:
             await error_response(AuthCode.INTERNAL_ERROR, 500)(scope, receive, secured_send)
 
 
-def install_auth(app: FastAPI, service: AuthService, settings: AuthSettings) -> None:
+def install_auth(app: FastAPI, service: AuthService, settings: AuthSettings) -> RateLimiter:
     limiter = RateLimiter(settings.auth_rate_window_seconds)
     errors: dict[int | str, dict[str, Any]] = {
         status: {"model": ErrorResponse} for status in (401, 403, 404, 413, 415, 422, 429, 500, 503)
@@ -358,3 +376,4 @@ def install_auth(app: FastAPI, service: AuthService, settings: AuthSettings) -> 
         allow_headers=["Content-Type", "X-CSRF-Token", "X-CSRF-Bootstrap", "Idempotency-Key"],
         max_age=600,
     )
+    return limiter

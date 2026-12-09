@@ -185,3 +185,20 @@ nav { display: flex; gap: 22px; border-bottom: 1px solid #cdd4de; padding-bottom
   .owner-settings-period { align-items: stretch; flex-direction: column; }
   .owner-settings-facts:not(.usage-counts) { grid-template-columns: minmax(0, 1fr); }
 }
+
+.ops-readiness { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
+.ops-login { max-width: 460px; }
+.ops-search label { display: block; margin-bottom: .35rem; }
+.ops-search > div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ops-search input { padding: .65rem; flex: 1 1 14rem; min-width: 0; }
+.ops-list, .ops-facts { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.ops-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.ops-list button { width: 100%; }
+.ops-list button[aria-pressed="true"] { border-color: #315ee7; background: #e5eaff; }
+.ops-detail { overflow-wrap: anywhere; }
+.ops-detail > button + h2 { margin-top: 1rem; }
+.ops-detail section h3, .ops-detail section h4 { margin: 1rem 0 .25rem; }
+.ops-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem; }
+.ops-metrics section, .ops-facts li { padding: .65rem .8rem; border: 1px solid #d8dee8; border-radius: 8px; }
+.ops-metrics section :first-child { margin-top: 0; }
+.ops-facts li > * { display: block; }

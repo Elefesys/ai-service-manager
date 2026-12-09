@@ -2274,6 +2274,97 @@ M10_OWNER_SETTINGS_OVERVIEW_PATHS = {
 }
 
 
+M10_PLATFORM_OPS_HEALTH_BASE = "a8412716eea3e2355e3026556350e119e1c9a4ed"
+M10_PLATFORM_OPS_HEALTH_TREE = "cf70e8ab8c5d3f801201d70b91517eec989c5737"
+M10_PLATFORM_OPS_HEALTH_ASSIGNMENT = "5f784d91e5b42e0116adfc8b8ab13ec7b95dd800"
+M10_PLATFORM_OPS_HEALTH_ASSIGNMENT_TREE = "4107b213d4e9e923edcc2d4a4589650b8d287db5"
+M10_PLATFORM_OPS_HEALTH_BRANCH = "c1/m10-2a-platform-ops-health"
+M10_PLATFORM_OPS_HEALTH_PR = 94
+M10_PLATFORM_OPS_HEALTH_DOCS = {"README.md", "docs/TASK_REGISTER.md", "docs/tasks/M10_HANDOFF.md"}
+M10_PLATFORM_OPS_HEALTH_MIGRATION = "migrations/versions/0053_platform_ops_health.py"
+M10_PLATFORM_OPS_HEALTH_PATHS = {
+    M10_PLATFORM_OPS_HEALTH_MIGRATION,
+    "backend/src/asm/auth/http.py",
+    "backend/src/asm/auth/service.py",
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/ops/__init__.py",
+    "backend/src/asm/ops/auth.py",
+    "backend/src/asm/ops/http.py",
+    "backend/src/asm/ops/models.py",
+    "backend/src/asm/ops/repository.py",
+    "backend/src/asm/ops/service.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "contracts/openapi.json",
+    "frontend/e2e/m10-platform-ops-health.spec.ts",
+    "frontend/src/App.test.tsx",
+    "frontend/src/App.tsx",
+    "frontend/src/PlatformOps.tsx",
+    "frontend/src/api.ts",
+    "frontend/src/ops-api.ts",
+    "frontend/src/style.css",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/provision_local_ops.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_browser.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2356,6 +2447,7 @@ class SchedulingSource(NamedTuple):
             "0050": M9_SCHEDULING_REMINDER_ROUTE_PR,
             "0051": M10_OWNER_ATTENTION_PR,
             "0052": M10_OWNER_SETTINGS_OVERVIEW_PR,
+            "0053": M10_PLATFORM_OPS_HEALTH_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -4911,6 +5003,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M10_OWNER_SETTINGS_OVERVIEW_PATHS,
             "0052",
         ),
+        SchedulingSource(
+            "m10_platform_ops_health",
+            M10_PLATFORM_OPS_HEALTH_BASE,
+            M10_PLATFORM_OPS_HEALTH_TREE,
+            M10_PLATFORM_OPS_HEALTH_ASSIGNMENT,
+            M10_PLATFORM_OPS_HEALTH_ASSIGNMENT_TREE,
+            M10_PLATFORM_OPS_HEALTH_BRANCH,
+            M10_PLATFORM_OPS_HEALTH_DOCS,
+            M10_PLATFORM_OPS_HEALTH_MIGRATION,
+            M10_PLATFORM_OPS_HEALTH_PATHS,
+            "0053",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -5849,7 +5953,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.owner_ai_usage_schema_profile()"
+        "platform.platform_ops_health_schema_profile()"
+        if revision == "0053"
+        else "platform.owner_ai_usage_schema_profile()"
         if revision == "0052"
         else "platform.owner_reminder_task_expiry_schema_profile()"
         if revision == "0051"
@@ -5929,6 +6035,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0052":
+        profile_pin = "69542fc6f42668333526844a322622e92cd08c90753a185a96bd66e41f586847"
+        body_pin = "b8787f83b7c605c04633d55c9fa6152eb872835ff3dff656b36f5731ab48d5c1"
     if revision == "0051":
         profile_pin = "53c084d7c25612636907f5b394fca1f24131a0b06dfeef53fb46301dd51c0c0d"
         body_pin = "6abab279bda10e508936b814312631d6886a55abbe02583fa92ef68ea6b3418e"
@@ -6099,6 +6208,7 @@ def stock_catalog():
                 "0050",
                 "0051",
                 "0052",
+                "0053",
             },
             "CATALOG_REVISION",
         )
@@ -6143,6 +6253,7 @@ def stock_catalog():
             "0050",
             "0051",
             "0052",
+            "0053",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -6190,7 +6301,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.owner_ai_usage_schema_profile()"
+            "platform.platform_ops_health_schema_profile()"
+            if revision == "0053"
+            else "platform.owner_ai_usage_schema_profile()"
             if revision == "0052"
             else "platform.owner_reminder_task_expiry_schema_profile()"
             if revision == "0051"
