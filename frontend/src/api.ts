@@ -39,7 +39,7 @@ export function parseBusiness(value: unknown): Business {
 
 const errorCodes: ErrorCode[] = ['INVALID_CREDENTIALS','SESSION_REQUIRED','ORIGIN_DENIED','CSRF_REJECTED','ACCESS_DENIED','NOT_FOUND','BODY_TOO_LARGE','UNSUPPORTED_MEDIA_TYPE','INVALID_REQUEST','RATE_LIMITED','UNAVAILABLE','INTERNAL_ERROR'];
 
-async function request(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+export async function request(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
   let response: Response;
   try { response = await fetch(`/api/v1${path}`, { ...init, cache: 'no-store', credentials: 'include', signal }); }
   catch (error) { if (error instanceof DOMException && error.name === 'AbortError') throw error; throw new TypeError('NETWORK'); }
@@ -51,7 +51,7 @@ async function request(path: string, init: RequestInit, signal?: AbortSignal): P
   return response;
 }
 
-const jsonPost = (headers: HeadersInit = {}, body: unknown = {}): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+export const jsonPost = (headers: HeadersInit = {}, body: unknown = {}): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 export const api = {
   async bootstrap(signal?: AbortSignal) { return parseBootstrap(await (await request('/auth/bootstrap', jsonPost({ 'X-CSRF-Bootstrap': '1' }), signal)).json()); },
   async login(login: string, password: string, csrf: string, signal?: AbortSignal) { return parseSession(await (await request('/auth/login', jsonPost({ 'X-CSRF-Token': csrf }, { login, password }), signal)).json()); },

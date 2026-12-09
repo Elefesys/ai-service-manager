@@ -627,6 +627,13 @@ async def test_populated_0051_preserves_business_usage_and_read_has_no_effects(s
             before = await ledger(h)
         finally:
             await _migrate("upgrade", "0052")
+            try:
+                from generic_pg_schema import assert_schema
+
+                async with h.migrator.connect() as connection:
+                    await assert_schema(connection, "0052", "owner_ai_usage_schema_profile")
+            finally:
+                await _migrate("upgrade", "0053")
 
         await h.runtime.check()
         assert await scalar(h, installed)

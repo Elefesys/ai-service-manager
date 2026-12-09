@@ -4,9 +4,17 @@
 
 <a id="m10-current"></a>
 
-## CURRENT — M10.1C IN_PROGRESS · настройки бизнеса, связь и использование ИИ · 08.12.2026
+## CURRENT — M10.2A IN_PROGRESS · доступ оператора и диагностика Workspace · 09.12.2026
 
-C5 ведёт U3 в ветке `c5/m10-1c-owner-settings-overview` от `153b064f47174537ecc1b324575d2a988847ef9a`. C1 отвечает за OWNER API, C2 — за защиту чтения и `0052_owner_ai_usage.py` поверх `0051`, C3/C4/C7 — за источники своих разделов. Первый показ — изменение длительности услуги только у выбранного бизнеса после публикации. [Поручение и критерии U3](tasks/M10_HANDOFF.md#m10-1c) · [Допустимые пути и формат сдачи](tasks/M10_HANDOFF.md#m10-1c-paths).
+C1 ведёт U4 из `c1/m10-2a-platform-ops-health` от `a8412716eea3e2355e3026556350e119e1c9a4ed`. C2 отвечает за `0053_platform_ops_health.py` поверх `0052` и защищённое чтение, C5 — за экран `/ops/`, C6 — за источники и смысл показателей. Первый показ — оператор находит Workspace с задержкой отправки при зелёной готовности БД. [Поручение U4](tasks/M10_HANDOFF.md#m10-2a) · [Допустимые пути](tasks/M10_HANDOFF.md#m10-2a-paths).
+
+<a id="m10-1c-integrated"></a>
+
+## История — M10.1C, R1 и R2 INTEGRATED / VERIFIED · U3 в synthetic LOCAL/TEST
+
+#93 вошёл в `main` коммитом `a8412716eea3e2355e3026556350e119e1c9a4ed`. Его родители — `153b064f47174537ecc1b324575d2a988847ef9a` и принятый C8 head `1c0f8389d8742e1e87d6612d30f3641e750c711e`. Дерево `cf70e8ab8c5d3f801201d70b91517eec989c5737` совпало у C8, слияния и артефакта БД. Отдельный `push/main` прошёл **12/12 с первой попытки**. На PostgreSQL 18.6 прошли **160/160**, каталог `0052` совпал с ожидаемым (560 функций, 122 таблицы). В Chromium прошёл и прежний сбойный сценарий M6.3C на обеих ширинах. [Слияние](https://github.com/Elefesys/ai-service-manager/commit/a8412716eea3e2355e3026556350e119e1c9a4ed) · [Решение C0](https://github.com/Elefesys/ai-service-manager/pull/93#pullrequestreview-6255827735) · [CI main](https://github.com/Elefesys/ai-service-manager/actions/runs/48252338095) · [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/48252338095/artifacts/16259848858).
+
+До публикации у бизнеса А действовали 45 минут, после неё — 60. У Б остались 90 минут и прежняя редакция. В OWNER API и Chromium валидные сведения Vision и Embedding без цены дали два подтверждённых вызова с неизвестной стоимостью. При отклонённых сведениях без цены видны две попытки, подтверждённых вызовов — 0. Повторный просмотр оставил счётчик транспорта 7 → 7. [Независимая проверка U3](https://github.com/Elefesys/ai-service-manager/pull/93#pullrequestreview-6253178660) · [Независимый PASS R2](https://github.com/Elefesys/ai-service-manager/pull/93#pullrequestreview-6253867743).
 
 <a id="m10-1b-integrated"></a>
 

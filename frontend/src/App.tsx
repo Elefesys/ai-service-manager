@@ -14,6 +14,7 @@ import { FiscalReceiptTasks } from './FiscalReceiptTasks';
 import { ReminderTasks } from './ReminderTasks';
 import type { ReminderTarget } from './ReminderTasks';
 import { PaymentReturn } from './PaymentReturn';
+import { PlatformOps } from './PlatformOps';
 import type { ApprovalSelection, EscalationContext } from './escalation-api';
 
 type Phase = 'checking' | 'anonymous' | 'authenticated' | 'recovering' | 'uncertain';
@@ -21,7 +22,9 @@ const message = (error: unknown) => error instanceof ApiError && error.code === 
 
 export function App({ pathname = window.location.pathname }: { pathname?: string }) {
   if (pathname === '/payment-return') return <PaymentReturn />;
-  if (pathname.startsWith('/ops')) return <Ops />;
+  if (pathname === '/ops' || pathname.startsWith('/ops/')) {
+    return <Shell title="Platform Operations"><PlatformOps /></Shell>;
+  }
   return <Console />;
 }
 
@@ -314,9 +317,4 @@ function Console() {
   </Shell>;
 }
 
-function Ops() {
-  const [state, setState] = useState<'checking' | 'ok' | 'bad'>('checking');
-  useEffect(() => { const c = new AbortController(); const timer = setTimeout(() => c.abort(), 5000); void fetch('/health/ready', { signal: c.signal }).then(async (r) => { const v: unknown = await r.json(); setState(r.ok && typeof v === 'object' && v !== null && 'status' in v && v.status === 'ok' && 'component' in v && v.component === 'database' ? 'ok' : 'bad'); }).catch(() => setState('bad')).finally(() => clearTimeout(timer)); return () => { clearTimeout(timer); c.abort(); }; }, []);
-  return <Shell title="Platform Operations"><section className="panel notice"><h2>Техническая shell</h2><p>Business-сессия не предоставляет операторских прав. Tenant-данные и privileged actions здесь отсутствуют.</p></section><section className="panel"><h2>Readiness backend</h2><p role="status">{state === 'checking' ? 'Проверка…' : state === 'ok' ? 'Проверка готовности пройдена' : 'Сервис недоступен или не готов'}</p></section></Shell>;
-}
 function Shell({ title, children }: { title: string; children: React.ReactNode }) { return <main><header><div><span className="eyebrow">AI SERVICE MANAGER</span><span className="badge">LOCAL / TEST</span></div><h1>{title}</h1></header><nav aria-label="Разделы"><a href="/">Business Console</a><a href="/ops/">Platform Operations</a></nav>{children}<footer>Ограниченный LOCAL/TEST preview — не production CRM.</footer></main>; }

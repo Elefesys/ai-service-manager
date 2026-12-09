@@ -186,6 +186,7 @@ async def test_real_postgres_capabilities_and_roles(database):
             "payment_reconciliation_inbox",
             "payment_refund_intents",
             "plan_entitlements",
+            "platform_role_assignments",
             "portfolio_ai_sessions",
             "portfolio_asset_versions",
             "portfolio_assets",
@@ -228,7 +229,7 @@ async def test_real_postgres_capabilities_and_roles(database):
             "workspace_service_modes",
             "workspace_subscriptions",
             "workspaces",
-        ], "The material tables must match schema 0052"
+        ], "The material tables must match schema 0053"
 
 
 async def test_rls_no_context_and_cross_workspace_reads(probe):
