@@ -202,6 +202,27 @@ nav { display: flex; gap: 22px; border-bottom: 1px solid #cdd4de; padding-bottom
 .ops-metrics section, .ops-facts li { padding: .65rem .8rem; border: 1px solid #d8dee8; border-radius: 8px; }
 .ops-metrics section :first-child { margin-top: 0; }
 .ops-facts li > * { display: block; }
+.ops-open-job { margin-top: .55rem; }
+
+.ops-incidents { min-width: 0; overflow-wrap: anywhere; }
+.ops-incident-list { display: grid; gap: .65rem; list-style: none; margin: 0; padding: 0; }
+.ops-incident-list > li { min-width: 0; padding: .65rem; border: 1px solid #d8dee8; border-radius: 8px; }
+.ops-incident-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .8rem; }
+.ops-incident-row button[aria-expanded="true"] { border-color: #315ee7; background: #e5eaff; }
+.ops-incident-card { border-top: 1px solid #d8dee8; margin-top: .7rem; padding-top: .6rem; }
+.ops-incident-card .summary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin: .45rem 0 .75rem; }
+.ops-incident-card .summary > div { min-width: 0; }
+.ops-incident-card .summary dt { color: #566078; font-size: .84rem; }
+.ops-recovery-form { display: grid; gap: .65rem; justify-items: start; margin: .75rem 0; }
+.ops-recovery-form label { display: grid; gap: .3rem; width: min(100%, 26rem); }
+.ops-recovery-form textarea { min-width: 0; width: 100%; padding: .65rem; border: 1px solid #bac3d1; border-radius: 8px; font: inherit; resize: vertical; }
+.ops-recovery-form textarea:focus-visible { outline: 3px solid #7295ff; outline-offset: 3px; }
+.ops-command-result { border-left: 3px solid #315ee7; padding: .2rem .7rem; margin: .75rem 0; }
+
+@media (max-width: 500px) {
+  .ops-incident-row { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .ops-incident-card .summary { grid-template-columns: minmax(0, 1fr); }
+}
 
 .support-access { min-width: 0; overflow-wrap: anywhere; }
 .support-controls, .support-form { display: grid; gap: .65rem; margin-top: .75rem; }

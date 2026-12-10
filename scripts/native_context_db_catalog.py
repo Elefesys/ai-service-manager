@@ -178,6 +178,16 @@ SUPPORT_ACCESS_NONFUNCTION_SHA256 = (
 )
 
 
+OPS_RECOVERY_NONFUNCTION_SHA256 = "659e515457c760f50c65d8f00319b33e78771dab161b8afff8f78ebd5c6d7184"
+OPS_RECOVERY_FUNCTION_COUNT = 592
+OPS_RECOVERY_COLUMN_COUNT = 1768
+OPS_RECOVERY_TABLES = {
+    "platform.ops_recovery_permissions",
+    "platform.ops_recovery_receipts",
+    "platform.ops_recovery_audit",
+}
+
+
 def require(condition, message):
     if not condition:
         raise Refusal(message)
@@ -389,6 +399,7 @@ def capture_source(root, revision="0013"):
             "0052",
             "0053",
             "0054",
+            "0055",
         },
         "Unsupported catalog revision",
     )
@@ -684,6 +695,7 @@ def source_catalog(root, revision="0013"):
             "0052": 560,
             "0053": 566,
             "0054": 575,
+            "0055": OPS_RECOVERY_FUNCTION_COUNT,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -697,6 +709,8 @@ def source_catalog(root, revision="0013"):
         if revision >= "0053"
         else {}
     )
+    if revision >= "0055":
+        ops_columns["app.outbox_events"] = ["dispatch_started_at"]
     require(
         all(
             columns[t] == list(c) + ops_columns.get(t, [])
@@ -746,6 +760,7 @@ def source_catalog(root, revision="0013"):
             "0052": 122,
             "0053": 123,
             "0054": 125,
+            "0055": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -918,6 +933,7 @@ def source_catalog(root, revision="0013"):
                 if revision >= "0054"
                 else set()
             )
+            | (OPS_RECOVERY_TABLES if revision >= "0055" else set())
         ),
         "Independent source column replay differs",
     )
@@ -1051,11 +1067,14 @@ def compare_embedded_profile(expected):
             "0052",
             "0053",
             "0054",
+            "0055",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.support_access_schema_profile()"
+        "platform.ops_recovery_schema_profile()"
+        if revision == "0055"
+        else "platform.support_access_schema_profile()"
         if revision == "0054"
         else "platform.platform_ops_health_schema_profile()"
         if revision == "0053"
@@ -1196,6 +1215,7 @@ def compare_embedded_profile(expected):
             "0052": 559,
             "0053": 565,
             "0054": 574,
+            "0055": OPS_RECOVERY_FUNCTION_COUNT - 1,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1268,6 +1288,7 @@ def compare_embedded_profile(expected):
             "0052": 122,
             "0053": 123,
             "0054": 125,
+            "0055": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1409,6 +1430,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0052",
             "0053",
             "0054",
+            "0055",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1454,6 +1476,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0052": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
                 "0053": PLATFORM_OPS_HEALTH_NONFUNCTION_SHA256,
                 "0054": SUPPORT_ACCESS_NONFUNCTION_SHA256,
+                "0055": OPS_RECOVERY_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3570,7 +3593,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0054"),
+            source_catalog(ROOT, "0055"),
         )
 
     def persist_partition(self, work):
@@ -3754,7 +3777,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0054"
+            and source["expected_revision"] == "0055"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

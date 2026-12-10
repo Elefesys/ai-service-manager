@@ -289,6 +289,7 @@ class YooKassa:
             transport is not None and type(transport) is not httpx.MockTransport
         ):
             raise ValueError("Checkout requires TEST")
+        self._uses_simulator = transport is not None
         suppress_transport_logs()
         self.http = httpx.AsyncClient(
             base_url=API,
@@ -298,6 +299,10 @@ class YooKassa:
             timeout=httpx.Timeout(5),
             headers={"Accept-Encoding": "identity"},
         )
+
+    @property
+    def uses_simulator(self) -> bool:
+        return self._uses_simulator
 
     async def aclose(self) -> None:
         await self.http.aclose()
