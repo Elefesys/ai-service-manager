@@ -13,14 +13,19 @@ from pathlib import Path
 import pytest
 from asm.foundation import Settings, create_app
 from asm.messaging.worker import Worker
+from fastapi import Request
 from m9_owner_decision_wait_fixtures import process, ready_http
 from m10_ops_recovery_fixtures import (
+    LOCK_OPERATOR_ROLE,
     NEIGHBOR_LABEL,
     PRIVATE_MARKER,
     WORKSPACE_LABEL,
     crowd_queue,
     delivery_job,
+    domain_counts,
     queue_case,
+    request_waiting_for_expiry,
+    workspace_path,
 )
 from test_m2_1_postgres import messaging as messaging
 from test_m2_1_postgres import query
@@ -214,3 +219,65 @@ async def test_r1_crowded_queue_chromium(telegram, project, tmp_path):
         )
         assert case.wire.sends == 1
         assert await delivery_job(h, case.unknown["outbox_id"]) == case.unknown
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+@pytest.mark.parametrize("view", ["job", "snapshot"])
+async def test_r2_expired_diagnostics_closes_open_workspace_chromium(
+    telegram, project, view, tmp_path
+):
+    h = telegram
+    async with queue_case(h) as case:
+        if view == "job":
+            await crowd_queue(case)
+        before = await domain_counts(h)
+        responses = []
+        marked_reads = asyncio.Lock()
+        app = create_app(Settings(auth_origins=PROXY_ORIGINS, auth_peer_limit=400))
+
+        @app.middleware("http")
+        async def age_diagnostic_session(request: Request, call_next):
+            if request.headers.get("x-u67-test-expiry") != "1":
+                return await call_next(request)
+            assert request.method == "GET" and request.url.path == workspace_path() + "/diagnostics"
+            assert request.query_params.get("job_id") == (
+                str(case.unknown["id"]) if view == "job" else None
+            )
+            # Dev StrictMode can remount the detail before its first fetch completes.
+            async with marked_reads:
+                if responses:
+                    response = await call_next(request)
+                else:
+                    response = await request_waiting_for_expiry(
+                        h.migrator,
+                        request,
+                        LOCK_OPERATOR_ROLE,
+                        case.operator.id,
+                        lambda: call_next(request),
+                    )
+                responses.append(response.status_code)
+                return response
+
+        await chromium(
+            app,
+            project,
+            tmp_path,
+            {
+                "kind": "expires",
+                "expiredRead": view,
+                "workspace": str(A),
+                "label": WORKSPACE_LABEL,
+                "unknown": str(case.unknown["id"]),
+                "markers": [PRIVATE_MARKER],
+            },
+            case.operator,
+        )
+        assert responses and set(responses) == {401}
+        assert case.wire.sends == 1
+        assert await domain_counts(h) == before
+        assert await delivery_job(h, case.unknown["outbox_id"]) == case.unknown
+        print(
+            f"R2 {project} {view} job={case.unknown['id']} confirmed 401 at database expiry, "
+            "additional_sends=0 all domain counts retained",
+            flush=True,
+        )

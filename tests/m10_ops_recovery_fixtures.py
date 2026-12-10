@@ -33,6 +33,8 @@ OPS = "/api/v1/ops"
 WORKSPACE_LABEL = "u67-incidents"
 NEIGHBOR_LABEL = "u67-empty"
 PRIVATE_MARKER = "U67-SYNTHETIC-PRIVATE-TEXT"
+LOCK_OPERATOR_ROLE = """SELECT user_account_id FROM platform.platform_role_assignments
+  WHERE user_account_id=:target AND role='PLATFORM_OPERATOR' AND revoked_at IS NULL FOR UPDATE"""
 
 
 def workspace_path(workspace=A):

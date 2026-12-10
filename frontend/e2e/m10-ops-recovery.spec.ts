@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {expect, test, type Page} from '@playwright/test';
 
 type Fixture = {
-  kind: 'queue' | 'payment' | 'crowded';
+  kind: 'queue' | 'payment' | 'crowded' | 'expires';
   login: string;
   workspace: string;
   label: string;
@@ -17,6 +17,7 @@ type Fixture = {
   neighborWorkspace?: string;
   unknownCorrelation?: string;
   unknownStartedAt?: string;
+  expiredRead?: 'job' | 'snapshot';
 };
 
 const dataPath = process.env.ASM_BROWSER_U67_FIXTURE;
@@ -180,4 +181,45 @@ test('@narrow crowded opens the exact job from the health summary', async ({page
   await expect(incidents(page)).toContainText('Записей для диагностики и восстановления нет.');
   await expect(card(page)).toHaveCount(0);
   console.info('R1 crowded', info.project.name, page.viewportSize(), '20 newer jobs; exact UNKNOWN opened; neighbor 404 and card cleared.');
+});
+
+test('@narrow expires closes Ops on the first diagnostic denial', async ({page}, info) => {
+  test.skip(fixture?.kind !== 'expires', 'Requires the R2 session timing fixture');
+  const f = fixture!;
+  await workspace(page, f.label);
+  await expect(incidents(page).getByRole('button', {name: /^Задание #/}).first()).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+
+  const jobId = f.expiredRead === 'job' ? f.unknown! : null;
+  if (jobId) {
+    await expect(incidents(page).getByRole('button', {name: /^Задание #/})).toHaveCount(20);
+    await expect(incidents(page).getByRole('button', {name: 'Задание #' + suffix(jobId), exact: true})).toHaveCount(0);
+  }
+  const matches = (url: URL) => url.pathname === `/api/v1/ops/workspaces/${f.workspace}/diagnostics`
+    && url.searchParams.get('job_id') === jobId;
+  await page.route(matches, route => route.continue({
+    headers: {...route.request().headers(), 'x-u67-test-expiry': '1'},
+  }));
+  const probes: string[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/ops/auth/session') probes.push(request.method());
+  });
+  const captured = page.waitForResponse(response => matches(new URL(response.url())));
+  if (jobId) {
+    await page.getByRole('region', {name: 'Задания', exact: true})
+      .getByRole('button', {name: 'Открыть исходное задание'}).click();
+  } else {
+    await incidents(page).getByRole('button', {name: 'Обновить инциденты'}).click();
+  }
+  const response = await captured;
+  expect(response.status()).toBe(401);
+  expect(await response.json()).toEqual({error: {code: 'SESSION_REQUIRED'}});
+  expect(await response.headerValue('cache-control')).toBe('no-store');
+  await expect(page.getByRole('button', {name: 'Войти в Platform Ops'})).toBeVisible();
+  await expect(incidents(page)).toHaveCount(0);
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByRole('region', {name: 'Рабочие пространства'})).toHaveCount(0);
+  expect(probes).toEqual([]);
+  await privateAndResponsive(page);
+  console.info('R2 expiry', info.project.name, page.viewportSize(), f.expiredRead, 'first diagnostic response 401; Ops data cleared without a session probe.');
 });

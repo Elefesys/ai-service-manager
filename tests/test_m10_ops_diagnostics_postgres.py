@@ -14,13 +14,16 @@ from asm.messaging.errors import Code
 from m5_knowledge_search_fixtures import db as db
 from m5_knowledge_search_fixtures import search_pg as search_pg
 from m5_knowledge_search_fixtures import seeded as seeded
-from m10_platform_ops_fixtures import OPS_PREFIX, browser_session
+from m10_ops_recovery_fixtures import LOCK_OPERATOR_ROLE, request_waiting_for_expiry
+from m10_platform_ops_fixtures import OPS_LOGIN, OPS_PREFIX, OWNER_LOGIN, browser_session, effects
+from m10_support_access_fixtures import support as support
 from sqlalchemy import text
 from test_m2_1_postgres import query
 from test_m3_1_native_context_postgres import claim_job
 from test_m4_agent import config
 from test_m4_delivery_postgres import application, run_turn, source_turn
-from test_m10_platform_ops_postgres import ORIGIN, login
+from test_m10_platform_ops_postgres import ORIGIN, denied, login
+from test_m10_support_access_postgres import command, issue, sign_in
 from test_tenancy_postgres import A, B
 
 from scripts.provision_local_ops import provision
@@ -30,6 +33,59 @@ pytestmark = pytest.mark.integration
 PROMPT_MARKER = "U6-PRIVATE-PROMPT-44F7"
 TOOL_MARKER = "u6-private-tool-key-412a"
 OUTPUT_MARKER = "U6-PRIVATE-OUTPUT-A614"
+
+
+@pytest.mark.parametrize(
+    "view",
+    ["session", "workspaces", "health", "diagnostics", "job", "grants", "revision"],
+)
+async def test_ops_reads_require_live_session_after_waiting_for_role(support, view):
+    f, subject = support.platform, support.a
+    settings = Settings(auth_origins=(ORIGIN,), auth_peer_limit=400)
+    async with browser_session(settings) as owner, browser_session(settings) as ops:
+        headers = await sign_in(owner, OWNER_LOGIN, f.password)
+        grant = await issue(owner, subject, headers, "r2-ops-read-grant", command(support.operator))
+        await sign_in(ops, OPS_LOGIN, f.password, ops=True)
+        scope = f"{OPS_PREFIX}/workspaces/{f.workspace}"
+        diagnostics = f"{scope}/diagnostics"
+        path = {
+            "session": f"{OPS_PREFIX}/auth/session",
+            "workspaces": f"{OPS_PREFIX}/workspaces",
+            "health": f.health(),
+            "diagnostics": diagnostics,
+            "job": f"{diagnostics}?job_id={f.dead_job}",
+            "grants": f"{scope}/support-access",
+            "revision": subject.ops_url(grant["id"]),
+        }[view]
+        before = await effects(support.migrator, f)
+        active = await ops.get(path)
+        assert active.status_code == 200
+        if view == "job":
+            assert [row["id"] for row in active.json()["items"]] == [str(f.dead_job)]
+        elif view == "grants":
+            assert [row["id"] for row in active.json()["items"]] == [grant["id"]]
+        elif view == "revision":
+            assert active.json()["revision"] == "2"
+
+        expired = await request_waiting_for_expiry(
+            support.migrator, ops, LOCK_OPERATOR_ROLE, support.operator, lambda: ops.get(path)
+        )
+        denied(expired, 401, "SESSION_REQUIRED")
+        denied(await ops.get(path), 401, "SESSION_REQUIRED")
+
+        await sign_in(ops, OPS_LOGIN, f.password, ops=True)
+        assert (await ops.get(path)).status_code == 200
+        async with support.migrator.begin() as conn:
+            await conn.execute(
+                text("""
+                  UPDATE platform.platform_role_assignments SET revoked_at=clock_timestamp()
+                  WHERE user_account_id=:operator AND role='PLATFORM_OPERATOR' AND revoked_at IS NULL
+                """),
+                {"operator": support.operator},
+            )
+        denied(await ops.get(path), 403, "ACCESS_DENIED")
+        assert await effects(support.migrator, f) == before
+        print(f"R2 {view} active=200 expired_after_role_wait=401 fresh=200 revoked=403", flush=True)
 
 
 async def test_ai_delivery_incident_exposes_only_correlated_metadata(search_pg, monkeypatch):

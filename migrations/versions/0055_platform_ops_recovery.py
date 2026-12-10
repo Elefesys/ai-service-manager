@@ -118,6 +118,7 @@ TABLE_COLUMNS = {
 
 CAPTURE_DISPATCH = "platform.ops_capture_dispatch_started_at()"
 CHECK_EXPIRY = "platform.ops_recovery_check_expiry(timestamptz)"
+REQUIRE_SESSION = "platform.ops_require_session(text)"
 AUTHORITY = "platform.ops_recovery_authority(text,uuid,text)"
 VIEW = "platform.ops_recovery_view(platform.ops_recovery_receipts)"
 WRITE_AUDIT = "platform.ops_recovery_record(platform.ops_recovery_receipts)"
@@ -775,7 +776,12 @@ def previous_sql():
     previous = scripts.get_revision(down_revision).module
     prior, profile, callers, replace = previous.previous_sql()
     profile, callers = previous.schema_sql(prior, profile, callers, replace)
-    return previous, profile, callers, replace
+    require_session = replace(
+        prior.DEFINITIONS[REQUIRE_SESSION],
+        "CREATE FUNCTION platform.ops_require_session",
+        "CREATE OR REPLACE FUNCTION platform.ops_require_session",
+    )
+    return previous, profile, callers | {REQUIRE_SESSION: require_session}, replace
 
 
 def schema_sql(previous, profile, callers, replace):
@@ -783,6 +789,11 @@ def schema_sql(previous, profile, callers, replace):
         name: sql.replace(previous.PROFILE, PROFILE).replace("'0054'", "'0055'")
         for name, sql in callers.items()
     }
+    new_callers[REQUIRE_SESSION] = replace(
+        new_callers[REQUIRE_SESSION],
+        "        RETURN locked;",
+        "        PERFORM platform.ops_recovery_check_expiry(locked.expires_at);\n        RETURN locked;",
+    )
     rows = []
     for signature, sql in ({previous.PROFILE: profile} | new_callers | DEFINITIONS).items():
         header, body, _ = sql.split("$$")
