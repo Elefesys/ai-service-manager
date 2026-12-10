@@ -217,12 +217,16 @@ async def effects(h):
         "platform.manual_payment_movements",
         "app.payment_checkout_attempts",
     )
-    return {
+    snapshot = {
         name: await scalar(
             h, f"SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]') FROM {name} r"
         )
         for name in guarded
     }
+    # Before 0055 the dispatch timestamp is absent. Upgrading historical rows must leave it null.
+    for event in snapshot["app.outbox_events"]:
+        event.setdefault("dispatch_started_at", None)
+    return snapshot
 
 
 @asynccontextmanager
