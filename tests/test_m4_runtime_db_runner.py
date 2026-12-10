@@ -3672,6 +3672,10 @@ def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
     document = f.root / initial_path
     document.parent.mkdir(parents=True, exist_ok=True)
     document.write_text("# Pinned source\n")
+    if damage == "egress":
+        fixture = f.root / "tests/test_telegram_egress_postgres.py"
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_text("# Reviewed E03 repair\n")
     f.git("add", ".")
     f.git("commit", "-qm", "initial plan")
     initial = f.git("rev-parse", "HEAD")
@@ -3700,6 +3704,7 @@ def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
             "docs/decisions/unrelated.md",
         ),
         "other_workflow": ".github/workflows/other.yml",
+        "egress": "tests/test_telegram_egress_postgres.py",
     }.get(damage, "scripts/m4_runtime_db.py")
     path = f.root / changed
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3815,6 +3820,16 @@ def test_planning_source_refuses_before_resources(
         r["run"]()
     assert not r["boundary"] and not list((r["root"] / "private").iterdir())
     assert not (r["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
+def test_M11_planning_source_freezes_egress_repair(r11_event, monkeypatch, route):
+    r = r11_event
+    plan, _, _ = prepare_plan_event(r, monkeypatch, route, "M11", damage="egress")
+    assert "tests/test_telegram_egress_postgres.py" in plan.inherited_paths
+    with pytest.raises(carrier.Refusal, match="^M11_PLAN_REVIEW_WRITE_SET$"):
+        r["run"]()
+    assert not r["boundary"] and not (r["root"] / "evidence/source-admission.json").exists()
 
 
 SCHEDULING_FEATURES = {

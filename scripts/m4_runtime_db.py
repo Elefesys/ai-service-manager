@@ -466,14 +466,15 @@ M10_PLAN = PlanningSource(
         }
     ),
 )
-# The M10 closeout pins the reviewed evidence. Only the M11 plan uses this lane.
+# Pin the M10 closeout, original plan and one E03 test repair. None of the
+# inherited evidence or the repaired fixture may change during plan review.
 M11_PLAN = PlanningSource(
     prefix="M11_PLAN",
     pr=97,
     branch="c0/m11-pilot-plan-20261211",
     base="5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee",
     base_tree="1ecb3df140b117b83faa9a973e2fb3d6d2055b3d",
-    initial="fd47ffed990a08ddd5de936e6d9ca31370681733",
+    initial="cf675c5564b40dfab58af9cac22019d54ff840b0",
     revision="0055",
     review_paths=frozenset(
         {
@@ -491,6 +492,7 @@ M11_PLAN = PlanningSource(
             "docs/tasks/M10_HANDOFF.md",
             "docs/tasks/M10_3_ACCEPTANCE.md",
             "docs/decisions/IMPL-010-m10-pilot-consoles.md",
+            "tests/test_telegram_egress_postgres.py",
         }
     ),
 )
