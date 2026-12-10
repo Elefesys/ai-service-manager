@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError } from './api';
 import { OpsReason, OpsRecovery, OpsTime, type RecoveryAttempts } from './OpsRecovery';
-import { opsApi, type IncidentSelection, type OpsDiagnosticSnapshot, type OpsIncident } from './ops-api';
+import { opsApi, type IncidentSelection, type OpsDiagnosticSnapshot, type OpsIncident, type RecoveryAction } from './ops-api';
 
 const kindLabel: Record<OpsIncident['kind'], string> = {
   job: 'Задание', event: 'Входящее событие', payment: 'Платёж',
@@ -49,7 +49,18 @@ export function OpsDiagnostics({workspace, csrf, enabled, selected, attempts, on
     setRevision(value => value + 1);
   }
 
+  function renderCard(item: OpsIncident, permissions: RecoveryAction[]) {
+    return <section className="ops-incident-card" aria-label="Карточка инцидента">
+      <IncidentFacts item={item} />
+      <OpsRecovery workspace={workspace} csrf={csrf} item={item} permissions={permissions}
+        attempts={attempts} onSessionFailure={onSessionFailure} onSessionChange={onSessionChange}
+        onScopeChange={reload} />
+    </section>;
+  }
+
   if (!enabled) return null;
+  const outsideSnapshot = selected && snapshot && !snapshot.items.some(item => selectedItem(item, selected))
+    ? selected : null;
   return <section className="panel ops-incidents" aria-labelledby="ops-incidents-heading">
     <h2 id="ops-incidents-heading">Инциденты и восстановление</h2>
     <button type="button" className="secondary" onClick={reload}>Обновить инциденты</button>
@@ -58,7 +69,9 @@ export function OpsDiagnostics({workspace, csrf, enabled, selected, attempts, on
     {snapshot && <>
       <p className="muted">Снимок на <OpsTime value={snapshot.as_of} /></p>
       {snapshot.items.length === 0 && <p>Записей для диагностики и восстановления нет.</p>}
-      {selected && !snapshot.items.some(item => selectedItem(item, selected)) && <p role="status">Исходная запись отсутствует в снимке инцидентов.</p>}
+      {outsideSnapshot?.kind === 'job' && <SelectedJob key={`${workspace}/${outsideSnapshot.id}`}
+        workspace={workspace} jobId={outsideSnapshot.id} onSessionFailure={onSessionFailure} renderCard={renderCard} />}
+      {outsideSnapshot && outsideSnapshot.kind !== 'job' && <p role="status">Исходная запись отсутствует в снимке инцидентов.</p>}
       {snapshot.items.length > 0 && <ul className="ops-incident-list">
         {snapshot.items.map(item => {
           const open = selectedItem(item, selected);
@@ -70,17 +83,36 @@ export function OpsDiagnostics({workspace, csrf, enabled, selected, attempts, on
               </button>
               <span><OpsReason code={item.reason_code} /></span>
             </div>
-            {open && <section className="ops-incident-card" aria-label="Карточка инцидента">
-              <IncidentFacts item={item} />
-              <OpsRecovery workspace={workspace} csrf={csrf} item={item} permissions={snapshot.permissions}
-                attempts={attempts} onSessionFailure={onSessionFailure} onSessionChange={onSessionChange}
-                onScopeChange={reload} />
-            </section>}
+            {open && renderCard(item, snapshot.permissions)}
           </li>;
         })}
       </ul>}
     </>}
   </section>;
+}
+
+function SelectedJob({workspace, jobId, onSessionFailure, renderCard}: {
+  workspace: string; jobId: string;
+  onSessionFailure: Props['onSessionFailure'];
+  renderCard: (item: OpsIncident, permissions: RecoveryAction[]) => ReactNode;
+}) {
+  const [result, setResult] = useState<OpsDiagnosticSnapshot | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void opsApi.diagnostics(workspace, controller.signal, jobId).then(value => {
+      if (!controller.signal.aborted) setResult(value);
+    }).catch(failure => {
+      if (controller.signal.aborted) return;
+      if (failure instanceof ApiError && [401, 403].includes(failure.status)) onSessionFailure(failure);
+      else setError(failure instanceof ApiError && failure.status === 404
+        ? 'Исходное задание недоступно.' : 'Не удалось загрузить исходное задание.');
+    });
+    return () => controller.abort();
+  }, [workspace, jobId, onSessionFailure]);
+  if (error) return <p role="alert" className="error">{error}</p>;
+  if (!result) return <p role="status">Загружаем исходное задание…</p>;
+  return renderCard(result.items[0], result.permissions);
 }
 
 function IncidentFacts({item}: {item: OpsIncident}) {
@@ -114,8 +146,9 @@ function IncidentFacts({item}: {item: OpsIncident}) {
         <div><dt>Бизнес</dt><dd className="mono">{payment.business_id}</dd></div>
         {payment.attempt_id && <div><dt>Платёжная попытка</dt><dd className="mono">{payment.attempt_id}</dd></div>}
         {payment.attempt_status && <div><dt>Состояние попытки</dt><dd><code>{payment.attempt_status}</code></dd></div>}
-        {payment.provider_status && <div><dt>Результат наблюдения</dt><dd><code>{payment.provider_status}</code></dd></div>}
-        {payment.observed_at && <div><dt>Время наблюдения</dt><dd><OpsTime value={payment.observed_at} /></dd></div>}
+        {payment.checkout_provider_status && <div><dt>Статус checkout</dt><dd><code>{payment.checkout_provider_status}</code></dd></div>}
+        {payment.reconciliation_provider_status && <div><dt>Результат сверки</dt><dd><code>{payment.reconciliation_provider_status}</code></dd></div>}
+        {payment.reconciliation_observed_at && <div><dt>Время подтверждения сверки</dt><dd><OpsTime value={payment.reconciliation_observed_at} /></dd></div>}
       </dl>
     </section>}
   </>;

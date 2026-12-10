@@ -19,6 +19,7 @@ from m10_ops_recovery_fixtures import (
     queue_case,
     recovery_operator,
     recovery_path,
+    request_waiting_for_expiry,
     workspace_path,
 )
 from m10_platform_ops_fixtures import OPS_LOGIN, OWNER_LOGIN, browser_session
@@ -362,3 +363,142 @@ async def test_replay_wakes_the_pending_inbox_job_for_the_existing_handler(teleg
         assert applied["message_id"] == str(canonical["message_id"])
         assert (await domain_counts(h)) == before | {"messages": before["messages"] + 1}
         assert h.adapter.calls == 0
+
+
+async def test_retry_refuses_expired_session_and_fresh_session_continues_original_job(telegram):
+    h = telegram
+    async with (
+        queue_case(h) as case,
+        browser_session(Settings(auth_origins=(ORIGIN,), auth_peer_limit=400)) as ops,
+    ):
+        headers = await sign_in(ops, case.operator.login, case.operator.password, ops=True)
+        job, box = case.retry["id"], case.retry["outbox_id"]
+        before = await delivery_job(h, box)
+        worker = Worker(h.kernel, h.adapter, telegram=case.client)
+        refused_key = uuid4()
+        response = await request_waiting_for_expiry(
+            h.migrator,
+            ops,
+            "SELECT id FROM platform.messaging_jobs WHERE id=:target FOR UPDATE",
+            job,
+            lambda: submit(ops, headers, "retry", job, before["version"], key=refused_key),
+        )
+        denied(response, 401, "SESSION_REQUIRED")
+        assert await delivery_job(h, box) == before
+        assert not await worker.run_once() and case.wire.sends == 1
+        assert (
+            await query(
+                h,
+                "SELECT id FROM platform.ops_recovery_audit WHERE command_key=:key",
+                key=refused_key,
+            )
+            == []
+        )
+
+        headers = await sign_in(ops, case.operator.login, case.operator.password, ops=True)
+        accepted = await submit(ops, headers, "retry", job, before["version"])
+        assert accepted.status_code == 200
+        result = accepted.json()
+        assert (result["reason_code"], result["job_id"], result["outbox_id"]) == (
+            "RETRY_SCHEDULED",
+            str(job),
+            str(box),
+        )
+        assert await worker.run_once()
+        delivered = await delivery_job(h, box)
+        assert (delivered["id"], delivered["status"], delivered["delivery_status"]) == (
+            job,
+            "SUCCEEDED",
+            "SENT",
+        )
+        unknown = case.unknown
+        refusal = await submit(ops, headers, "retry", unknown["id"], unknown["version"])
+        assert refusal.status_code == 200
+        assert (refusal.json()["status"], refusal.json()["reason_code"]) == (
+            "DENIED",
+            "UNKNOWN_EXTERNAL_RESULT",
+        )
+        assert not await worker.run_once() and case.wire.sends == 2
+        assert await delivery_job(h, unknown["outbox_id"]) == unknown
+        audit = await query(
+            h,
+            "SELECT outcome,reason_code FROM platform.ops_recovery_audit WHERE receipt_id=:id",
+            id=result["id"],
+        )
+        assert audit == [{"outcome": "ACCEPTED", "reason_code": "RETRY_SCHEDULED"}]
+        print(
+            f"R1 Retry 401 job={job} outbox={box} available_at={before['available_at'].isoformat()} "
+            f"version={before['version']} retained, sends=0; fresh session {delivered['status']}/"
+            f"{delivered['delivery_status']} sends=1 receipt={result['id']}; "
+            f"UNKNOWN job={unknown['id']} additional_sends=0",
+            flush=True,
+        )
+
+
+async def test_pending_replay_preserves_due_time_when_session_expires_behind_job_lock(telegram):
+    h = telegram
+    event = await ingress(h)
+    due_sql = "SELECT available_at,version,status FROM platform.messaging_jobs WHERE id=:job"
+    await query(
+        h,
+        """UPDATE platform.messaging_jobs SET available_at=clock_timestamp()+interval '5 minutes'
+           WHERE id=:job RETURNING id""",
+        job=event["job_id"],
+    )
+    before = await query(h, due_sql, job=event["job_id"])
+    counts = await domain_counts(h)
+    async with (
+        recovery_operator(h.migrator, A, ("replay",)) as operator,
+        browser_session(Settings(auth_origins=(ORIGIN,))) as ops,
+    ):
+        headers = await sign_in(ops, operator.login, operator.password, ops=True)
+        item = find(await incidents(ops), event["inbox_id"])
+        response = await request_waiting_for_expiry(
+            h.migrator,
+            ops,
+            "SELECT id FROM platform.messaging_jobs WHERE id=:target FOR UPDATE",
+            event["job_id"],
+            lambda: submit(ops, headers, "replay", event["inbox_id"], item["version"]),
+        )
+        denied(response, 401, "SESSION_REQUIRED")
+        assert not await h.worker.run_once()
+        assert await query(h, due_sql, job=event["job_id"]) == before
+        assert await domain_counts(h) == counts
+        headers = await sign_in(ops, operator.login, operator.password, ops=True)
+        assert find(await incidents(ops), event["inbox_id"]) == item
+        print(
+            f"R1 Replay 401 inbox={event['inbox_id']} job={event['job_id']} status=PENDING "
+            f"version={item['version']} available_at={before[0]['available_at'].isoformat()} messages=0",
+            flush=True,
+        )
+
+
+async def test_completed_replay_receipt_requires_live_session_after_receipt_wait(telegram):
+    h = telegram
+    async with (
+        queue_case(h) as case,
+        browser_session(Settings(auth_origins=(ORIGIN,), auth_peer_limit=400)) as ops,
+    ):
+        headers = await sign_in(ops, case.operator.login, case.operator.password, ops=True)
+        event = find(await incidents(ops), case.inbox_id)
+        counts = await domain_counts(h)
+        key = uuid4()
+        stored = await submit(ops, headers, "replay", case.inbox_id, event["version"], key=key)
+        assert stored.status_code == 200 and stored.json()["message_id"] == str(case.message_id)
+        response = await request_waiting_for_expiry(
+            h.migrator,
+            ops,
+            "SELECT id FROM platform.ops_recovery_receipts WHERE id=:target FOR UPDATE",
+            stored.json()["id"],
+            lambda: submit(ops, headers, "replay", case.inbox_id, event["version"], key=key),
+        )
+        denied(response, 401, "SESSION_REQUIRED")
+        headers = await sign_in(ops, case.operator.login, case.operator.password, ops=True)
+        replay = await submit(ops, headers, "replay", case.inbox_id, event["version"], key=key)
+        assert replay.status_code == 200 and replay.json() == stored.json()
+        assert await domain_counts(h) == counts
+        print(
+            f"R1 Replay receipt 401; fresh session receipt={stored.json()['id']} "
+            f"inbox={case.inbox_id} message={case.message_id} retained",
+            flush=True,
+        )

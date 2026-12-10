@@ -1,13 +1,16 @@
 """Isolated TEST identities and real queue work for U6/U7."""
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import httpx
 from asm.auth.crypto import new_token
 from asm.messaging.worker import Worker
+from asm.ops.auth import ops_verifier
 from asm.telegram.client import TelegramClient
 from asm.telegram.config import TelegramSettings
 from sqlalchemy import text
@@ -127,7 +130,7 @@ class TelegramWire:
 async def delivery_job(h, outbox_id):
     (row,) = await query(
         h,
-        """SELECT j.id,j.version,j.status,j.error_code,j.attempt_count,j.correlation_id,
+        """SELECT j.id,j.version,j.status,j.error_code,j.attempt_count,j.correlation_id,j.available_at,
                   o.id AS outbox_id,o.status AS delivery_status,o.attempt_id,o.dispatch_started_at
              FROM platform.messaging_jobs j JOIN app.outbox_events o
                ON (o.workspace_id,o.id)=(j.workspace_id,j.outbox_id)
@@ -135,6 +138,70 @@ async def delivery_job(h, outbox_id):
         id=outbox_id,
     )
     return dict(row)
+
+
+async def short_ops_session(migrator, client):
+    assert migrator.url.database == "asm_test"
+    cookie = client.cookies.get("asm_ops_session_local")
+    assert cookie is not None
+    async with migrator.begin() as conn:
+        return (
+            await conn.execute(
+                text("""
+                  UPDATE platform.auth_sessions
+                  SET expires_at=clock_timestamp()+interval '1.05 seconds'
+                  WHERE token_hash=:token AND purpose='PLATFORM_OPS'
+                  RETURNING expires_at
+                """),
+                {"token": ops_verifier(cookie)},
+            )
+        ).scalar_one()
+
+
+@asynccontextmanager
+async def locked_recovery_row(migrator, statement, target):
+    async with migrator.begin() as conn:
+        assert (await conn.execute(text(statement), {"target": target})).scalar_one() is not None
+        yield (await conn.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+
+
+async def wait_through_expiry(migrator, holder, expires_at):
+    async with migrator.connect() as observer:
+        async with asyncio.timeout(2):
+            while True:
+                blocked_at = (
+                    await observer.execute(
+                        text("""
+                          SELECT clock_timestamp() WHERE EXISTS (
+                            SELECT 1 FROM pg_stat_activity a
+                            WHERE a.datname=current_database()
+                              AND :holder=ANY(pg_blocking_pids(a.pid))
+                          )
+                        """),
+                        {"holder": holder},
+                    )
+                ).scalar_one_or_none()
+                if blocked_at is not None:
+                    break
+                await asyncio.sleep(0.01)
+        assert blocked_at < expires_at
+        await observer.execute(
+            text("SELECT pg_sleep_until(:release)"),
+            {"release": expires_at + timedelta(milliseconds=80)},
+        )
+
+
+async def request_waiting_for_expiry(migrator, client, statement, target, request):
+    async with locked_recovery_row(migrator, statement, target) as holder:
+        expires_at = await short_ops_session(migrator, client)
+        pending = asyncio.create_task(request())
+        try:
+            await wait_through_expiry(migrator, holder, expires_at)
+        except BaseException:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+            raise
+    return await asyncio.wait_for(pending, 5)
 
 
 async def domain_counts(h):
@@ -163,6 +230,27 @@ class QueueCase:
     inbound_job_id: UUID
     message_id: UUID
     conversation_id: UUID
+
+
+async def crowd_queue(case):
+    h = case.harness
+    worker = Worker(h.kernel, h.adapter, telegram=case.client)
+    case.wire.preflight_unavailable = True
+    try:
+        for index in range(20):
+            queued = await request(h, case.conversation_id, f"u67-recent-{index}", PRIVATE_MARKER)
+            assert await worker.run_once()
+            job = await delivery_job(h, UUID(queued["outbox_id"]))
+            assert (job["status"], job["error_code"]) == ("READY", "DEPENDENCY_UNAVAILABLE")
+            await query(
+                h,
+                """UPDATE platform.messaging_jobs SET available_at=clock_timestamp()+interval '5 minutes'
+                   WHERE id=:id RETURNING id""",
+                id=job["id"],
+            )
+    finally:
+        case.wire.preflight_unavailable = False
+    assert case.wire.sends == 1
 
 
 @asynccontextmanager

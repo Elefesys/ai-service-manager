@@ -117,6 +117,7 @@ TABLE_COLUMNS = {
 }
 
 CAPTURE_DISPATCH = "platform.ops_capture_dispatch_started_at()"
+CHECK_EXPIRY = "platform.ops_recovery_check_expiry(timestamptz)"
 AUTHORITY = "platform.ops_recovery_authority(text,uuid,text)"
 VIEW = "platform.ops_recovery_view(platform.ops_recovery_receipts)"
 WRITE_AUDIT = "platform.ops_recovery_record(platform.ops_recovery_receipts)"
@@ -131,9 +132,16 @@ C2_DEFINITIONS = {
         NEW.dispatch_started_at := clock_timestamp();
         RETURN NEW;
       END $$""",
+    CHECK_EXPIRY: """CREATE FUNCTION platform.ops_recovery_check_expiry(p_expires_at timestamptz)
+      RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+      BEGIN
+        IF p_expires_at IS NULL OR p_expires_at<=clock_timestamp() THEN
+          RAISE EXCEPTION 'SESSION_REQUIRED' USING ERRCODE='P3201';
+        END IF;
+      END $$""",
     AUTHORITY: """CREATE FUNCTION platform.ops_recovery_authority(
       p_hash text,p_workspace uuid,p_action text
-    ) RETURNS TABLE(actor_id uuid,permission_granted_at timestamptz)
+    ) RETURNS TABLE(actor_id uuid,permission_granted_at timestamptz,session_expires_at timestamptz)
       LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
       DECLARE locked platform.auth_sessions%ROWTYPE; assignment timestamptz;
       BEGIN
@@ -153,7 +161,8 @@ C2_DEFINITIONS = {
           AND role.role='PLATFORM_OPERATOR' AND role.revoked_at IS NULL
           AND role.granted_at<=locked.created_at AND w.status='ACTIVE'
         FOR SHARE OF g,role,w;
-        RETURN QUERY SELECT locked.user_account_id,assignment;
+        PERFORM platform.ops_recovery_check_expiry(locked.expires_at);
+        RETURN QUERY SELECT locked.user_account_id,assignment,locked.expires_at;
       END $$""",
     VIEW: """CREATE FUNCTION platform.ops_recovery_view(r platform.ops_recovery_receipts)
       RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -214,15 +223,16 @@ C2_DEFINITIONS = {
       p_hash text,p_workspace uuid,p_action text,p_target uuid,p_expected text,p_reason text,
       p_key uuid,p_shops jsonb
     ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-      DECLARE actor uuid; assignment timestamptz; r platform.ops_recovery_receipts%ROWTYPE;
-        result jsonb;
+      DECLARE actor uuid; assignment timestamptz; expires_at timestamptz;
+        r platform.ops_recovery_receipts%ROWTYPE; result jsonb;
       BEGIN
         IF p_workspace IS NULL OR p_action IS NULL OR p_action NOT IN ('retry','replay','resync')
           OR p_target IS NULL OR p_expected IS NULL OR char_length(p_expected) NOT BETWEEN 1 AND 96
           OR p_reason IS NULL OR p_reason<>btrim(p_reason) OR char_length(p_reason) NOT BETWEEN 1 AND 240
           OR p_key IS NULL OR jsonb_typeof(p_shops) IS DISTINCT FROM 'array'
         THEN RAISE EXCEPTION 'INVALID_REQUEST' USING ERRCODE='P3201'; END IF;
-        SELECT * INTO actor,assignment FROM platform.ops_recovery_authority(p_hash,p_workspace,p_action);
+        SELECT * INTO actor,assignment,expires_at
+          FROM platform.ops_recovery_authority(p_hash,p_workspace,p_action);
         IF assignment IS NULL THEN
           r.actor_id := actor;
           r.workspace_id := p_workspace;
@@ -236,13 +246,15 @@ C2_DEFINITIONS = {
           r.status := 'DENIED';
           r.reason_code := 'ACCESS_DENIED';
           PERFORM platform.ops_recovery_record(r);
+          PERFORM platform.ops_recovery_check_expiry(expires_at);
           RETURN platform.ops_recovery_view(r);
         END IF;
 
         PERFORM pg_advisory_xact_lock(hashtextextended('ops_recovery:'||actor::text||':'||p_key::text,0));
         SELECT * INTO r FROM platform.ops_recovery_receipts
           WHERE actor_id=actor AND command_key=p_key FOR UPDATE;
-        IF FOUND THEN
+        PERFORM platform.ops_recovery_check_expiry(expires_at);
+        IF r.id IS NOT NULL THEN
           IF (r.workspace_id,r.action,r.target_id,r.expected_state,r.reason)
             IS DISTINCT FROM (p_workspace,p_action,p_target,p_expected,p_reason) THEN
             RAISE EXCEPTION 'COMMAND_CONFLICT' USING ERRCODE='P3201';
@@ -250,6 +262,7 @@ C2_DEFINITIONS = {
           IF r.status<>'IN_PROGRESS' THEN RETURN platform.ops_recovery_view(r); END IF;
           IF r.permission_granted_at IS DISTINCT FROM assignment THEN
             r := platform.ops_recovery_save(r,'{"status":"DENIED","reason_code":"ACCESS_DENIED"}');
+            PERFORM platform.ops_recovery_check_expiry(expires_at);
             r.id := NULL;
             RETURN platform.ops_recovery_view(r);
           END IF;
@@ -268,13 +281,16 @@ C2_DEFINITIONS = {
           r.submitted_at := clock_timestamp();
         END IF;
         IF p_action='retry' THEN
-          result := platform.ops_retry_job(p_workspace,p_target,p_expected);
+          result := platform.ops_retry_job(p_workspace,p_target,p_expected,expires_at);
         ELSIF p_action='replay' THEN
-          result := platform.ops_replay_event(p_workspace,p_target,p_expected);
+          result := platform.ops_replay_event(p_workspace,p_target,p_expected,expires_at);
         ELSE
-          result := platform.ops_resync_payment_claim(p_workspace,p_target,p_expected,p_shops,r.lease_token);
+          result := platform.ops_resync_payment_claim(
+            p_workspace,p_target,p_expected,p_shops,r.lease_token,expires_at);
         END IF;
         r := platform.ops_recovery_save(r,result);
+        -- Any waits during domain persistence or audit also belong to this transaction.
+        PERFORM platform.ops_recovery_check_expiry(expires_at);
         IF r.status='IN_PROGRESS' THEN
           RETURN platform.ops_recovery_view(r)||jsonb_build_object('claim',result->'claim');
         END IF;
@@ -283,22 +299,25 @@ C2_DEFINITIONS = {
     FINISH: """CREATE FUNCTION platform.ops_recovery_finish(
       p_hash text,p_workspace uuid,p_receipt uuid,p_lease uuid,p_observation jsonb
     ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-      DECLARE actor uuid; assignment timestamptz; r platform.ops_recovery_receipts%ROWTYPE;
-        result jsonb;
+      DECLARE actor uuid; assignment timestamptz; expires_at timestamptz;
+        r platform.ops_recovery_receipts%ROWTYPE; result jsonb;
       BEGIN
         IF p_workspace IS NULL OR p_receipt IS NULL OR p_lease IS NULL
           OR (p_observation IS NOT NULL AND jsonb_typeof(p_observation)<>'object') THEN
           RAISE EXCEPTION 'INVALID_REQUEST' USING ERRCODE='P3201';
         END IF;
-        SELECT * INTO actor,assignment FROM platform.ops_recovery_authority(p_hash,p_workspace,'resync');
+        SELECT * INTO actor,assignment,expires_at
+          FROM platform.ops_recovery_authority(p_hash,p_workspace,'resync');
         SELECT * INTO r FROM platform.ops_recovery_receipts
           WHERE (id,workspace_id,actor_id,action)=(p_receipt,p_workspace,actor,'resync') FOR UPDATE;
-        IF NOT FOUND THEN
+        PERFORM platform.ops_recovery_check_expiry(expires_at);
+        IF r.id IS NULL THEN
           RAISE EXCEPTION 'NOT_FOUND' USING ERRCODE='P3201';
         END IF;
         IF assignment IS NULL OR r.permission_granted_at IS DISTINCT FROM assignment THEN
           IF r.status='IN_PROGRESS' AND r.lease_token=p_lease THEN
             r := platform.ops_recovery_save(r,'{"status":"DENIED","reason_code":"ACCESS_DENIED"}');
+            PERFORM platform.ops_recovery_check_expiry(expires_at);
             r.id := NULL;
             RETURN platform.ops_recovery_view(r);
           END IF;
@@ -307,8 +326,10 @@ C2_DEFINITIONS = {
         IF r.status<>'IN_PROGRESS' OR r.lease_token IS DISTINCT FROM p_lease THEN
           RETURN platform.ops_recovery_view(r);
         END IF;
-        result := platform.ops_resync_payment_finish(p_workspace,r.target_id,p_lease,p_observation);
+        result := platform.ops_resync_payment_finish(
+          p_workspace,r.target_id,p_lease,p_observation,expires_at);
         r := platform.ops_recovery_save(r,result);
+        PERFORM platform.ops_recovery_check_expiry(expires_at);
         RETURN platform.ops_recovery_view(r);
       END $$""",
 }
@@ -353,8 +374,10 @@ C3_DEFINITIONS = {
           OR p_job.first_started_at+interval '15 minutes'<=p_as_of THEN 'RETRY_EXHAUSTED'
       END
       $$""",
-    "platform.ops_retry_job(uuid,uuid,text)": """
-      CREATE FUNCTION platform.ops_retry_job(p_workspace uuid,p_target uuid,p_expected text)
+    "platform.ops_retry_job(uuid,uuid,text,timestamptz)": """
+      CREATE FUNCTION platform.ops_retry_job(
+        p_workspace uuid,p_target uuid,p_expected text,p_expires_at timestamptz
+      )
       RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
       DECLARE job platform.messaging_jobs%ROWTYPE; box app.outbox_events%ROWTYPE;
         owner_id uuid; reason text;
@@ -383,6 +406,7 @@ C3_DEFINITIONS = {
         END IF;
         -- Re-evaluate the retry horizon after the origin-owner and route lock waits.
         IF reason IS NULL THEN reason:=platform.ops_retry_reason(job,box,clock_timestamp()); END IF;
+        PERFORM platform.ops_recovery_check_expiry(p_expires_at);
         IF reason IS NOT NULL THEN
           RETURN jsonb_build_object('status','DENIED','reason_code',reason,'result_id',NULL,
             'job_id',job.id,'outbox_id',box.id,'domain_correlation_id',job.correlation_id);
@@ -393,8 +417,10 @@ C3_DEFINITIONS = {
         RETURN jsonb_build_object('status','ACCEPTED','reason_code','RETRY_SCHEDULED','result_id',job.id,
           'job_id',job.id,'outbox_id',box.id,'message_id',box.message_id,'domain_correlation_id',job.correlation_id);
       END $$""",
-    "platform.ops_replay_event(uuid,uuid,text)": """
-      CREATE FUNCTION platform.ops_replay_event(p_workspace uuid,p_target uuid,p_expected text)
+    "platform.ops_replay_event(uuid,uuid,text,timestamptz)": """
+      CREATE FUNCTION platform.ops_replay_event(
+        p_workspace uuid,p_target uuid,p_expected text,p_expires_at timestamptz
+      )
       RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
       DECLARE event platform.inbox_events%ROWTYPE; job platform.messaging_jobs%ROWTYPE;
         reply platform.quote_reply_events%ROWTYPE; quote_result jsonb; conversation_id uuid; reason text;
@@ -417,6 +443,7 @@ C3_DEFINITIONS = {
           IF NOT FOUND THEN reason:='ROUTE_UNAVAILABLE'; END IF;
         END IF;
         IF reason IS NULL THEN reason:=platform.ops_replay_reason(event,job,clock_timestamp()); END IF;
+        PERFORM platform.ops_recovery_check_expiry(p_expires_at);
         IF reason IS NOT NULL THEN
           RETURN jsonb_build_object('status','DENIED','reason_code',reason,'result_id',NULL,
             'job_id',job.id,'inbox_id',event.id,'domain_correlation_id',event.correlation_id);
@@ -465,8 +492,9 @@ C7_DEFINITIONS = {
           OR (q.status='REVIEW' AND q.attempts=0 AND q.reason='GET_UNAVAILABLE')
         )
     $$""",
-    "platform.ops_resync_payment_claim(uuid,uuid,text,jsonb,uuid)": r"""CREATE FUNCTION platform.ops_resync_payment_claim(
-      p_workspace uuid,p_target uuid,p_version text,p_shops jsonb,p_previous_lease uuid
+    "platform.ops_resync_payment_claim(uuid,uuid,text,jsonb,uuid,timestamptz)": r"""CREATE FUNCTION platform.ops_resync_payment_claim(
+      p_workspace uuid,p_target uuid,p_version text,p_shops jsonb,p_previous_lease uuid,
+      p_expires_at timestamptz
     ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     DECLARE q platform.payment_reconciliation_inbox%ROWTYPE; moment timestamptz;
     BEGIN
@@ -493,6 +521,7 @@ C7_DEFINITIONS = {
       IF NOT FOUND THEN
         RETURN jsonb_build_object('status','DENIED','reason_code','ACCESS_DENIED','result_id',NULL);
       END IF;
+      PERFORM platform.ops_recovery_check_expiry(p_expires_at);
       moment:=clock_timestamp();
       IF p_previous_lease IS NULL THEN
         IF platform.ops_resync_payment_version(q) IS DISTINCT FROM p_version THEN
@@ -523,8 +552,8 @@ C7_DEFINITIONS = {
         )
       );
     END $$""",
-    "platform.ops_resync_payment_finish(uuid,uuid,uuid,jsonb)": r"""CREATE FUNCTION platform.ops_resync_payment_finish(
-      p_workspace uuid,p_target uuid,p_lease uuid,p_observation jsonb
+    "platform.ops_resync_payment_finish(uuid,uuid,uuid,jsonb,timestamptz)": r"""CREATE FUNCTION platform.ops_resync_payment_finish(
+      p_workspace uuid,p_target uuid,p_lease uuid,p_observation jsonb,p_expires_at timestamptz
     ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     DECLARE q platform.payment_reconciliation_inbox%ROWTYPE;
       disposition text; reason text; movement uuid;
@@ -535,6 +564,7 @@ C7_DEFINITIONS = {
       IF NOT FOUND THEN
         RETURN jsonb_build_object('status','UNKNOWN','reason_code','STALE_TARGET','result_id',NULL);
       END IF;
+      PERFORM platform.ops_recovery_check_expiry(p_expires_at);
       disposition:=platform.payment_reconciliation_finish(q.id,p_lease,p_observation);
       IF disposition='STALE' THEN
         RETURN jsonb_build_object('status','UNKNOWN','reason_code','STALE_TARGET','result_id',NULL);
@@ -558,17 +588,21 @@ C7_DEFINITIONS = {
 }
 
 
-DIAGNOSTICS = "platform.ops_recovery_diagnostics(text,uuid)"
+DIAGNOSTICS = "platform.ops_recovery_diagnostics(text,uuid,uuid)"
 
 C4_DEFINITIONS = {
-    DIAGNOSTICS: """CREATE FUNCTION platform.ops_recovery_diagnostics(p_hash text,p_workspace uuid)
+    DIAGNOSTICS: """CREATE FUNCTION platform.ops_recovery_diagnostics(
+      p_hash text,p_workspace uuid,p_job uuid
+    )
       RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
       DECLARE locked platform.auth_sessions%ROWTYPE; moment timestamptz;
         workspace_status text;
       BEGIN
         locked := platform.ops_require_session(p_hash);
         SELECT status INTO workspace_status FROM platform.workspaces WHERE id=p_workspace;
-        IF NOT FOUND THEN RAISE EXCEPTION 'NOT_FOUND' USING ERRCODE='P3201'; END IF;
+        IF NOT FOUND OR (p_job IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM platform.messaging_jobs j WHERE (j.workspace_id,j.id)=(p_workspace,p_job)
+        )) THEN RAISE EXCEPTION 'NOT_FOUND' USING ERRCODE='P3201'; END IF;
         moment := clock_timestamp();
 
         RETURN (
@@ -576,7 +610,7 @@ C4_DEFINITIONS = {
             SELECT j.id FROM platform.messaging_jobs j
             LEFT JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id)
               =(j.workspace_id,j.outbox_id,j.connection_id)
-            WHERE j.workspace_id=p_workspace AND (
+            WHERE p_job IS NULL AND j.workspace_id=p_workspace AND (
               j.status='DEAD' OR (j.status='RUNNING' AND j.lease_until<=moment)
               OR b.status IN ('DISPATCHING','UNKNOWN')
               OR (j.status='READY' AND j.error_code IN ('DEPENDENCY_TIMEOUT','DEPENDENCY_UNAVAILABLE'))
@@ -587,7 +621,7 @@ C4_DEFINITIONS = {
             LIMIT 20
           ), resumed_jobs AS (
             SELECT j.id FROM platform.messaging_jobs j
-            WHERE j.workspace_id=p_workspace AND j.status='SUCCEEDED' AND EXISTS (
+            WHERE p_job IS NULL AND j.workspace_id=p_workspace AND j.status='SUCCEEDED' AND EXISTS (
               SELECT 1 FROM platform.ops_recovery_receipts r
               WHERE (r.workspace_id,r.target_id,r.action,r.status)
                 =(j.workspace_id,j.id,'retry','ACCEPTED')
@@ -595,6 +629,7 @@ C4_DEFINITIONS = {
             ORDER BY j.completed_at DESC,j.id DESC LIMIT 10
           ), job_ids AS (
             SELECT id FROM job_incidents UNION SELECT id FROM resumed_jobs
+            UNION SELECT p_job WHERE p_job IS NOT NULL
           ), job_rows AS (
             SELECT 1 AS kind_order,CASE WHEN j.status='SUCCEEDED' THEN 1 ELSE 0 END AS priority,
               j.id, observed.occurred_at,
@@ -604,7 +639,8 @@ C4_DEFINITIONS = {
                 'reason_code',CASE
                   WHEN b.status='UNKNOWN' THEN 'UNKNOWN_EXTERNAL_RESULT'
                   WHEN b.status='DISPATCHING' THEN 'EXTERNAL_CALL_STARTED'
-                  WHEN j.status='RUNNING' THEN 'LEASE_EXPIRED'
+                  WHEN j.status='RUNNING' THEN CASE WHEN j.lease_until<=moment
+                    THEN 'LEASE_EXPIRED' ELSE 'IN_PROGRESS' END
                   WHEN j.status='SUCCEEDED' THEN 'COMPLETED'
                   WHEN j.error_code IN ('NOT_ALLOWED','RETRY_EXHAUSTED','DEPENDENCY_TIMEOUT',
                     'DEPENDENCY_UNAVAILABLE','UNKNOWN_EXTERNAL_RESULT','INVALID_INPUT',
@@ -628,8 +664,11 @@ C4_DEFINITIONS = {
             LEFT JOIN app.outbox_events b ON (b.workspace_id,b.id,b.connection_id)
               =(j.workspace_id,j.outbox_id,j.connection_id)
             LEFT JOIN platform.ai_deliveries d ON (d.workspace_id,d.send_job_id)=(j.workspace_id,j.id)
-            LEFT JOIN platform.ai_runs ar ON ar.workspace_id=j.workspace_id
-              AND (ar.job_id=j.id OR ar.id=d.run_id)
+            LEFT JOIN LATERAL (
+              SELECT r.id,r.workspace_id,r.selected_at,r.reads_used FROM platform.ai_runs r
+              WHERE r.workspace_id=j.workspace_id AND (r.job_id=j.id OR r.id=d.run_id)
+              ORDER BY (r.job_id=j.id) DESC LIMIT 1
+            ) ar ON true
             LEFT JOIN LATERAL (
               SELECT c.completion->>'kind' AS outcome,c.completed_at
               FROM platform.ai_provider_calls c WHERE (c.workspace_id,c.run_id)=(ar.workspace_id,ar.id)
@@ -637,13 +676,14 @@ C4_DEFINITIONS = {
             ) provider ON true
             CROSS JOIN LATERAL (
               SELECT coalesce(b.completed_at,b.dispatch_started_at,j.completed_at,
-                CASE WHEN j.status='RUNNING' THEN j.lease_until ELSE j.first_started_at END,
+                CASE WHEN j.status='RUNNING' AND j.lease_until<=moment
+                  THEN j.lease_until ELSE j.first_started_at END,
                 j.created_at) AS occurred_at
             ) observed
           ), event_targets AS (
             SELECT e.id,coalesce(e.completed_at,e.received_at) AS occurred_at,
               CASE WHEN e.status IN ('PENDING','FAILED') THEN 0 ELSE 1 END AS priority
-            FROM platform.inbox_events e WHERE e.workspace_id=p_workspace
+            FROM platform.inbox_events e WHERE p_job IS NULL AND e.workspace_id=p_workspace
             ORDER BY priority,occurred_at DESC,e.id DESC LIMIT 20
           ), event_rows AS (
             SELECT 2 AS kind_order,picked.priority,e.id,picked.occurred_at,
@@ -665,7 +705,8 @@ C4_DEFINITIONS = {
               =(e.workspace_id,e.id,e.connection_id) AND j.kind='PROCESS_INBOX'
           ), payment_targets AS (
             SELECT q.id,CASE WHEN q.status IN ('READY','LEASED','REVIEW') THEN 0 ELSE 1 END AS priority
-            FROM platform.payment_reconciliation_inbox q WHERE q.workspace_id=p_workspace AND q.kind='PAYMENT'
+            FROM platform.payment_reconciliation_inbox q
+            WHERE p_job IS NULL AND q.workspace_id=p_workspace AND q.kind='PAYMENT'
             ORDER BY priority,q.id DESC LIMIT 20
           ), payment_rows AS (
             SELECT 3 AS kind_order,picked.priority,q.id,observed.occurred_at,
@@ -673,6 +714,7 @@ C4_DEFINITIONS = {
                 'kind','payment','id',q.id,'state',q.status,'subject_id',a.id,
                 'reason_code',coalesce(q.reason,CASE
                   WHEN q.status='DONE' THEN 'RECONCILED'
+                  WHEN q.status='IGNORED' THEN 'PAYMENT_CANCELED'
                   WHEN a.id IS NULL THEN 'UNBOUND_PAYMENT'
                   WHEN q.status='READY' THEN 'OBSERVATION_PENDING'
                   WHEN q.status='LEASED' THEN 'OBSERVATION_IN_PROGRESS'
@@ -683,7 +725,11 @@ C4_DEFINITIONS = {
                   WHEN NOT platform.ops_resync_payment_ready(q,moment) THEN 'PAYMENT_NOT_READY' END,
                 'external_started_at',NULL,'delivery_status',NULL,'job_kind',NULL,'ai',NULL,
                 'payment',jsonb_build_object('business_id',q.business_id,'attempt_id',a.id,
-                  'attempt_status',a.status,'provider_status',a.provider_status,'observed_at',m.verified_at)
+                  'attempt_status',a.status,'checkout_provider_status',a.provider_status,
+                  'reconciliation_provider_status',CASE
+                    WHEN q.status='DONE' AND m.id IS NOT NULL THEN 'succeeded'
+                    WHEN q.status='IGNORED' AND q.reason IS NULL THEN 'canceled' END,
+                  'reconciliation_observed_at',CASE WHEN q.status='DONE' THEN m.verified_at END)
               ) AS item
             FROM payment_targets picked JOIN platform.payment_reconciliation_inbox q ON q.id=picked.id
             LEFT JOIN app.payment_checkout_attempts a
@@ -694,7 +740,8 @@ C4_DEFINITIONS = {
               ON (m.workspace_id,m.business_id,m.attempt_id,m.shop_id,m.provider_id,m.kind)
                  =(a.workspace_id,a.business_id,a.id,a.shop_id,a.provider_id,'PAYMENT')
             CROSS JOIN LATERAL (
-              SELECT coalesce(m.verified_at,q.notified_at,uuid_extract_timestamp(q.id),q.available_at) AS occurred_at
+              SELECT coalesce(CASE WHEN q.status='DONE' THEN m.verified_at END,
+                q.notified_at,uuid_extract_timestamp(q.id),q.available_at) AS occurred_at
             ) observed
           ), items AS (
             SELECT * FROM job_rows UNION ALL SELECT * FROM event_rows UNION ALL SELECT * FROM payment_rows

@@ -9432,19 +9432,7 @@
             "title": "Business Id",
             "type": "string"
           },
-          "observed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Observed At"
-          },
-          "provider_status": {
+          "checkout_provider_status": {
             "anyOf": [
               {
                 "enum": [
@@ -9459,15 +9447,43 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Status"
+            "title": "Checkout Provider Status"
+          },
+          "reconciliation_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciliation Observed At"
+          },
+          "reconciliation_provider_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "canceled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciliation Provider Status"
           }
         },
         "required": [
           "business_id",
           "attempt_id",
           "attempt_status",
-          "provider_status",
-          "observed_at"
+          "checkout_provider_status",
+          "reconciliation_provider_status",
+          "reconciliation_observed_at"
         ],
         "title": "OpsPaymentObservation",
         "type": "object"
@@ -18168,6 +18184,23 @@
               "format": "uuid",
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
             }
           }
         ],

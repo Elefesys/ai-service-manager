@@ -45,8 +45,9 @@ type PaymentObservation = {
   business_id: string;
   attempt_id: string | null;
   attempt_status: string | null;
-  provider_status: string | null;
-  observed_at: string | null;
+  checkout_provider_status: string | null;
+  reconciliation_provider_status: string | null;
+  reconciliation_observed_at: string | null;
 };
 export type OpsIncident = IncidentSelection & {
   state: string;
@@ -134,8 +135,12 @@ function paymentObservation(value: unknown): PaymentObservation {
   const data = record(value);
   return {
     business_id: id(data.business_id), attempt_id: optional(data.attempt_id, id),
-    attempt_status: optional(data.attempt_status, machineCode), provider_status: optional(data.provider_status, machineCode),
-    observed_at: optional(data.observed_at, date),
+    attempt_status: optional(data.attempt_status, machineCode),
+    checkout_provider_status: optional(data.checkout_provider_status, value =>
+      checkedText(value, /^(pending|canceled|succeeded|waiting_for_capture)$/)),
+    reconciliation_provider_status: optional(data.reconciliation_provider_status, value =>
+      checkedText(value, /^(succeeded|canceled)$/)),
+    reconciliation_observed_at: optional(data.reconciliation_observed_at, date),
   };
 }
 
@@ -216,9 +221,15 @@ export const opsApi = {
     if (detail.workspace?.id !== id) throw new ApiError(502, 'INVALID_RESPONSE');
     return detail;
   },
-  async diagnostics(workspace: string, signal: AbortSignal): Promise<OpsDiagnosticSnapshot> {
-    const response = await request(`/ops/workspaces/${encodeURIComponent(workspace)}/diagnostics`, {}, signal);
-    return diagnosticSnapshot(await response.json());
+  async diagnostics(workspace: string, signal: AbortSignal, jobId?: string): Promise<OpsDiagnosticSnapshot> {
+    const path = `/ops/workspaces/${encodeURIComponent(workspace)}/diagnostics`;
+    const query = jobId ? '?' + new URLSearchParams({job_id: jobId}) : '';
+    const response = await request(path + query, {}, signal);
+    const snapshot = diagnosticSnapshot(await response.json());
+    if (jobId && (snapshot.items.length !== 1 || snapshot.items[0].kind !== 'job' || snapshot.items[0].id !== jobId)) {
+      throw new ApiError(502, 'INVALID_RESPONSE');
+    }
+    return snapshot;
   },
   async recover(
     workspace: string, action: RecoveryAction, target: string, command: RecoveryCommand,

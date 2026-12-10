@@ -126,14 +126,21 @@ test('refreshes dependent permissions after a command 403 while the Ops session 
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([diagPath, retryPath, '/api/v1/ops/auth/session', diagPath]);
 });
 
-test('discards a late incident read after a Workspace switch', async () => {
+test.each(['list', 'job'])('discards a late %s read after a Workspace switch', async scope => {
   const late = deferred<Response>();
+  const requestedPath = scope === 'job' ? `${diagPath}?job_id=${ambiguous}` : diagPath;
   const tag = (id: string) => ({id, label: id === workspace ? 'Первая мастерская' : 'Соседняя мастерская', status: 'ACTIVE', has_dead_jobs: false});
   const queue = (source: string) => ({source, depth: 0, oldest_pending_at: null, oldest_age_seconds: null});
   const health = (id: string) => ({
     workspace: tag(id), service_mode: null, as_of: now, telegram: [],
     inbox: queue('platform.inbox_events'), outbox: queue('app.outbox_events'),
-    jobs: {source: 'platform.messaging_jobs', dead: {count: 0, items: []}, expired_leases: {count: 0, items: []}},
+    jobs: {
+      source: 'platform.messaging_jobs',
+      dead: id === workspace && scope === 'job'
+        ? {count: 1, items: [{id: ambiguous, correlation_id: correlation, kind: 'SEND_MANUAL_TEXT', occurred_at: now, reason_code: 'UNKNOWN_EXTERNAL_RESULT'}]}
+        : {count: 0, items: []},
+      expired_leases: {count: 0, items: []},
+    },
   });
   window.history.replaceState({}, '');
   const fetch = vi.fn((path: string, _init?: RequestInit) => {
@@ -141,7 +148,8 @@ test('discards a late incident read after a Workspace switch', async () => {
     if (path === '/api/v1/ops/auth/session') return Promise.resolve(Response.json(session));
     if (path === '/api/v1/ops/workspaces?q=') return Promise.resolve(Response.json({items: [tag(workspace), tag(neighbor)], next_after: null}));
     if (path.endsWith('/health')) return Promise.resolve(Response.json(health(path.split('/').at(-2)!)));
-    if (path === diagPath) return late.promise;
+    if (path === requestedPath) return late.promise;
+    if (path === diagPath) return Promise.resolve(Response.json({...snapshot, items: [job]}));
     if (path.endsWith('/diagnostics')) return Promise.resolve(Response.json({...snapshot, items: [], permissions: []}));
     throw new Error(`unexpected path ${path}`);
   });
@@ -149,12 +157,13 @@ test('discards a late incident read after a Workspace switch', async () => {
   render(<PlatformOps />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', {name: 'Первая мастерская'}));
-  await waitFor(() => expect(fetch.mock.calls.some(([path]) => path === diagPath)).toBe(true));
-  const signal = fetch.mock.calls.find(([path]) => path === diagPath)![1]?.signal;
+  if (scope === 'job') await user.click(await screen.findByRole('button', {name: 'Открыть исходное задание'}));
+  await waitFor(() => expect(fetch.mock.calls.some(([path]) => path === requestedPath)).toBe(true));
+  const signal = fetch.mock.calls.find(([path]) => path === requestedPath)![1]?.signal;
   await user.click(screen.getByRole('button', {name: 'Соседняя мастерская'}));
   expect(await screen.findByText('Записей для диагностики и восстановления нет.')).toBeVisible();
   expect(signal?.aborted).toBe(true);
-  late.complete(Response.json(snapshot));
+  late.complete(Response.json(scope === 'job' ? {...snapshot, items: [unresolved]} : snapshot));
   await late.promise;
   expect(screen.queryByRole('button', {name: `Задание #${target.slice(-12)}`})).toBeNull();
   expect(screen.queryByRole('region', {name: 'Карточка инцидента'})).toBeNull();

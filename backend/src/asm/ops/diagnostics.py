@@ -30,8 +30,11 @@ class OpsPaymentObservation(StrictModel):
     attempt_status: (
         Literal["QUEUED", "UNKNOWN", "WAITING", "READY", "NO_LINK", "CANCELED", "BLOCKED"] | None
     )
-    provider_status: Literal["pending", "canceled", "succeeded", "waiting_for_capture"] | None
-    observed_at: datetime | None
+    checkout_provider_status: (
+        Literal["pending", "canceled", "succeeded", "waiting_for_capture"] | None
+    )
+    reconciliation_provider_status: Literal["succeeded", "canceled"] | None
+    reconciliation_observed_at: datetime | None
 
 
 class OpsIncident(StrictModel):
@@ -58,12 +61,15 @@ class OpsDiagnostics(StrictModel):
     items: list[OpsIncident] = Field(max_length=70)
 
 
-async def workspace_diagnostics(store: AuthStore, token: str, workspace_id: UUID) -> OpsDiagnostics:
+async def workspace_diagnostics(
+    store: AuthStore, token: str, workspace_id: UUID, job_id: UUID | None
+) -> OpsDiagnostics:
     result = await call_ops(
         store,
-        "SELECT platform.ops_recovery_diagnostics(:hash, :workspace)",
+        "SELECT platform.ops_recovery_diagnostics(:hash, :workspace, :job)",
         hash=ops_verifier(token),
         workspace=workspace_id,
+        job=job_id,
     )
     try:
         return OpsDiagnostics.model_validate(result)

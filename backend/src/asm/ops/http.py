@@ -100,8 +100,12 @@ def install_ops(
         return await service.workspace_health(auth.store, await read_token(request), workspace_id)
 
     @router.get("/workspaces/{workspace_id}/diagnostics")
-    async def ops_workspace_diagnostics(request: Request, workspace_id: UUID) -> OpsDiagnostics:
-        return await workspace_diagnostics(auth.store, await read_token(request), workspace_id)
+    async def ops_workspace_diagnostics(
+        request: Request, workspace_id: UUID, job_id: UUID | None = None
+    ) -> OpsDiagnostics:
+        return await workspace_diagnostics(
+            auth.store, await read_token(request), workspace_id, job_id
+        )
 
     @router.post(
         "/workspaces/{workspace_id}/recovery/{action}/{target_id}",

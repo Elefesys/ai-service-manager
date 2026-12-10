@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from m10_ops_recovery_fixtures import (
     NEIGHBOR_LABEL,
     PRIVATE_MARKER,
     WORKSPACE_LABEL,
+    crowd_queue,
     delivery_job,
     queue_case,
 )
@@ -35,7 +37,7 @@ from test_m8_payment_reconciliation_postgres import scheduling_pg as scheduling_
 from test_m8_payment_reconciliation_postgres import search_pg as search_pg
 from test_m8_payment_reconciliation_postgres import service_request_pg as service_request_pg
 from test_m10_ops_recovery_payment_postgres import resync_setup as resync_setup
-from test_tenancy_postgres import A
+from test_tenancy_postgres import A, B
 from test_tenancy_postgres import db as db
 from test_tenancy_postgres import seeded as seeded
 from uvicorn import Config, Server
@@ -183,3 +185,32 @@ async def test_u67_payment_chromium(resync_setup, project, tmp_path):
     assert await inbox(h, seed.peer_provider_id) == peer
     assert (await inbox(h, seed.provider_id))["status"] == "DONE"
     assert len(await movements(h)) == 1
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+async def test_r1_crowded_queue_chromium(telegram, project, tmp_path):
+    h = telegram
+    async with queue_case(h) as case:
+        await crowd_queue(case)
+        await chromium(
+            create_app(Settings(auth_origins=PROXY_ORIGINS, auth_peer_limit=400)),
+            project,
+            tmp_path,
+            {
+                "kind": "crowded",
+                "workspace": str(A),
+                "label": WORKSPACE_LABEL,
+                "neighbor": NEIGHBOR_LABEL,
+                "neighborWorkspace": str(B),
+                "unknown": str(case.unknown["id"]),
+                "unknownCorrelation": str(case.unknown["correlation_id"]),
+                "unknownStartedAt": case.unknown["dispatch_started_at"]
+                .astimezone(UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "markers": [PRIVATE_MARKER],
+            },
+            case.operator,
+        )
+        assert case.wire.sends == 1
+        assert await delivery_job(h, case.unknown["outbox_id"]) == case.unknown
