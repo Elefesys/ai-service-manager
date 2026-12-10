@@ -196,6 +196,7 @@ async def test_initializer_conflict_has_no_catalog_or_workspace_side_effects(eng
                             "app.approval_requests",
                             "app.price_calculations",
                             "app.service_assessments",
+                            "platform.support_access_grants",
                             "app.service_requests",
                             "platform.intake_escalation_links",
                             "platform.intake_receipts",

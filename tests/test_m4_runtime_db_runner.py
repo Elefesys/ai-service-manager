@@ -820,6 +820,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0051", "owner_reminder_task_expiry_schema_profile"),
         ("0052", "owner_ai_usage_schema_profile"),
         ("0053", "platform_ops_health_schema_profile"),
+        ("0054", "support_access_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -890,6 +891,7 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0051", "owner_reminder_task_expiry_schema_profile", 558, 557),
         ("0052", "owner_ai_usage_schema_profile", 560, 559),
         ("0053", "platform_ops_health_schema_profile", 566, 565),
+        ("0054", "support_access_schema_profile", 575, 574),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -924,7 +926,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.platform_ops_health_schema_profile()"
+    profile_name = "platform.support_access_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3825,6 +3827,11 @@ APPOINTMENT_PROOF_PATHS = HOLD_PROOF_PATHS | {
     "tests/test_m7_scheduling_appointments_postgres.py",
 }
 SCHEDULING_PROOF_PATHS = {
+    "support_access": {
+        "backend/src/asm/ops/support_access.py",
+        "frontend/src/SupportAccess.tsx",
+        "tests/test_m10_support_access_postgres.py",
+    },
     "platform_ops_health": {
         "backend/src/asm/ops/http.py",
         "frontend/src/PlatformOps.tsx",
@@ -3943,6 +3950,7 @@ def slice_prefix(feature):
         "client_work_navigation",
         "owner_settings_overview",
         "platform_ops_health",
+        "support_access",
     }:
         return "M10_" + feature.upper()
     if feature in {
@@ -3976,12 +3984,14 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "owner_attention",
         "owner_settings_overview",
         "platform_ops_health",
+        "support_access",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
             "client_work_navigation": carrier.M10_OWNER_ATTENTION_MIGRATION,
             "owner_settings_overview": carrier.M10_OWNER_ATTENTION_MIGRATION,
             "platform_ops_health": carrier.M10_OWNER_SETTINGS_OVERVIEW_MIGRATION,
+            "support_access": carrier.M10_PLATFORM_OPS_HEALTH_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -3989,6 +3999,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "owner_attention": "0050",
             "owner_settings_overview": "0051",
             "platform_ops_health": "0052",
+            "support_access": "0053",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4105,6 +4116,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "client_work_navigation",
             "owner_settings_overview",
             "platform_ops_health",
+            "support_access",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4158,6 +4170,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("client_work_navigation", "0051"),
         ("owner_settings_overview", "0052"),
         ("platform_ops_health", "0053"),
+        ("support_access", "0054"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4507,20 +4520,23 @@ def test_m10_owner_settings_overview_refuses_ineligible_source(
         ("main-push", "single_parent", "MERGE_PARENTS"),
     ],
 )
-def test_m10_platform_ops_health_refuses_ineligible_source(
-    r11_event, monkeypatch, route, damage, reason
+@pytest.mark.parametrize(
+    ("feature", "revision"), [("platform_ops_health", "0053"), ("support_access", "0054")]
+)
+def test_m10_ops_refuses_ineligible_source(
+    r11_event, monkeypatch, route, damage, reason, feature, revision
 ):
     prepare_slice_event(
         r11_event,
         monkeypatch,
         route,
-        "platform_ops_health",
-        "0053",
+        feature,
+        revision,
         protected=damage == "protected",
         damage=damage,
     )
     with pytest.raises(
-        (carrier.Refusal, catalog.Refusal), match=f"^M10_PLATFORM_OPS_HEALTH_{reason}$"
+        (carrier.Refusal, catalog.Refusal), match=f"^{slice_prefix(feature)}_{reason}$"
     ):
         r11_event["run"]()
     assert not r11_event["boundary"]

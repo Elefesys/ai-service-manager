@@ -217,6 +217,8 @@ async def test_real_postgres_capabilities_and_roles(database):
             "service_request_receipts",
             "service_requests",
             "service_sessions",
+            "support_access_audit",
+            "support_access_grants",
             "telegram_connection_state",
             "telegram_provenance",
             "telegram_update_receipts",
@@ -229,7 +231,7 @@ async def test_real_postgres_capabilities_and_roles(database):
             "workspace_service_modes",
             "workspace_subscriptions",
             "workspaces",
-        ], "The material tables must match schema 0053"
+        ], "The material tables must match schema 0054"
 
 
 async def test_rls_no_context_and_cross_workspace_reads(probe):

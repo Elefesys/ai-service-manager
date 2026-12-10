@@ -322,7 +322,7 @@ async def test_upgrade_populated_0052_keeps_existing_business_session_and_queue_
             )
         before = await effects(migration, f)
     finally:
-        await _migrate("upgrade", "0053")
+        await _migrate("upgrade", "0054")
 
     try:
         await runtime.check()
@@ -341,6 +341,6 @@ async def test_upgrade_populated_0052_keeps_existing_business_session_and_queue_
             assert session.status_code == 200 and session.json()["user_account_id"] == str(f.owner)
             denied(await client.get(f.health()), 403, "ACCESS_DENIED")
         assert before == await effects(migration, f)
-        print("U4 populated 0052 → 0053: session, Workspace memberships and queue facts preserved")
+        print("U4 populated 0052 → 0054: session, Workspace memberships and queue facts preserved")
     finally:
         await cleanup(migration, f)

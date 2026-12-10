@@ -325,7 +325,7 @@ class NativePolicyBinding(NativeOperatorModel):
 
 class NativeSourceProfile(NativeOperatorModel):
     source_tree: str = Field(pattern=r"^[0-9a-f]{40}$", repr=False)
-    schema_revision: Literal["0053"]
+    schema_revision: Literal["0054"]
     profile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
     drain_confirmed: Literal[True]
 
@@ -485,7 +485,7 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             material = {
                 "role": role,
                 "source_tree": tree,
-                "schema_revision": "0053",
+                "schema_revision": "0054",
                 "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
                 "files": {name: entries[name] for name in paths},
             }
@@ -495,11 +495,11 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             if digest != approval.components[role]:
                 raise ValueError
         stage = "HOST_SOURCE_EXPANSION"
-        expected = runner.source_catalog(root, "0053")
+        expected = runner.source_catalog(root, "0054")
         if (
-            len(expected["functions"]) != 566
-            or len(expected["columns"]) != 123
-            or sum(map(len, expected["columns"].values())) != 1704
+            len(expected["functions"]) != 575
+            or len(expected["columns"]) != 125
+            or sum(map(len, expected["columns"].values())) != 1730
         ):
             raise ValueError
         return runner, expected
@@ -529,7 +529,7 @@ async def native_catalog_profile(
             raise ValueError
         if (
             await connection.execute(text("SELECT version_num FROM platform.alembic_version"))
-        ).scalar_one() != "0053":
+        ).scalar_one() != "0054":
             raise ValueError
         extra = (
             await connection.execute(
@@ -562,7 +562,7 @@ async def native_catalog_profile(
             expected["functions"], functions, {r["signature"]: r["oid"] for r in resolved_rows}
         )
         stage = "CATALOG_NONFUNCTION"
-        digest = runner.compare_snapshot(expected["columns"], full, nonfunction, revision="0053")
+        digest = runner.compare_snapshot(expected["columns"], full, nonfunction, revision="0054")
         stage = "APPLICATION_FULL_CATALOG_PIN"
         if digest != NATIVE_CONTEXT_PROFILE_SHA256:
             raise ValueError
@@ -590,10 +590,10 @@ async def native_catalog_profile(
         runner.compare_roles(roles, memberships, owned)
         stage = "CATALOG_DECLARED_PROFILE"
         declared = (
-            await connection.execute(text("SELECT platform.platform_ops_health_schema_profile()"))
+            await connection.execute(text("SELECT platform.support_access_schema_profile()"))
         ).scalar_one()
         if (
-            declared != {"schema_revision": "0053", "valid": True, "profile_sha256": digest}
+            declared != {"schema_revision": "0054", "valid": True, "profile_sha256": digest}
             or type(declared["valid"]) is not bool
         ):
             raise ValueError
@@ -709,8 +709,10 @@ async def read_native_context_policy(
         raise ProvisioningError("ACCESS_DENIED") from None
     engine = None
     try:
-        async with asyncio.timeout(3):
+        # Source replay can take longer than the database read as the catalogue grows.
+        async with asyncio.timeout(10):
             runner, expected = await asyncio.to_thread(native_host_source, approval)
+        async with asyncio.timeout(3):
             engine = create_async_engine(
                 url,
                 hide_parameters=True,
@@ -801,8 +803,8 @@ async def commit_native_context_policy(
                 ):
                     raise ProvisioningError("INVALID_INPUT")
             receipt = validated  # commit must complete before any accepted result escapes
-            current = await read_native_context_policy(request, database_url, approval)
-            return CommittedNativePolicy(receipt, current)
+        current = await read_native_context_policy(request, database_url, approval)
+        return CommittedNativePolicy(receipt, current)
     except Exception as error:
         if receipt is not None:
             return CommittedNativePolicy(

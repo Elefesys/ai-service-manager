@@ -173,6 +173,11 @@ class Refusal(RuntimeError):
     """Fail closed, including on source/ownership/catalog ambiguity."""
 
 
+SUPPORT_ACCESS_NONFUNCTION_SHA256 = (
+    "e59011c095a3d566e2617c3a455de76be588fe1b99e8a8b6c53e4334aa492ce4"
+)
+
+
 def require(condition, message):
     if not condition:
         raise Refusal(message)
@@ -383,6 +388,7 @@ def capture_source(root, revision="0013"):
             "0051",
             "0052",
             "0053",
+            "0054",
         },
         "Unsupported catalog revision",
     )
@@ -677,6 +683,7 @@ def source_catalog(root, revision="0013"):
             "0051": 558,
             "0052": 560,
             "0053": 566,
+            "0054": 575,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -738,6 +745,7 @@ def source_catalog(root, revision="0013"):
             "0051": 122,
             "0052": 122,
             "0053": 123,
+            "0054": 125,
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -905,6 +913,11 @@ def source_catalog(root, revision="0013"):
                 else set()
             )
             | ({"platform.platform_role_assignments"} if revision >= "0053" else set())
+            | (
+                {"platform.support_access_grants", "platform.support_access_audit"}
+                if revision >= "0054"
+                else set()
+            )
         ),
         "Independent source column replay differs",
     )
@@ -1037,11 +1050,14 @@ def compare_embedded_profile(expected):
             "0051",
             "0052",
             "0053",
+            "0054",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.platform_ops_health_schema_profile()"
+        "platform.support_access_schema_profile()"
+        if revision == "0054"
+        else "platform.platform_ops_health_schema_profile()"
         if revision == "0053"
         else "platform.owner_ai_usage_schema_profile()"
         if revision == "0052"
@@ -1179,6 +1195,7 @@ def compare_embedded_profile(expected):
             "0051": 557,
             "0052": 559,
             "0053": 565,
+            "0054": 574,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1250,6 +1267,7 @@ def compare_embedded_profile(expected):
             "0051": 122,
             "0052": 122,
             "0053": 123,
+            "0054": 125,
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1390,6 +1408,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0051",
             "0052",
             "0053",
+            "0054",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1434,6 +1453,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0051": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
                 "0052": PAYMENT_HOLD_WARNING_NONFUNCTION_SHA256,
                 "0053": PLATFORM_OPS_HEALTH_NONFUNCTION_SHA256,
+                "0054": SUPPORT_ACCESS_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3550,7 +3570,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0053"),
+            source_catalog(ROOT, "0054"),
         )
 
     def persist_partition(self, work):
@@ -3734,7 +3754,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0053"
+            and source["expected_revision"] == "0054"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

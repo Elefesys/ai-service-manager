@@ -2110,6 +2110,10 @@ SCHEMA_TABLES["0050"] = SCHEMA_TABLES["0049"]
 SCHEMA_TABLES["0051"] = SCHEMA_TABLES["0050"]
 SCHEMA_TABLES["0052"] = SCHEMA_TABLES["0051"]
 SCHEMA_TABLES["0053"] = SCHEMA_TABLES["0052"] | {"platform.platform_role_assignments"}
+SCHEMA_TABLES["0054"] = SCHEMA_TABLES["0053"] | {
+    "platform.support_access_grants",
+    "platform.support_access_audit",
+}
 
 
 def native_source_profile():
@@ -2117,10 +2121,10 @@ def native_source_profile():
     from scripts import native_context_db_catalog as runner
 
     require(runner.ROOT == ROOT, "NATIVE_PROFILE_SOURCE_MISMATCH")
-    profile = runner.source_catalog(ROOT, "0053")
-    schema_inventory("0053", profile["columns"])
+    profile = runner.source_catalog(ROOT, "0054")
+    schema_inventory("0054", profile["columns"])
     require(
-        len(profile["functions"]) == 566 and sum(map(len, profile["columns"].values())) == 1704,
+        len(profile["functions"]) == 575 and sum(map(len, profile["columns"].values())) == 1730,
         "NATIVE_PROFILE_INVENTORY",
     )
     return profile
@@ -2148,7 +2152,7 @@ def native_host_profile(accepted_sha, accepted_tree):
         material = {
             "role": role,
             "source_tree": tree,
-            "schema_revision": "0053",
+            "schema_revision": "0054",
             "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
             "files": {name: entries[name] for name in paths},
         }

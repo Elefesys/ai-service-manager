@@ -72,7 +72,7 @@ async def seed_owner(connection, pilot, revision):
         text("INSERT INTO platform.workspaces(id) VALUES (:workspace),(:neighbor)"),
         account | {"neighbor": pilot.neighbor},
     )
-    if revision == "0053":
+    if revision >= "0053":
         await connection.execute(
             text("""
               UPDATE platform.workspaces SET ops_label=CASE WHEN id=:workspace THEN :label ELSE :neighbor_label END
@@ -328,7 +328,7 @@ async def cleanup(migrator, pilot, operators=()):
 async def prepared_pilot(db, pilot):
     runtime, migrator = db
     async with migrator.begin() as connection:
-        await seed_owner(connection, pilot, "0053")
+        await seed_owner(connection, pilot, "0054")
         oldest, oldest_inbox = await seed_queues(connection, pilot)
     operators = []
     try:

@@ -4,9 +4,17 @@
 
 <a id="m10-current"></a>
 
-## CURRENT — M10.2A IN_PROGRESS · доступ оператора и диагностика Workspace · 09.12.2026
+## CURRENT — M10.2B IN_PROGRESS · временный доступ поддержки · 10.12.2026
 
-C1 ведёт U4 из `c1/m10-2a-platform-ops-health` от `a8412716eea3e2355e3026556350e119e1c9a4ed`. C2 отвечает за `0053_platform_ops_health.py` поверх `0052` и защищённое чтение, C5 — за экран `/ops/`, C6 — за источники и смысл показателей. Первый показ — оператор находит Workspace с задержкой отправки при зелёной готовности БД. [Поручение U4](tasks/M10_HANDOFF.md#m10-2a) · [Допустимые пути](tasks/M10_HANDOFF.md#m10-2a-paths).
+C1 ведёт U5 в `c1/m10-2b-support-access-grants` от `0bc919871f1102417a3542c34781beadb13f10f3`. C2 отвечает за `0054_support_access_grants.py` поверх `0053` и аудит, C5 — за кабинеты мастера и оператора. Владелец сможет дать одному сотруднику временное чтение служебных полей одной заявки и отозвать его. [Поручение U5](tasks/M10_HANDOFF.md#m10-2b) · [Допустимые пути](tasks/M10_HANDOFF.md#m10-2b-paths).
+
+<a id="m10-2a-integrated"></a>
+
+## История — M10.2A и R1 INTEGRATED / VERIFIED · U4 в synthetic LOCAL/TEST
+
+PR #94 вошёл в `main` коммитом `0bc919871f1102417a3542c34781beadb13f10f3`. Его родители — `a8412716eea3e2355e3026556350e119e1c9a4ed` и принятый C8 кандидат `f938226d392a90f996c8fb4d8cc4d45c47fa0687`. Дерево `d70eec5aeb8d6093cda83b12bc71f906d51e1d2b` совпало у кандидата, тестового слияния, фактического `main` и в `source.json`. Отдельный `push/main` прошёл **12/12 с первой попытки**. В `foundation` прошли 1 576 интеграционных тестов. Артефакт `m4-runtime-db` подтвердил **160/160** на PostgreSQL 18.6 и каталог `0053` из 566 функций и 123 таблиц. [Слияние](https://github.com/Elefesys/ai-service-manager/commit/0bc919871f1102417a3542c34781beadb13f10f3) · [CI main](https://github.com/Elefesys/ai-service-manager/actions/runs/48356101421) · [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/48356101421/artifacts/16312076763).
+
+При зелёной готовности БД оператор находил нужный Workspace по отметке `DEAD` до первого открытия карточки. После перестановки сбоя между двумя Workspace при тех же метках и порядке отметка переходила вместе с ним. После отзыва роли следующий GET вернул 403 и очистил карточку. Другой сотрудник вошёл в той же вкладке. Счётчики Outbox остались 2 → 2, членств — 1 → 1, прирост отправок и денежных движений — 0. Независимый показ в Chromium 1280×720 и 393×727 прошёл на `4654b951eeb6c404f7f264b34d4ac87864e1f41f`. После него изменились только ожидания двух тестов схемы. C8 сверил изменения и подтвердил PASS на финальном SHA. [Браузер и API](https://github.com/Elefesys/ai-service-manager/pull/94#pullrequestreview-6259727072) · [Финальный PASS C8](https://github.com/Elefesys/ai-service-manager/pull/94#pullrequestreview-6265162018).
 
 <a id="m10-1c-integrated"></a>
 

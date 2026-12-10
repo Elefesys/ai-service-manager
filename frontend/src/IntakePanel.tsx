@@ -7,6 +7,7 @@ import type {ApprovalSelection} from './escalation-api';
 import {IntakeError,intakeApi,labels} from './intake-api';
 import type {CaseMatch,DraftCommand,DraftListItem,DraftRevisionCommand,Fact,FieldId,Intake,IntakeScope,PriceCalculation,PriceHistory,ServiceAssessment,ServiceRequestDraft} from './intake-api';
 import type {OpenMessage} from './MessagingPanel';
+import {OwnerSupportAccess} from './OwnerSupportAccess';
 import {QuotePanel} from './QuotePanel';
 
 export function IntakePanel({session,scope,expired,accessDenied,workNavigation=false,refresh=0,approvalOpened,approvalChanged,openMessage}:{session:Session|null;scope:IntakeScope|null;expired:()=>void;accessDenied?:()=>void;workNavigation?:boolean;refresh?:number;approvalOpened?:(selection:ApprovalSelection)=>void;approvalChanged?:ApprovalSelection|null;openMessage?:OpenMessage}){
@@ -541,6 +542,7 @@ function RequestDraftPanel({scope,selectionScope,data,summaryRefresh,csrf,expire
    {workNavigation&&<div className="billing-heading"><h4 ref={workHeading} tabIndex={-1}>{draft.facts.find(fact=>fact.field==='idea')?.value??draft.service_name}</h4>
     <button type="button" className="secondary" disabled={locked} onClick={returnToWorks}>К списку работ</button></div>}
   <DraftCard draft={draft}>
+   <OwnerSupportAccess key={draft.request_id} subject={{workspace:scope.workspace,business:scope.business,request:draft.request_id}} csrf={csrf} expired={expired}/>
    <QuotePanel key={`quote:${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} refresh={`${summaryRefresh}:${termsRefresh}`} csrf={csrf} approvalChange={quoteApproval} expired={expired} accessDenied={accessDenied} openMessage={openMessage}/>
    <AssessmentPanel key={`${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} csrf={csrf} activation={data?.activation_version} locked={locked} expired={expired} termsChanged={termsChanged}/>
    <PricingPanel key={`price:${draft.request_id}:${draft.revision}`} scope={scope} draft={draft} csrf={csrf} activation={data?.activation_version} summaryRefresh={summaryRefresh} locked={locked} expired={expired} termsChanged={termsChanged}/>
