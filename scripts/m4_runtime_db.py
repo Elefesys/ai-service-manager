@@ -2315,6 +2315,7 @@ M10_SUPPORT_ACCESS_PATHS = {
     "tests/test_m10_platform_ops_postgres.py",
     "tests/test_m10_support_access_browser.py",
     "tests/test_m10_support_access_postgres.py",
+    "tests/test_m1_3_c0_acceptance.py",
     "tests/test_m2_3_db_postgres.py",
     "tests/test_m2_3_schema_postgres.py",
     "tests/test_m2_3_setup.py",
