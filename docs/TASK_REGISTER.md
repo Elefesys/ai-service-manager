@@ -4,9 +4,19 @@
 
 <a id="m10-current"></a>
 
-## CURRENT — M10.2C IN_PROGRESS · диагностика и восстановление
+## CURRENT — M10.3 IN_PROGRESS · независимая приёмка кабинетов
 
-C1 ведёт U6/U7 совместно с C6 в `c1/m10-2c-ops-recovery` от `2e6c2670042696477133bf353209ffe313d0d32a`. Оператор найдёт конкретную ошибку в очереди и сможет безопасно продолжить исходную работу либо сверить известный платёж. C3 отвечает за доставку и обработку событий, C4 — за диагностику AI/tool, C7 — за платёжную сверку, C5 — за экран Ops. [Поручение и критерии](tasks/M10_HANDOFF.md#m10-2c) · [Допустимые пути](tasks/M10_HANDOFF.md#m10-2c-paths).
+C8 проверяет [смену мастера и инцидент оператора](tasks/M10_HANDOFF.md#m10-3) по U1–U8 на принятом `main` `5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee`, схема `0055`. Ветка отчёта — `c8/m10-3-console-acceptance`. До отчёта C8 и решения C0 весь этап M10 остаётся открытым.
+
+<a id="m10-2c-integrated"></a>
+
+## История — M10.2C, R1 и R2 INTEGRATED / VERIFIED · U6/U7 в synthetic LOCAL/TEST
+
+[PR #96](https://github.com/Elefesys/ai-service-manager/pull/96) вошёл в [main](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee) коммитом `5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee`. Родители — `2e6c2670042696477133bf353209ffe313d0d32a` и `4ef60760422a8c6cdc3c6468d732b22bcd3b9e06`. Дерево `1ecb3df140b117b83faa9a973e2fb3d6d2055b3d` совпало у финального кандидата, тестового слияния `57602b21864646b942a5a9f94e6456a0f8dc555c`, фактического слияния и артефакта БД.
+
+Оператор открывает исходное задание даже за пределами 20 последних строк. Retry продолжил тот же Job и Outbox с одной отправкой. Для `UNKNOWN` новых вызовов 0. Replay сохранил исходные ID. Resync одного платежа на 500 ₽ дал 1 GET, 0 новых POST и одно движение. После истечения сессии во время ожидания роли первый 401 закрыл данные без фонового запроса. [C8 проверил U6/U7, R1 и R2](https://github.com/Elefesys/ai-service-manager/pull/96#pullrequestreview-6278220837) на `a81e1ab17e31498471e1c50c09463cdeeb0a45e5` на двух ширинах Chromium. [Финальный PASS C8](https://github.com/Elefesys/ai-service-manager/pull/96#pullrequestreview-6284087036) подтвердил применимость результата после единственного изменения сравнения Outbox в тесте M9. [C0 на финальном SHA](https://github.com/Elefesys/ai-service-manager/pull/96#pullrequestreview-6284021656) повторил 7/7 проверок M9, 22/22 PostgreSQL/API и 10/10 Chromium.
+
+[CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/48555836450) и [отдельный push/main](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052) завершились **12/12**. На main [foundation](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052/job/149453304583) прошёл 1 602/1 602 интеграционных проверок. [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052/artifacts/16429384631) подтвердил 160/160 на PostgreSQL 18.6, 593 функции и 128 таблиц. В [первой попытке browser](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052/artifacts/16432073164) прервался M7.3A на desktop при `booking-select` (`exit=255`, `diagnostic=UNAVAILABLE`, `timeout=false`). Причина выхода не установлена. [Повтор browser](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052/job/149453298798) на том же коммите прошёл, включая обе ширины M7.3A.
 
 <a id="m10-2b-integrated"></a>
 
