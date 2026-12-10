@@ -1,7 +1,7 @@
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, FastAPI, Query, Request, Response
+from fastapi import APIRouter, FastAPI, Header, Query, Request, Response
 
 from asm.auth.config import AuthSettings
 from asm.auth.crypto import RateLimiter, normalize_login
@@ -17,12 +17,22 @@ from asm.auth.models import (
 from asm.auth.service import AuthService
 from asm.ops import service
 from asm.ops.auth import OpsAuth
+from asm.ops.diagnostics import OpsDiagnostics, workspace_diagnostics
 from asm.ops.models import OpsBootstrapResponse, OpsWorkspaces, WorkspaceHealth
+from asm.ops.recovery import RecoveryAction, RecoveryReceipt, RecoveryRequest, execute_recovery
 from asm.ops.support_access import install_ops_support_access, install_owner_support_access
+
+if TYPE_CHECKING:
+    from asm.client_payments.reconciliation import RecoveryPaymentObservation
 
 
 def install_ops(
-    app: FastAPI, auth: AuthService, settings: AuthSettings, limiter: RateLimiter
+    app: FastAPI,
+    auth: AuthService,
+    settings: AuthSettings,
+    limiter: RateLimiter,
+    *,
+    recovery_payments: "RecoveryPaymentObservation | None" = None,
 ) -> None:
     ops_auth = OpsAuth(auth)
     cookie_name = "__Host-asm_ops_session" if settings.auth_secure else "asm_ops_session_local"
@@ -88,6 +98,34 @@ def install_ops(
     @router.get("/workspaces/{workspace_id}/health")
     async def ops_workspace_health(request: Request, workspace_id: UUID) -> WorkspaceHealth:
         return await service.workspace_health(auth.store, await read_token(request), workspace_id)
+
+    @router.get("/workspaces/{workspace_id}/diagnostics")
+    async def ops_workspace_diagnostics(
+        request: Request, workspace_id: UUID, job_id: UUID | None = None
+    ) -> OpsDiagnostics:
+        return await workspace_diagnostics(
+            auth.store, await read_token(request), workspace_id, job_id
+        )
+
+    @router.post(
+        "/workspaces/{workspace_id}/recovery/{action}/{target_id}",
+        responses={409: {"model": ErrorResponse}},
+    )
+    async def ops_recovery_command(
+        request: Request,
+        workspace_id: UUID,
+        action: RecoveryAction,
+        target_id: UUID,
+        body: RecoveryRequest,
+        key: Annotated[UUID, Header(alias="Idempotency-Key")],
+    ) -> RecoveryReceipt:
+        await read_token(request)
+        token = mutation_token(request, settings, cookie_name=cookie_name)
+        if len(request.headers.getlist("idempotency-key")) != 1:
+            raise AuthError(AuthCode.INVALID_REQUEST, 422)
+        return await execute_recovery(
+            auth.store, token, workspace_id, action, target_id, body, key, recovery_payments
+        )
 
     install_ops_support_access(router, auth.store, read_token)
     app.include_router(router)

@@ -42,6 +42,7 @@ if TYPE_CHECKING:
         RuntimeSettings,
     )
     from asm.ai.vision import VisionClient
+    from asm.client_payments.reconciliation import RecoveryPaymentObservation
     from asm.files.storage import ObjectStorage
     from asm.knowledge.embeddings import EmbeddingClient
     from asm.messaging.adapter import ControlledAdapter
@@ -55,9 +56,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0054"
-NATIVE_CONTEXT_PROFILE_SHA256 = "5f074066d5d4a7e0060429a2cf26321495667877ed2577b6788ba57f8bf9fb73"
-NATIVE_PROFILE_BODY_SHA256 = "bf94857efcb6fbff48e4c05b93c2b8978901081b55d7756c078b03cebdad82f4"
+DATABASE_SCHEMA_REVISION = "0055"
+NATIVE_CONTEXT_PROFILE_SHA256 = "ccc8870b92cdface61d9de6f95074ee941b99dd0c654270dfc616593c3260075"
+NATIVE_PROFILE_BODY_SHA256 = "b8c7ecef719640658352ab3265a806e19823f53330c1ed8957a78296c8c47e85"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -94,7 +95,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.support_access_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.ops_recovery_schema_profile()')
             """)
             )
         )
@@ -282,6 +283,7 @@ def create_app(
     portfolio_storage: "PortfolioStorage | None" = None,
     portfolio_vision: "VisionClient | None" = None,
     portfolio_embeddings: "EmbeddingClient | None" = None,
+    recovery_payments: "RecoveryPaymentObservation | None" = None,
 ) -> FastAPI:
     from asm.ai.owner_usage_http import install_owner_ai_usage
     from asm.client_payments.http import install_client_payments
@@ -376,7 +378,7 @@ def create_app(
 
     app.state.auth_service = auth
     auth_limiter = install_auth(app, auth, config)
-    install_ops(app, auth, config, auth_limiter)
+    install_ops(app, auth, config, auth_limiter, recovery_payments=recovery_payments)
     install_billing(app, auth, config)
     install_configuration(app, auth, config)
     install_owner_ai_usage(app, auth, config)

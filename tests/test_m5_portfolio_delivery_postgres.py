@@ -23,6 +23,7 @@ from m5_portfolio_delivery_fixtures import search_pg as search_pg
 from m5_portfolio_delivery_fixtures import seeded as seeded
 from sqlalchemy.exc import SQLAlchemyError
 from test_m2_1_postgres import query
+from test_m2_1_schema_postgres import _migrate
 from test_m3_1_native_context_postgres import claim_job, incoming, scalar
 from test_m3_1_turns_postgres import seal
 from test_m4_runtime_postgres import COUNTER, owner
@@ -370,15 +371,20 @@ async def test_used_downgrade_refuses_and_preserves_dispatching_receipts(photo_p
     import sys
 
     h = photo_pg
-    _, worker, _, ai_claim, delivery, _ = await application(h)
-    send_claim = await claim_job(h, delivery["send_job_id"])
-    media, _ = await worker.portfolio_delivery.read(send_claim)
-    permitted = await worker.portfolio_delivery.begin(send_claim, media, None, None)
-    assert permitted.code == "PERMITTED" and await status(h, delivery) == "DISPATCHING"
-    before = await worker.ai.database.replay(ai_claim, worker.ai.config)
-    intents = await query(
-        h, "SELECT * FROM platform.portfolio_delivery_intents WHERE workspace_id=:ws", ws=A
-    )
+    # Create the original portfolio fence in the revision that introduced it.
+    await _migrate("downgrade", "0022")
+    try:
+        _, worker, _, ai_claim, delivery, _ = await application(h)
+        send_claim = await claim_job(h, delivery["send_job_id"])
+        media, _ = await worker.portfolio_delivery.read(send_claim)
+        permitted = await worker.portfolio_delivery.begin(send_claim, media, None, None)
+        assert permitted.code == "PERMITTED" and await status(h, delivery) == "DISPATCHING"
+        before = await worker.ai.database.replay(ai_claim, worker.ai.config)
+        intents = await query(
+            h, "SELECT * FROM platform.portfolio_delivery_intents WHERE workspace_id=:ws", ws=A
+        )
+    finally:
+        await _migrate("upgrade", "0055")
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -390,7 +396,7 @@ async def test_used_downgrade_refuses_and_preserves_dispatching_receipts(photo_p
     )
     stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=20)
     assert process.returncode != 0 and b"PORTFOLIO_DELIVERY_DURABLE_DATA" in stdout + stderr
-    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0054"
+    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0055"
     assert await status(h, delivery) == "DISPATCHING"
     assert await worker.ai.database.replay(ai_claim, worker.ai.config) == before
     assert (

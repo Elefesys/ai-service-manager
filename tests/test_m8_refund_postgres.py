@@ -10,6 +10,7 @@ from asm.client_payments.reconciliation import PaymentReconciliation
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.worker import Worker
 from generic_pg_schema import assert_schema
+from m7_scheduling_fixtures import retire_fixture_work_dispatches
 from m8_payment_checkout_fixtures import (
     SHOP,
     PaymentWire,
@@ -167,6 +168,7 @@ async def verify_visit(paid):
 async def test_payment_review_upgrade_preserves_existing_operations(paid_checkout, scenario):
     p = paid_checkout
     before_outbox = await job_and_outbox(p.h)
+    await retire_fixture_work_dispatches(p.h, p.work)
     await _migrate("downgrade", "0043")
     try:
         async with p.h.migrator.connect() as conn:
@@ -190,11 +192,11 @@ async def test_payment_review_upgrade_preserves_existing_operations(paid_checkou
         before_movements = await movements(p.h)
         assert await reviews(p.auth, p.work) == {"items": [], "next_cursor": None}
     finally:
-        await _migrate("upgrade", "0054")
+        await _migrate("upgrade", "0055")
 
     await p.h.runtime.check()
     async with p.h.migrator.connect() as conn:
-        await assert_schema(conn, "0054", "support_access_schema_profile")
+        await assert_schema(conn, "0055", "ops_recovery_schema_profile")
     assert await activity(p.auth, p.work, p.hold) == before_activity
     assert await movements(p.h) == before_movements
     item = {

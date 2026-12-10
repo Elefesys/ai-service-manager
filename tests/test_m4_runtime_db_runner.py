@@ -821,6 +821,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0052", "owner_ai_usage_schema_profile"),
         ("0053", "platform_ops_health_schema_profile"),
         ("0054", "support_access_schema_profile"),
+        ("0055", "ops_recovery_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -892,6 +893,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
         ("0052", "owner_ai_usage_schema_profile", 560, 559),
         ("0053", "platform_ops_health_schema_profile", 566, 565),
         ("0054", "support_access_schema_profile", 575, 574),
+        (
+            "0055",
+            "ops_recovery_schema_profile",
+            catalog.OPS_RECOVERY_FUNCTION_COUNT,
+            catalog.OPS_RECOVERY_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -926,7 +933,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.support_access_schema_profile()"
+    profile_name = "platform.ops_recovery_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3827,6 +3834,11 @@ APPOINTMENT_PROOF_PATHS = HOLD_PROOF_PATHS | {
     "tests/test_m7_scheduling_appointments_postgres.py",
 }
 SCHEDULING_PROOF_PATHS = {
+    "ops_recovery": {
+        "backend/src/asm/ops/http.py",
+        "frontend/src/PlatformOps.tsx",
+        "tests/test_m10_ops_recovery_schema_postgres.py",
+    },
     "support_access": {
         "backend/src/asm/ops/support_access.py",
         "frontend/src/SupportAccess.tsx",
@@ -3951,6 +3963,7 @@ def slice_prefix(feature):
         "owner_settings_overview",
         "platform_ops_health",
         "support_access",
+        "ops_recovery",
     }:
         return "M10_" + feature.upper()
     if feature in {
@@ -3985,6 +3998,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "owner_settings_overview",
         "platform_ops_health",
         "support_access",
+        "ops_recovery",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
@@ -3992,6 +4006,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "owner_settings_overview": carrier.M10_OWNER_ATTENTION_MIGRATION,
             "platform_ops_health": carrier.M10_OWNER_SETTINGS_OVERVIEW_MIGRATION,
             "support_access": carrier.M10_PLATFORM_OPS_HEALTH_MIGRATION,
+            "ops_recovery": carrier.M10_SUPPORT_ACCESS_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4000,6 +4015,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "owner_settings_overview": "0051",
             "platform_ops_health": "0052",
             "support_access": "0053",
+            "ops_recovery": "0054",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4117,6 +4133,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "owner_settings_overview",
             "platform_ops_health",
             "support_access",
+            "ops_recovery",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4171,6 +4188,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("owner_settings_overview", "0052"),
         ("platform_ops_health", "0053"),
         ("support_access", "0054"),
+        ("ops_recovery", "0055"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4521,7 +4539,8 @@ def test_m10_owner_settings_overview_refuses_ineligible_source(
     ],
 )
 @pytest.mark.parametrize(
-    ("feature", "revision"), [("platform_ops_health", "0053"), ("support_access", "0054")]
+    ("feature", "revision"),
+    [("platform_ops_health", "0053"), ("support_access", "0054"), ("ops_recovery", "0055")],
 )
 def test_m10_ops_refuses_ineligible_source(
     r11_event, monkeypatch, route, damage, reason, feature, revision

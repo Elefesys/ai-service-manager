@@ -130,18 +130,24 @@ async def check_page(h, auth, scenario, booked, cause):
 
 @pytest.mark.parametrize("cause", ["closed", "revoked", "legacy"])
 async def test_m9_3_browser_task(scheduling_pg, auth, cause):
+    from generic_pg_schema import retire_fixture_dispatches
     from test_m2_1_schema_postgres import _migrate
 
     h = scheduling_pg
     legacy = cause == "legacy"
     async with new_chat(h, auth, controlled=legacy) as scenario:
         if legacy:
+            await retire_fixture_dispatches(
+                h,
+                scenario.work.identity.workspace_id,
+                conversation_ids=(scenario.chat.conversation,),
+            )
             await _migrate("downgrade", "0049")
             try:
                 booked = await pick_delivered(h, scenario)
                 booked.task = await legacy_projection(h, auth, scenario, booked)
             finally:
-                await _migrate("upgrade", "0054")
+                await _migrate("upgrade", "0055")
         else:
             booked = await pick_delivered(h, scenario)
         await check_page(h, auth, scenario, booked, cause)

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from './api';
+import { OpsDiagnostics } from './OpsDiagnostics';
+import type { RecoveryAttempts } from './OpsRecovery';
 import { SupportAccess } from './SupportAccess';
-import { opsApi, type JobFaults, type OpsWorkspaceListItem, type QueueHealth, type WorkspaceHealth } from './ops-api';
+import { opsApi, type IncidentSelection, type JobFaults, type OpsWorkspaceListItem, type QueueHealth, type WorkspaceHealth } from './ops-api';
 
 type Phase = 'checking' | 'signed-out' | 'active' | 'denied' | 'handover' | 'unavailable';
 const sessionRecheckMs = 10_000;
@@ -20,6 +22,8 @@ export function PlatformOps() {
   const [phase, setPhase] = useState<Phase>('checking');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [csrf, setCsrf] = useState<string | null>(null);
+  const lastSession = useRef<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   const readiness = useReadiness();
 
@@ -32,6 +36,8 @@ export function PlatformOps() {
   const closeDetails = useCallback((failure: unknown) => {
     pending.current?.abort();
     rememberWorkspace(null);
+    lastSession.current = null;
+    setCsrf(null);
     if (isAccessFailure(failure)) {
       if (failure.status === 401) {
         setPhase('signed-out');
@@ -47,17 +53,28 @@ export function PlatformOps() {
     setBusy(false);
   }, []);
 
+  const activate = useCallback((nextCsrf: string) => {
+    if (lastSession.current !== null && lastSession.current !== nextCsrf) rememberWorkspace(null);
+    lastSession.current = nextCsrf;
+    setCsrf(nextCsrf);
+    setPhase('active');
+    setError('');
+  }, []);
+
+  const adoptChangedSession = useCallback((nextCsrf: string) => {
+    pending.current?.abort();
+    activate(nextCsrf);
+  }, [activate]);
+
   const recheck = useCallback(async () => {
     const controller = begin();
     try {
-      await opsApi.session(controller.signal);
-      if (controller.signal.aborted) return;
-      setPhase('active');
-      setError('');
+      const session = await opsApi.session(controller.signal);
+      if (!controller.signal.aborted) activate(session.csrf_token);
     } catch (failure) {
       if (!controller.signal.aborted) closeDetails(failure);
     }
-  }, [begin, closeDetails]);
+  }, [activate, begin, closeDetails]);
 
   useEffect(() => {
     void recheck();
@@ -88,9 +105,8 @@ export function PlatformOps() {
         setPhase('handover');
         return;
       }
-      await opsApi.login(login, password, challenge.csrf_token, controller.signal);
-      if (controller.signal.aborted) return;
-      setPhase('active');
+      const session = await opsApi.login(login, password, challenge.csrf_token, controller.signal);
+      if (!controller.signal.aborted) activate(session.csrf_token);
     } catch (failure) {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiError && failure.code === 'INVALID_CREDENTIALS') {
@@ -111,6 +127,8 @@ export function PlatformOps() {
     setError('');
     setPhase('checking');
     rememberWorkspace(null);
+    lastSession.current = null;
+    setCsrf(null);
     try {
       // Read the current cookie's CSRF so a lost login response can still be followed by logout.
       const current = await opsApi.bootstrap(controller.signal);
@@ -132,9 +150,9 @@ export function PlatformOps() {
     </section>
     {error && <p className="banner" role="alert">{error}</p>}
     {phase === 'checking' && <p role="status">Проверяем сессию оператора…</p>}
-    {phase === 'active' && <>
+    {phase === 'active' && csrf && <>
       <button className="secondary" type="button" onClick={() => void signOut()}>Выйти из Platform Ops</button>
-      <WorkspaceDiagnostics onAccessFailure={closeDetails} />
+      <WorkspaceDiagnostics key={csrf} csrf={csrf} onAccessFailure={closeDetails} onSessionChange={adoptChangedSession} />
     </>}
     {phase === 'unavailable' && <button className="secondary" type="button" onClick={() => void recheck()}>Проверить сессию</button>}
     {phase !== 'active' && phase !== 'checking' && <>
@@ -196,7 +214,11 @@ function useReadiness() {
   return label;
 }
 
-function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: unknown) => void }) {
+function WorkspaceDiagnostics({ csrf, onAccessFailure, onSessionChange }: {
+  csrf: string;
+  onAccessFailure: (failure: unknown) => void;
+  onSessionChange: (csrf: string) => void;
+}) {
   const [input, setInput] = useState('');
   const [request, setRequest] = useState<{ query: string; after: string | null }>({ query: '', after: null });
   const [selected, setSelected] = useState<string | null>(() =>
@@ -208,6 +230,8 @@ function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: 
   const [detail, setDetail] = useState<WorkspaceHealth | null>(null);
   const [detailError, setDetailError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [incident, setIncident] = useState<IncidentSelection | null>(null);
+  const recoveryAttempts = useRef<RecoveryAttempts>(new Map());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -258,9 +282,15 @@ function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: 
   function select(id: string) {
     setDetail(null);
     setDetailError('');
+    if (id !== selected) setIncident(null);
     setSelected(id);
     setRefresh((value) => value + 1);
     rememberWorkspace(id);
+  }
+
+  function openJob(id: string) {
+    setIncident({kind: 'job', id});
+    document.getElementById('ops-incidents-heading')?.scrollIntoView?.({block: 'start'});
   }
 
   return <>
@@ -290,8 +320,11 @@ function WorkspaceDiagnostics({ onAccessFailure }: { onAccessFailure: (failure: 
     {selected && <section className="panel ops-detail" aria-label="Диагностика рабочего пространства">
       <button className="secondary" type="button" onClick={() => select(selected)}>Обновить диагностику</button>
       {detailError && <p role="alert">{detailError}</p>}
-      {detail?.workspace.id === selected ? <HealthCard health={detail} /> : !detailError && <p role="status">Загружаем диагностику…</p>}
+      {detail?.workspace.id === selected ? <HealthCard health={detail} onOpenJob={openJob} /> : !detailError && <p role="status">Загружаем диагностику…</p>}
     </section>}
+    {selected && <OpsDiagnostics key={`incidents:${selected}`} workspace={selected} csrf={csrf}
+      enabled={detail?.workspace.id === selected} selected={incident} attempts={recoveryAttempts.current}
+      onSelect={setIncident} onSessionFailure={onAccessFailure} onSessionChange={onSessionChange} />}
     {selected && <SupportAccess key={selected} workspace={selected} onSessionFailure={onAccessFailure}/>}
   </>;
 }
@@ -316,7 +349,7 @@ function DiagnosticTime({ value }: { value: string }) {
   }).format(new Date(value))} UTC</time>;
 }
 
-function HealthCard({ health }: { health: WorkspaceHealth }) {
+function HealthCard({ health, onOpenJob }: { health: WorkspaceHealth; onOpenJob: (id: string) => void }) {
   return <>
     <h2>{health.workspace.label}</h2>
     <p className="mono">{health.workspace.id}</p>
@@ -341,8 +374,8 @@ function HealthCard({ health }: { health: WorkspaceHealth }) {
     <section aria-label="Задания">
       <h3>Задания</h3>
       <p className="muted mono">{health.jobs.source}</p>
-      <JobGroup heading="Просроченные захваты" group={health.jobs.expired_leases} />
-      <JobGroup heading="Завершились с ошибкой (DEAD)" group={health.jobs.dead} />
+      <JobGroup heading="Просроченные захваты" group={health.jobs.expired_leases} onOpenJob={onOpenJob} />
+      <JobGroup heading="Завершились с ошибкой (DEAD)" group={health.jobs.dead} onOpenJob={onOpenJob} />
     </section>
   </>;
 }
@@ -361,7 +394,7 @@ function Queue({ name, queue }: { name: string; queue: QueueHealth }) {
   </section>;
 }
 
-function JobGroup({ heading, group }: { heading: string; group: JobFaults }) {
+function JobGroup({ heading, group, onOpenJob }: { heading: string; group: JobFaults; onOpenJob: (id: string) => void }) {
   return <>
     <h4>{heading} · {group.count}</h4>
     {group.count > group.items.length && <p>Последние {group.items.length} из {group.count}</p>}
@@ -371,6 +404,7 @@ function JobGroup({ heading, group }: { heading: string; group: JobFaults }) {
         <span className="mono">{item.kind} · {item.id}</span>
         <DiagnosticTime value={item.occurred_at} />
         <span className="mono">Корреляция {item.correlation_id}</span>
+        <button type="button" className="secondary ops-open-job" onClick={() => onOpenJob(item.id)}>Открыть исходное задание</button>
       </li>)}
     </ul>
   </>;

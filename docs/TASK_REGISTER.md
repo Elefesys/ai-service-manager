@@ -4,9 +4,17 @@
 
 <a id="m10-current"></a>
 
-## CURRENT — M10.2B IN_PROGRESS · временный доступ поддержки · 10.12.2026
+## CURRENT — M10.2C IN_PROGRESS · диагностика и восстановление
 
-C1 ведёт U5 в `c1/m10-2b-support-access-grants` от `0bc919871f1102417a3542c34781beadb13f10f3`. C2 отвечает за `0054_support_access_grants.py` поверх `0053` и аудит, C5 — за кабинеты мастера и оператора. Владелец сможет дать одному сотруднику временное чтение служебных полей одной заявки и отозвать его. [Поручение U5](tasks/M10_HANDOFF.md#m10-2b) · [Допустимые пути](tasks/M10_HANDOFF.md#m10-2b-paths).
+C1 ведёт U6/U7 совместно с C6 в `c1/m10-2c-ops-recovery` от `2e6c2670042696477133bf353209ffe313d0d32a`. Оператор найдёт конкретную ошибку в очереди и сможет безопасно продолжить исходную работу либо сверить известный платёж. C3 отвечает за доставку и обработку событий, C4 — за диагностику AI/tool, C7 — за платёжную сверку, C5 — за экран Ops. [Поручение и критерии](tasks/M10_HANDOFF.md#m10-2c) · [Допустимые пути](tasks/M10_HANDOFF.md#m10-2c-paths).
+
+<a id="m10-2b-integrated"></a>
+
+## История — M10.2B, R1 и R2 INTEGRATED / VERIFIED · U5 в synthetic LOCAL/TEST
+
+PR #95 слит в `main` коммитом `2e6c2670042696477133bf353209ffe313d0d32a` с родителями `0bc919871f1102417a3542c34781beadb13f10f3` и `062a90d898519f03b6c3a9801ab4b48bc039b21b`. Дерево `120f93605f16e2d8e65b5caf43475351b5c69c1b` совпало у финального кандидата, тестового слияния `55a0133c22894046b5e494f873370a818851569a`, фактического слияния и артефакта PostgreSQL. CI кандидата и отдельный `push/main` прошли **12/12**. Артефакт `main` подтвердил **160/160** на PostgreSQL 18.6, схему `0054`, 575 функций и 125 таблиц. [PR #95](https://github.com/Elefesys/ai-service-manager/pull/95) · [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/48442387583) · [Слияние](https://github.com/Elefesys/ai-service-manager/commit/2e6c2670042696477133bf353209ffe313d0d32a) · [CI main](https://github.com/Elefesys/ai-service-manager/actions/runs/48465874747) · [Артефакт БД](https://github.com/Elefesys/ai-service-manager/actions/runs/48465874747/artifacts/16364795109).
+
+Владелец дал конкретному сотруднику доступ к редакции 2 заявки А на 15 минут. Заявка Б осталась закрытой. После отзыва, истечения или потери роли следующий запрос сотрудника вернул 403 и очистил карточку. Откат `0054` сохраняет действующие разрешения и историю чтения. C8 проверил U5 и оба исправления R1 на `7bc65f6327bef94eda22b88a29b92a4d81fc0e54` в Chromium 1280×720 и 393×727. R2 исправил фикстуру очистки и допуск её файла в CI. На финальном SHA C8 повторил 18/18 PostgreSQL/API, 4/4 Chromium и 1/1 контракт. Все пять откатов сохранили выдачу и аудит. После M1.3 в первой общей БД осталось семь тестовых Workspace. Изолированный повтор U4 на чистой asm_test прошёл. [Первый PASS C8](https://github.com/Elefesys/ai-service-manager/pull/95#pullrequestreview-6271728364) · [Финальная независимая проверка](https://github.com/Elefesys/ai-service-manager/pull/95#pullrequestreview-6272449555).
 
 <a id="m10-2a-integrated"></a>
 

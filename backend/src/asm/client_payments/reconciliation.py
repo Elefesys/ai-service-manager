@@ -6,7 +6,34 @@ from uuid import UUID
 
 from asm.client_payments.yookassa import RefundRejection, TestShop, YooKassa
 from asm.messaging.database import MessagingDatabase
-from asm.messaging.results import RefundLookup
+from asm.messaging.results import PaymentReconciliationClaim, RefundLookup
+
+
+class RecoveryPaymentObservation:
+    """Read a single, domain-leased payment from the configured TEST simulator."""
+
+    def __init__(self, provider: YooKassa, shops: Mapping[tuple[UUID, UUID], TestShop]) -> None:
+        if not provider.uses_simulator or any(scope != shop.scope for scope, shop in shops.items()):
+            raise ValueError("Recovery requires matching TEST simulator bindings")
+        self._provider = provider
+        self._shops = dict(shops)
+
+    @property
+    def configured_shops(self) -> list[dict[str, str]]:
+        return [
+            {
+                "workspace_id": str(shop.workspace_id),
+                "business_id": str(shop.business_id),
+                "shop_id": shop.shop_id,
+            }
+            for shop in self._shops.values()
+        ]
+
+    async def observe(self, claim: PaymentReconciliationClaim) -> dict[str, object] | None:
+        shop = self._shops.get((claim.workspace_id, claim.business_id))
+        if claim.kind != "PAYMENT" or shop is None or shop.shop_id != claim.shop_id:
+            return None
+        return await self._provider.observe(shop, "PAYMENT", claim.object_id)
 
 
 class PaymentReconciliation:

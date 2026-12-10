@@ -2274,6 +2274,104 @@ M10_OWNER_SETTINGS_OVERVIEW_PATHS = {
 }
 
 
+M10_OPS_RECOVERY_BASE = "2e6c2670042696477133bf353209ffe313d0d32a"
+M10_OPS_RECOVERY_TREE = "120f93605f16e2d8e65b5caf43475351b5c69c1b"
+M10_OPS_RECOVERY_ASSIGNMENT = "fe910ed195a0d1c22f31287ce5706d36683fd4d5"
+M10_OPS_RECOVERY_ASSIGNMENT_TREE = "3e88b57d4dade88875e81b2cc0a3ce800e71b391"
+M10_OPS_RECOVERY_BRANCH = "c1/m10-2c-ops-recovery"
+M10_OPS_RECOVERY_PR = 96
+M10_OPS_RECOVERY_DOCS = {"README.md", "docs/TASK_REGISTER.md", "docs/tasks/M10_HANDOFF.md"}
+M10_OPS_RECOVERY_MIGRATION = "migrations/versions/0055_platform_ops_recovery.py"
+M10_OPS_RECOVERY_PATHS = {
+    M10_OPS_RECOVERY_MIGRATION,
+    "backend/src/asm/client_payments/reconciliation.py",
+    "backend/src/asm/client_payments/yookassa.py",
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/ops/diagnostics.py",
+    "backend/src/asm/ops/http.py",
+    "backend/src/asm/ops/recovery.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "contracts/openapi.json",
+    "frontend/e2e/m10-ops-recovery.spec.ts",
+    "frontend/src/OpsDiagnostics.test.tsx",
+    "frontend/src/OpsDiagnostics.tsx",
+    "frontend/src/OpsRecovery.tsx",
+    "frontend/src/PlatformOps.tsx",
+    "frontend/src/ops-api.ts",
+    "frontend/src/style.css",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/provision_local_ops.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_ops_recovery_fixtures.py",
+    "tests/m10_ops_recovery_payment_fixtures.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_diagnostics_postgres.py",
+    "tests/test_m10_ops_recovery_browser.py",
+    "tests/test_m10_ops_recovery_payment.py",
+    "tests/test_m10_ops_recovery_payment_postgres.py",
+    "tests/test_m10_ops_recovery_postgres.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_paid_hold_postgres.py",
+    "tests/test_m8_payment_checkout_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 M10_SUPPORT_ACCESS_BASE = "0bc919871f1102417a3542c34781beadb13f10f3"
 M10_SUPPORT_ACCESS_TREE = "d70eec5aeb8d6093cda83b12bc71f906d51e1d2b"
 M10_SUPPORT_ACCESS_ASSIGNMENT = "419632dd0c07907ce0f4e8c2720b55f2d2d8a939"
@@ -2537,6 +2635,7 @@ class SchedulingSource(NamedTuple):
             "0052": M10_OWNER_SETTINGS_OVERVIEW_PR,
             "0053": M10_PLATFORM_OPS_HEALTH_PR,
             "0054": M10_SUPPORT_ACCESS_PR,
+            "0055": M10_OPS_RECOVERY_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5116,6 +5215,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M10_SUPPORT_ACCESS_PATHS,
             "0054",
         ),
+        SchedulingSource(
+            "m10_ops_recovery",
+            M10_OPS_RECOVERY_BASE,
+            M10_OPS_RECOVERY_TREE,
+            M10_OPS_RECOVERY_ASSIGNMENT,
+            M10_OPS_RECOVERY_ASSIGNMENT_TREE,
+            M10_OPS_RECOVERY_BRANCH,
+            M10_OPS_RECOVERY_DOCS,
+            M10_OPS_RECOVERY_MIGRATION,
+            M10_OPS_RECOVERY_PATHS,
+            "0055",
+        ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
 
@@ -6054,7 +6165,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.support_access_schema_profile()"
+        "platform.ops_recovery_schema_profile()"
+        if revision == "0055"
+        else "platform.support_access_schema_profile()"
         if revision == "0054"
         else "platform.platform_ops_health_schema_profile()"
         if revision == "0053"
@@ -6138,6 +6251,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0054":
+        profile_pin = "5f074066d5d4a7e0060429a2cf26321495667877ed2577b6788ba57f8bf9fb73"
+        body_pin = "bf94857efcb6fbff48e4c05b93c2b8978901081b55d7756c078b03cebdad82f4"
     if revision == "0052":
         profile_pin = "69542fc6f42668333526844a322622e92cd08c90753a185a96bd66e41f586847"
         body_pin = "b8787f83b7c605c04633d55c9fa6152eb872835ff3dff656b36f5731ab48d5c1"
@@ -6313,6 +6429,7 @@ def stock_catalog():
                 "0052",
                 "0053",
                 "0054",
+                "0055",
             },
             "CATALOG_REVISION",
         )
@@ -6359,6 +6476,7 @@ def stock_catalog():
             "0052",
             "0053",
             "0054",
+            "0055",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -6406,7 +6524,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.support_access_schema_profile()"
+            "platform.ops_recovery_schema_profile()"
+            if revision == "0055"
+            else "platform.support_access_schema_profile()"
             if revision == "0054"
             else "platform.platform_ops_health_schema_profile()"
             if revision == "0053"

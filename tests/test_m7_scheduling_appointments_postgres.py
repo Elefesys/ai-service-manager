@@ -28,6 +28,7 @@ from m7_scheduling_fixtures import (
     accept_two_clients,
     accept_work,
     booking_contract,
+    retire_fixture_work_dispatches,
 )
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -495,6 +496,7 @@ async def test_s4_legacy_hold_expires_while_waiting_for_resource(scheduling_pg, 
         h, auth, first_mode="NONE", second_mode="FIXED_DEPOSIT"
     )
     day, preview = await configure(h, auth, token, first, policy=POLICY | {"hold_ttl_minutes": 1})
+    await retire_fixture_work_dispatches(h, first, other)
     await _migrate("downgrade", "0033")
     try:
         first_offer = await offer(h, first, day, "legacy-option")
@@ -503,7 +505,7 @@ async def test_s4_legacy_hold_expires_while_waiting_for_resource(scheduling_pg, 
         legacy = await pick(h, first, choice(first_offer, 0), "legacy-choice")
         assert isinstance(legacy, HoldResult) and legacy.outcome == "HELD"
     finally:
-        await _migrate("upgrade", "0054")
+        await _migrate("upgrade", "0055")
     before = await client_effects(h)
     assert (await booking(auth, first))["outcome"] == "HELD"
     expiry = legacy.expires_at
@@ -583,6 +585,7 @@ async def test_s5_0033_upgrade_preserves_operational_facts(scheduling_pg, auth):
     h = scheduling_pg
     token, first, other = await accept_two_clients(h, auth, first_mode="NONE")
     day, _ = await configure(h, auth, token, first)
+    await retire_fixture_work_dispatches(h, first, other)
     await _migrate("downgrade", "0033")
     try:
         first_offer = await offer(h, first, day, "legacy-first")
@@ -604,8 +607,8 @@ async def test_s5_0033_upgrade_preserves_operational_facts(scheduling_pg, auth):
         assert isinstance(block, CalendarBlock)
         original = await durable_calendar(h)
     finally:
-        await _migrate("upgrade", "0054")
-    assert (await scalar(h, "SELECT platform.support_access_schema_profile()"))["valid"]
+        await _migrate("upgrade", "0055")
+    assert (await scalar(h, "SELECT platform.ops_recovery_schema_profile()"))["valid"]
     assert await durable_calendar(h) == original
     assert not await scalar(
         h,

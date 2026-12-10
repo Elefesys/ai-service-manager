@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import sys
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from asm.auth.crypto import PASSWORD_HASHER, normalize_login
 from asm.foundation import DATABASE_SCHEMA_REVISION
@@ -19,9 +19,17 @@ from scripts.provision_local_auth import (
 )
 
 
-async def provision(environment, database_url, login, password):
+async def provision(
+    environment, database_url, login, password, *, recovery_workspace=None, recovery_actions=()
+):
     url = validate_target(environment, database_url)
     login = normalize_login(login)
+    if bool(recovery_actions) != (recovery_workspace is not None) or set(recovery_actions) - {
+        "retry",
+        "replay",
+        "resync",
+    }:
+        raise ProvisioningError("A recovery Workspace requires explicit allowed actions")
     if not 15 <= len(password) <= 128 or len(password.encode("utf-8")) > 1024:
         raise ProvisioningError("Password must contain 15–128 characters")
     encoded = PASSWORD_HASHER.hash(password)
@@ -53,6 +61,17 @@ async def provision(environment, database_url, login, password):
                 """),
                 {"id": account},
             )
+            if recovery_workspace is not None:
+                await connection.execute(
+                    text("""
+                    INSERT INTO platform.ops_recovery_permissions(user_account_id,workspace_id,action)
+                    VALUES (:id,:workspace,:action)
+                    """),
+                    [
+                        {"id": account, "workspace": recovery_workspace, "action": action}
+                        for action in dict.fromkeys(recovery_actions)
+                    ],
+                )
         return {"user_account_id": str(account), "role": "PLATFORM_OPERATOR"}
     finally:
         await engine.dispose()
@@ -63,6 +82,10 @@ def main():
         parser = PrivateArgumentParser(description=__doc__)
         parser.add_argument("--login", required=True)
         parser.add_argument("--password-file", required=True)
+        parser.add_argument("--recovery-workspace", type=UUID)
+        parser.add_argument(
+            "--recovery-action", choices=("retry", "replay", "resync"), action="append"
+        )
         args = parser.parse_args()
         result = asyncio.run(
             provision(
@@ -70,6 +93,8 @@ def main():
                 os.environ.get("ASM_MIGRATION_DATABASE_URL", ""),
                 args.login,
                 read_password(args.password_file),
+                recovery_workspace=args.recovery_workspace,
+                recovery_actions=args.recovery_action or (),
             )
         )
         print(json.dumps(result, sort_keys=True))

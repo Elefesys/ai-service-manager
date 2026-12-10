@@ -19,7 +19,12 @@ from asm.service_requests.errors import ServiceRequestCode, ServiceRequestError
 from asm.tenancy import AuthenticatedAccount
 from asm.tenancy.database import TenantDatabase
 from m5_knowledge_search_fixtures import owner_unit
-from m7_scheduling_fixtures import ZONE, accept_pair_with_modes, accept_two_clients
+from m7_scheduling_fixtures import (
+    ZONE,
+    accept_pair_with_modes,
+    accept_two_clients,
+    retire_fixture_work_dispatches,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_m2_1_schema_postgres import _migrate
@@ -590,6 +595,7 @@ async def test_s6_upgrade_0034_preserves_appointment_hold_block_and_receipts(sch
         h, auth, first_mode="NONE", second_mode="FIXED_DEPOSIT"
     )
     day, _ = await configure(h, auth, token, work, policy=NO_BUFFERS)
+    await retire_fixture_work_dispatches(h, work, other)
     await _migrate("downgrade", "0034")
     try:
         original, first_option = await initial_appointment(
@@ -603,8 +609,8 @@ async def test_s6_upgrade_0034_preserves_appointment_hold_block_and_receipts(sch
         assert block.status_code == 200, block.text
         old_facts = await legacy_facts(h)
     finally:
-        await _migrate("upgrade", "0054")
-    assert (await scalar(h, "SELECT platform.support_access_schema_profile()"))["valid"]
+        await _migrate("upgrade", "0055")
+    assert (await scalar(h, "SELECT platform.ops_recovery_schema_profile()"))["valid"]
     assert await legacy_facts(h) == old_facts
     first = await owner_booking(auth, work)
     assert first["history"] == [] and first["booking"]["appointment_id"] == original.appointment_id

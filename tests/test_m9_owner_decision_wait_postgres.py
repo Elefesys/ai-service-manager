@@ -217,12 +217,16 @@ async def effects(h):
         "platform.manual_payment_movements",
         "app.payment_checkout_attempts",
     )
-    return {
+    snapshot = {
         name: await scalar(
             h, f"SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]') FROM {name} r"
         )
         for name in guarded
     }
+    # Before 0055 the dispatch timestamp is absent. Upgrading historical rows must leave it null.
+    for event in snapshot["app.outbox_events"]:
+        event.setdefault("dispatch_started_at", None)
+    return snapshot
 
 
 @asynccontextmanager
@@ -742,7 +746,7 @@ async def test_upgrade_preserves_existing_approvals_without_enrolling_old_waits(
         )
         before = await effects(h)
     finally:
-        await _migrate("upgrade", "0054")
+        await _migrate("upgrade", "0055")
     a = await read_card(auth, flower)
     b = await read_card(auth, bird)
     (mark,) = a["wait_reminders"]
@@ -823,7 +827,7 @@ async def prepare_revoked_upgrade(h, auth, adapter, *, first_mark=False):
             assert legacy["first_reminded_at"] is None
         before = await effects(h)
     finally:
-        await _migrate("upgrade", "0054")
+        await _migrate("upgrade", "0055")
     assert (
         await scalar(h, "SELECT to_jsonb(e) FROM app.escalations e WHERE id=:id", id=escalation)
         == legacy
@@ -871,7 +875,7 @@ async def prepare_answered_upgrade(h, auth, adapter, decision_body=CONFIRM):
         assert separate["can_resolve"] and separate["can_cancel"]
         before = await effects(h)
     finally:
-        await _migrate("upgrade", "0054")
+        await _migrate("upgrade", "0055")
     assert await read_legacy_escalation(h, legacy["id"]) == legacy
     assert await effects(h) == before and not adapter.calls
     return token, decided, bird, legacy, separate
@@ -1015,7 +1019,7 @@ async def test_upgrade_preserves_both_marks_after_m3_expires_first(approval_pg, 
         assert pending["can_resolve"] and pending["expires_at"] == flower["expires_at"]
         assert pending["decision"] is None and not pending["wait_reminders"]
     finally:
-        await _migrate("upgrade", "0054")
+        await _migrate("upgrade", "0055")
     upgraded = await read_card(auth, flower)
     await replay_m3_after_restart(adapter, claim)
     restored = await read_card(auth, flower)
