@@ -2,11 +2,21 @@
 
 Ответственный: C0. Канон: v0.28; стек: `docs/decisions/IMPL-001-stack.md`. Это единственный реестр исполнения. LOCKED/OPEN/DEFERRED/REVISED относятся к архитектуре; состояния задач: TODO → IN_PROGRESS → REVIEW → INTEGRATED → VERIFIED, BLOCKED требует причины.
 
+<a id="m11-current"></a>
+
+## CURRENT — M11.0 REVIEW · сквозная приёмка и Feature Freeze · 11.12.2026
+
+**Основание:** [M10 принята](tasks/M10_HANDOFF.md#m10-final) в synthetic LOCAL/TEST, [main после #96](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee), схема `0055`. [Отчёт C8](tasks/M10_3_ACCEPTANCE.md) и [итог C0](https://github.com/Elefesys/ai-service-manager/commit/fd47ffed990a08ddd5de936e6d9ca31370681733) входят в историю ветки плана. Причина первого падения `browser` на `booking-select` не установлена; повтор на том же SHA успешен.
+
+- **M11.0 REVIEW · C0.** [План и очередь](tasks/M11_HANDOFF.md#m11-current) · [IMPL-011, предложение](decisions/IMPL-011-m11-integration-freeze.md). Проверить допуск CI плана, явно решить границы смены AI-маршрута и восстановления (J2/J3). После согласованного слияния сверить дерево и отдельный CI фактического main.
+- **M11.1A TODO · C8.** Только после M11.0: [одна работа от фото до напоминания](tasks/M11_HANDOFF.md#m11-1a). Сохранить воспроизведение и независимые наблюдения. Далее M11.1B → M11.2 → M11.3 → M11.4 → M11.5.
+- **Результат M11:** [матрица A–J и дополнения](tasks/M11_HANDOFF.md#journeys) — NOT RUN. [Решение о Feature Freeze](tasks/M11_HANDOFF.md#m11-freeze) не принято. Live Telegram, настоящий TEST-магазин ЮKassa ([#81](https://github.com/Elefesys/ai-service-manager/issues/81)) и production MFA остаются отдельными проверками до соответствующего включения.
+
 <a id="m10-current"></a>
 
 <a id="m10-integrated"></a>
 
-## CURRENT — M10 INTEGRATED / VERIFIED · кабинеты мастера и оператора · 11.12.2026
+## История — M10 INTEGRATED / VERIFIED · кабинеты мастера и оператора · 11.12.2026
 
 **C0 закрыл M10 и M10.3 в synthetic LOCAL/TEST.** Продукт — [main после #96](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee) `5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee`, дерево `1ecb3df140b117b83faa9a973e2fb3d6d2055b3d`, схема `0055`. [Независимая приёмка C8](https://github.com/Elefesys/ai-service-manager/blob/a0977a59c0fa16231ca997764b3cc7a9c7d76e57/docs/tasks/M10_3_ACCEPTANCE.md) — **8/8**, обе сквозные проверки выполнены на 1280×720 и 393×727. Коммит отчёта `a0977a59c0fa16231ca997764b3cc7a9c7d76e57` содержит только добавление отчёта к поручению C0.
 

@@ -3658,6 +3658,7 @@ PINNED_SOURCES = {
     "M8": (carrier.M8_PLAN, "docs/tasks/M8_HANDOFF.md"),
     "M9": (carrier.M9_PLAN, "docs/tasks/M8_4B_ACCEPTANCE.md"),
     "M10": (carrier.M10_PLAN, "docs/tasks/M9_3_ACCEPTANCE.md"),
+    "M11": (carrier.M11_PLAN, "docs/tasks/M10_3_ACCEPTANCE.md"),
     "refund_ci": (carrier.M8_REFUND_CI, "tests/test_m8_refund_postgres.py"),
 }
 
@@ -3735,6 +3736,7 @@ def prepare_plan_event(r, monkeypatch, route, milestone, *, damage=None):
         ("M8", "0037"),
         ("M9", "0044"),
         ("M10", "0050"),
+        ("M11", "0055"),
         ("refund_ci", "0042"),
     ],
 )

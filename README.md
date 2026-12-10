@@ -9,6 +9,8 @@ M9 reminders are integrated and verified in synthetic LOCAL/TEST on schema `0050
 
 M10 is integrated and verified in synthetic LOCAL/TEST on [`5c60f1a`](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee), schema `0055`. The owner can follow a missed reminder to the right conversation and review a late payment without displacing another client's booking. An operator can diagnose an incident and resume eligible work. A send with an unknown outcome stays blocked. C8 passed U1–U8 on desktop and narrow Chromium. [M10 verification](docs/tasks/M10_HANDOFF.md#m10-final) · [C8 report](docs/tasks/M10_3_ACCEPTANCE.md) · [Handoff to M11](docs/tasks/M10_HANDOFF.md#m10-to-m11) · [Pilot decisions](docs/decisions/IMPL-010-m10-pilot-consoles.md)
 
+M11.0 is in review. The first planned check follows one synthetic client's text and reference image through a quote, booking, payment and a single reminder. Every journey and required variant must be verified against one candidate before a feature freeze. No M11 acceptance or live rollout is claimed. [M11 plan](docs/tasks/M11_HANDOFF.md) · [Journey matrix](docs/tasks/M11_HANDOFF.md#journeys) · [Proposed acceptance rules](docs/decisions/IMPL-011-m11-integration-freeze.md)
+
 All eleven canonical architecture documents are in `docs/architecture/`, byte-identical to the approved project attachments. Their historical pre-implementation/Freeze-pending wording is preserved; current implementation status belongs in the task register, not in a rewritten historical snapshot.
 
 ## Scope
