@@ -11,7 +11,7 @@ import pytest
 from asm.client_payments.reconciliation import PaymentReconciliation
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.worker import Worker
-from m7_scheduling_fixtures import ZONE
+from m7_scheduling_fixtures import ZONE, retire_fixture_work_dispatches
 from m8_fiscal_fixtures import issue_fiscal_evidence, seed_fiscal_profile
 from m8_payment_checkout_fixtures import (
     SHOP,
@@ -574,6 +574,7 @@ async def test_receipt_uses_verified_capture_time(scheduling_pg, auth, payment_w
 
         worker = refund_worker(h, adapter)
         if scenario == "historical":
+            await retire_fixture_work_dispatches(h, work)
             await _migrate("downgrade", "0042")
             try:
                 assert await notify(webhook, payment["id"]) == 200
@@ -735,6 +736,7 @@ async def test_upgrade_0042_retains_money_and_requires_historical_review(schedul
     token, work = await accept_work(h, auth)
     day = datetime.now(ZoneInfo(ZONE)).date() + timedelta(days=1)
     hold = await hold_at_four(h, auth, token, work, day)
+    await retire_fixture_work_dispatches(h, work)
     await _migrate("downgrade", "0042")
     try:
         payment = await cash(auth, token, work, hold, "p7-old-cash")

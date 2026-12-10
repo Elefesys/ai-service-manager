@@ -15,7 +15,7 @@ import pytest
 from asm.messaging.database import MessagingDatabase, worker_active
 from asm.messaging.worker import Worker
 from generic_pg_schema import assert_schema
-from m7_scheduling_fixtures import ZONE
+from m7_scheduling_fixtures import ZONE, retire_fixture_work_dispatches
 from m8_payment_checkout_fixtures import (
     SHOP,
     PaymentWire,
@@ -536,6 +536,7 @@ async def test_p4_upgrade_0040_queues_existing_verified_payment(
     provider = ReconciliationWire()
     _, work, hold, day, checkout, adapter = await start_checkout(h, auth, provider)
     try:
+        await retire_fixture_work_dispatches(h, work)
         await _migrate("downgrade", "0040")
         try:
             payment = provider.paid()

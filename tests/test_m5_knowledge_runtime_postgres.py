@@ -11,6 +11,7 @@ from asm.foundation import RuntimeDatabase, Settings
 from asm.messaging.adapter import ControlledAdapter
 from asm.messaging.models import OutcomeKind
 from asm.tenancy import AuthenticatedAccount
+from generic_pg_schema import retire_fixture_dispatches
 from m5_configuration_fixtures import configuration_bundle
 from test_m2_1_postgres import query
 from test_m3_1_native_context_postgres import claim_job, incoming, migrate, reconcile, scalar
@@ -133,16 +134,21 @@ async def test_current0021_application_readiness_and_published_faq_effect(
     assert "Synthetic owner-confirmed instruction" in wire
     assert "MIN_AGE" in wire
     send = await claim_job(h, delivery["send_job_id"])
-    await worker.execute(send)
-    assert transport.calls == transport.effects == 1
-    await worker.execute(claim)
-    assert len(fake.requests) == 1 and transport.effects == 1
-    assert (
-        await scalar(
-            h, "SELECT status FROM app.outbox_events WHERE id=:id", id=delivery["outbox_id"]
+    try:
+        await worker.execute(send)
+        assert transport.calls == transport.effects == 1
+        await worker.execute(claim)
+        assert len(fake.requests) == 1 and transport.effects == 1
+        assert (
+            await scalar(
+                h, "SELECT status FROM app.outbox_events WHERE id=:id", id=delivery["outbox_id"]
+            )
+            == "SENT"
         )
-        == "SENT"
-    )
+    finally:
+        # The fixture returns this disposable database to 0020 after the test.
+        # Retire only the dispatch fence produced by the controlled send above.
+        await retire_fixture_dispatches(h, A, outbox_ids=(delivery["outbox_id"],))
 
 
 async def test_clients_share_business_publication_without_private_context_leak(knowledge_pg):

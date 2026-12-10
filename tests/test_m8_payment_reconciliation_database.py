@@ -13,7 +13,7 @@ from asm.client_payments.yookassa import YooKassa
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.worker import Worker
 from generic_pg_schema import assert_current_schema, assert_schema
-from m7_scheduling_fixtures import ZONE
+from m7_scheduling_fixtures import ZONE, retire_fixture_work_dispatches
 from m8_payment_checkout_fixtures import (
     SHOP,
     PaymentWire,
@@ -78,6 +78,7 @@ async def test_0039_checkout_survives_upgrade_and_fresh_worker_finds_missed_noti
     mutation, work = await accept_work(h, auth)
     day = datetime.now(ZoneInfo(ZONE)).date() + timedelta(days=1)
     provider = ProviderWire()
+    await retire_fixture_work_dispatches(h, work)
     await _migrate("downgrade", "0039")
     try:
         async with h.migrator.connect() as conn:

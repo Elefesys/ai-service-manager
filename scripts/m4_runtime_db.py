@@ -2353,6 +2353,8 @@ M10_OPS_RECOVERY_PATHS = {
     "tests/test_m7_scheduling_postgres.py",
     "tests/test_m7_scheduling_reschedule_postgres.py",
     "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_paid_hold_postgres.py",
+    "tests/test_m8_payment_checkout_postgres.py",
     "tests/test_m8_payment_reconciliation_database.py",
     "tests/test_m8_refund_postgres.py",
     "tests/test_m9_3_reminder_route_browser.py",

@@ -28,6 +28,7 @@ from m7_scheduling_fixtures import (
     accept_two_clients,
     accept_work,
     booking_contract,
+    retire_fixture_work_dispatches,
 )
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -495,6 +496,7 @@ async def test_s4_legacy_hold_expires_while_waiting_for_resource(scheduling_pg, 
         h, auth, first_mode="NONE", second_mode="FIXED_DEPOSIT"
     )
     day, preview = await configure(h, auth, token, first, policy=POLICY | {"hold_ttl_minutes": 1})
+    await retire_fixture_work_dispatches(h, first, other)
     await _migrate("downgrade", "0033")
     try:
         first_offer = await offer(h, first, day, "legacy-option")
@@ -583,6 +585,7 @@ async def test_s5_0033_upgrade_preserves_operational_facts(scheduling_pg, auth):
     h = scheduling_pg
     token, first, other = await accept_two_clients(h, auth, first_mode="NONE")
     day, _ = await configure(h, auth, token, first)
+    await retire_fixture_work_dispatches(h, first, other)
     await _migrate("downgrade", "0033")
     try:
         first_offer = await offer(h, first, day, "legacy-first")

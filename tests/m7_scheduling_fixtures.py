@@ -7,6 +7,7 @@ import pytest_asyncio
 from asm.messaging.worker import Worker
 from asm.scheduling.commands import TrustedSchedulingClient
 from asm.scheduling.service import SelectedSession
+from generic_pg_schema import retire_fixture_dispatches
 from sqlalchemy import text
 from test_m5_intake_postgres import application, next_turn, summary
 from test_m6_owner_decisions_postgres import FIXED_DURATION, contract
@@ -238,6 +239,16 @@ async def accept_two_clients(harness, auth, *, first_mode="FIXED_DEPOSIT", secon
     assert a.identity.conversation_id != b.identity.conversation_id
     assert a.identity.business_id == b.identity.business_id
     return token, a, b
+
+
+async def retire_fixture_work_dispatches(harness, *works):
+    scopes = [work.selection for work in works]
+    assert len({scope.workspace_id for scope in scopes}) == 1
+    await retire_fixture_dispatches(
+        harness,
+        scopes[0].workspace_id,
+        conversation_ids=tuple(scope.conversation_id for scope in scopes),
+    )
 
 
 async def remove_historical_duration(connection, workspace_id, quote_id):

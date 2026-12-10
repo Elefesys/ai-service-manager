@@ -23,7 +23,13 @@ from asm.service_requests.errors import ServiceRequestCode, ServiceRequestError
 from asm.tenancy import AuthenticatedAccount
 from asm.tenancy.database import TenantDatabase
 from m5_knowledge_search_fixtures import owner_unit
-from m7_scheduling_fixtures import POLICY, ZONE, accept_pair, accept_two_clients
+from m7_scheduling_fixtures import (
+    POLICY,
+    ZONE,
+    accept_pair,
+    accept_two_clients,
+    retire_fixture_work_dispatches,
+)
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -831,9 +837,10 @@ async def test_s4_expiry_after_wait_restart_and_late_replay(clients, auth):
 
 
 async def test_s4_changed_schedule_and_upgrade_preserve_agreement(clients, auth):
-    h, token, a, _ = clients
+    h, token, a, b = clients
     # Build the operational calendar and close a date on the preceding
     # revision, with real accepted M6 work present.
+    await retire_fixture_work_dispatches(h, a, b)
     await _migrate("downgrade", "0032")
     try:
         day, preview = await configure(h, auth, token, a)

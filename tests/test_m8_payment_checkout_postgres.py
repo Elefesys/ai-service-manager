@@ -15,7 +15,7 @@ from asm.messaging.worker import Worker
 from asm.telegram.client import TelegramClient
 from generic_pg_schema import assert_current_schema, assert_schema
 from m5_knowledge_search_fixtures import owner_unit
-from m7_scheduling_fixtures import ZONE
+from m7_scheduling_fixtures import ZONE, retire_fixture_work_dispatches
 from m8_payment_checkout_fixtures import (
     PaymentWire,
     ProviderWire,
@@ -576,6 +576,7 @@ async def test_p2_upgrade_existing_obligation_and_none_then_two_owner_connection
     h = scheduling_pg
     token, work = await accept_work(h, auth)
     day = datetime.now(ZoneInfo(ZONE)).date() + timedelta(days=1)
+    await retire_fixture_work_dispatches(h, work)
     await _migrate("downgrade", "0038")
     try:
         hold = await hold_work(h, work, day)

@@ -70,6 +70,29 @@ async def current_snapshot(c):
     return rows, catalog
 
 
+async def retire_fixture_dispatches(h, workspace_id, *, outbox_ids=(), conversation_ids=()):
+    """Remove the 0055-only timestamp from explicitly scoped synthetic sends."""
+    assert h.migrator.url.database == "asm_test"
+    assert outbox_ids or conversation_ids
+    async with h.migrator.begin() as connection:
+        await connection.execute(
+            text("""
+              UPDATE app.outbox_events AS box SET dispatch_started_at=NULL
+              FROM app.messages AS message
+              WHERE (box.workspace_id,box.message_id)=(message.workspace_id,message.id)
+                AND box.workspace_id=:workspace
+                AND box.status='SENT' AND box.dispatch_started_at IS NOT NULL
+                AND (box.id=ANY(CAST(:outbox_ids AS uuid[]))
+                     OR message.conversation_id=ANY(CAST(:conversation_ids AS uuid[])))
+            """),
+            {
+                "workspace": workspace_id,
+                "outbox_ids": list(outbox_ids),
+                "conversation_ids": list(conversation_ids),
+            },
+        )
+
+
 @asynccontextmanager
 async def historical_schema(h, revision):
     """Use actual migration guards; always restore current head before outer fixture cleanup."""

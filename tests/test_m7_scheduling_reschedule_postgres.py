@@ -19,7 +19,12 @@ from asm.service_requests.errors import ServiceRequestCode, ServiceRequestError
 from asm.tenancy import AuthenticatedAccount
 from asm.tenancy.database import TenantDatabase
 from m5_knowledge_search_fixtures import owner_unit
-from m7_scheduling_fixtures import ZONE, accept_pair_with_modes, accept_two_clients
+from m7_scheduling_fixtures import (
+    ZONE,
+    accept_pair_with_modes,
+    accept_two_clients,
+    retire_fixture_work_dispatches,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_m2_1_schema_postgres import _migrate
@@ -590,6 +595,7 @@ async def test_s6_upgrade_0034_preserves_appointment_hold_block_and_receipts(sch
         h, auth, first_mode="NONE", second_mode="FIXED_DEPOSIT"
     )
     day, _ = await configure(h, auth, token, work, policy=NO_BUFFERS)
+    await retire_fixture_work_dispatches(h, work, other)
     await _migrate("downgrade", "0034")
     try:
         original, first_option = await initial_appointment(

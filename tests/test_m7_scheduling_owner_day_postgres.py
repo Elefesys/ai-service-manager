@@ -10,7 +10,13 @@ import pytest
 from asm.scheduling.commands import HoldResult
 from asm.service_requests.errors import ServiceRequestCode, ServiceRequestError
 from m5_knowledge_search_fixtures import owner_unit
-from m7_scheduling_fixtures import ZONE, accept_pair_with_modes, accept_work, booking_contract
+from m7_scheduling_fixtures import (
+    ZONE,
+    accept_pair_with_modes,
+    accept_work,
+    booking_contract,
+    retire_fixture_work_dispatches,
+)
 from sqlalchemy import text
 from test_m2_1_schema_postgres import _migrate
 from test_m3_1_native_context_postgres import scalar
@@ -580,6 +586,7 @@ async def test_s7_upgrade_0035_keeps_operational_day_and_history(scheduling_pg, 
     c = await accept_work(h, auth, token, "20 mm")
     day, _ = await configure(h, auth, token, a, policy=NO_BUFFERS)
     next_day = day + timedelta(days=1)
+    await retire_fixture_work_dispatches(h, a, b, c)
     await _migrate("downgrade", "0035")
     try:
         original, _ = await initial_appointment(h, a, await offer(h, a, day, "legacy-visit"))

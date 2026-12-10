@@ -10,6 +10,7 @@ from asm.ai.contracts import AdapterResponse, ServiceIntentGatewayConfig
 from asm.messaging.errors import Code, MessagingError
 from asm.messaging.http_service import OwnerMessagingService
 from asm.telegram.adapter import TelegramRefresher
+from generic_pg_schema import retire_fixture_dispatches
 from m9_3_reminder_route_fixtures import LIST_REQUEST, new_chat, pick_delivered, report, shop
 from test_auth_postgres import cookie
 from test_m2_1_schema_postgres import _migrate
@@ -216,6 +217,7 @@ async def legacy_projection(h, auth, scenario, booked):
 async def test_m9_3_upgrade_legacy_route(scheduling_pg, auth):
     h = scheduling_pg
     async with new_chat(h, auth, controlled=True) as scenario:
+        await retire_fixture_dispatches(h, A, conversation_ids=(scenario.chat.conversation,))
         await _migrate("downgrade", "0049")
         try:
             booked = await pick_delivered(h, scenario)
@@ -237,6 +239,7 @@ async def test_m9_3_route_boundaries(scheduling_pg, auth, case):
     async with new_chat(h, auth) as scenario:
         chat, wire = scenario.chat, scenario.wire
         if case == "0049":
+            await retire_fixture_dispatches(h, A, conversation_ids=(chat.conversation,))
             await _migrate("downgrade", "0049")
             try:
                 start = len(wire.sent)
