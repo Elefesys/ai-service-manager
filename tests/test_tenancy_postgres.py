@@ -1805,6 +1805,9 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
                             function["security_definer"],
                             function["runtime_execute"],
                         )
+        if revision == "0056":
+            native_profiles["platform.turn_vision(uuid,uuid,uuid,text,uuid,uuid)"] = (True, True)
+            native_profiles["platform.turn_vision_schema_profile()"] = (True, False)
         native_names = {signature.split(".")[1].split("(")[0] for signature in native_profiles}
         native_rows = [row for row in functions if row["proname"] in native_names]
         assert len(native_rows) == len(native_profiles)
