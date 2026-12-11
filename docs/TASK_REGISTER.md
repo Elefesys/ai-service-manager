@@ -4,10 +4,11 @@
 
 <a id="m11-current"></a>
 
-## CURRENT — M11.1A BLOCKED · M11.1A-R1 IN_PROGRESS · 11.12.2026
+## CURRENT — M11.1A BLOCKED · M11.1A-R2 IN_PROGRESS · 12.12.2026
 
-- **M11.1A-R1 · C4.** [Единственное активное поручение, ветка и допустимые пути](tasks/M11_HANDOFF.md#m11-1a-r1). Обеспечить автоматический анализ текущего референса до первого ответа модели. После исправления C8 проверяет точный кандидат до слияния.
-- **M11.1A · BLOCKED.** [Воспроизведение C8](tasks/M11_1A_ACCEPTANCE.md) на принятой `0055`. Первый разрыв `C8-M11.1A-01` подтверждён C0. При `READY` и опубликованных знаниях у модели нет анализа, автоматических вызовов Vision 0. Отдельно зарегистрирован отказ сохранения намерения в Telegram v9. Работа продолжается с первого разрыва.
+- **M11.1A-R2 · IN_PROGRESS · C4.** На проверенном `main` `5ba660e`, схема `0056`, выполнить `prepare_service_request` в синтетическом Telegram v9 и показать мастеру одну заявку с источниками. C2 ведёт допуск PostgreSQL. [Поручение, пути и критерии](tasks/M11_HANDOFF.md#m11-1a-r2).
+- **M11.1A · BLOCKED.** В первом запросе к модели есть анализ и знания. Следующий переход останавливается на фиксации заявки с `P2001 / NOT_ALLOWED`. В исходном прогоне v9 у клиента 0 заявок и визитов. [Независимое воспроизведение](tasks/M11_1A_R1_C8_ACCEPTANCE.md).
+- **M11.1A-R1 · INTEGRATED / VERIFIED.** C8 подтвердил исправление `C8-M11.1A-01` на дереве `9a95745`. Дерево `main` совпало, CI PR и `push/main` прошли 12/12. [Итог C0](tasks/M11_HANDOFF.md#m11-1a-r1) · [слияние #98](https://github.com/Elefesys/ai-service-manager/commit/5ba660ef6d5a43f30ab6cf14e2956c58f24754ed) · [CI main](https://github.com/Elefesys/ai-service-manager/actions/runs/48815495898).
 - **M11.0 · INTEGRATED / VERIFIED.** [#97](https://github.com/Elefesys/ai-service-manager/pull/97) вошёл в [main `dafdd79`](https://github.com/Elefesys/ai-service-manager/commit/dafdd79f1c2891d846038f980928574ea4062be3). [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/48660101124) и [push/main](https://github.com/Elefesys/ai-service-manager/actions/runs/48690088160) прошли 12/12. [Решение C0, независимая проверка и подтверждение дерева](tasks/M11_HANDOFF.md#m11-0). [IMPL-011 принят](decisions/IMPL-011-m11-integration-freeze.md).
 - [Матрица M11](tasks/M11_HANDOFF.md#journeys) содержит 25 обязательных проверок. A1 не пройден, остальные 24 не запускались. Feature Freeze не объявлен. Следующие группы не выданы. Live Telegram, настоящий TEST-магазин ЮKassa ([#81](https://github.com/Elefesys/ai-service-manager/issues/81)) и production MFA остаются отдельными проверками.
 
