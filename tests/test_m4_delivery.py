@@ -507,7 +507,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         416,
         430,
         434,
-        catalog.TURN_VISION_FUNCTION_COUNT,
+        catalog.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT,
     )
     assert (
         len(old["columns"]),
@@ -586,7 +586,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     body = current["functions"]["platform.telegram_service_request_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": catalog.TURN_VISION_FUNCTION_COUNT - 1,
+        "other_functions": catalog.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT - 1,
         "tables": 128,
         "result": "PASS",
     }
