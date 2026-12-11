@@ -219,13 +219,13 @@ async def resume(owner, token, cid):
     return result["result"]
 
 
-async def runtime(h, cid, tg, embeddings, files, checkout, control):
+async def runtime(h, cid, tg, embeddings, files, checkout, control, vision, stack):
     # Only the EVAL_ONLY connection is configured here, once the subject IDs exist.
     profile = "SYNTHETIC_INTAKE_V1" if control else PROFILE
     admission = await session(h, cid, profile=profile)
     gateway = IntakeGatewayConfig if control else SchedulingIntentGatewayConfig
     cfg = gateway.model_validate(
-        config().model_dump()
+        config(cost_budget=Decimal("4.20")).model_dump()
         | {
             "prompt_revision": "conversation_v7" if control else "conversation_v9",
             "schema_revision": "conversation_result_v3" if control else "conversation_result_v5",
@@ -254,7 +254,9 @@ async def runtime(h, cid, tg, embeddings, files, checkout, control):
         ai_embeddings=embeddings.client,
         model=lambda: model,
         portfolio_storage=h.store,
+        ai_vision=vision,
     )
+    stack.push_async_callback(configured.ai.database.turn_vision.close)
     h.intake_workers.append(configured)
     return Worker(
         h.kernel,
@@ -361,7 +363,7 @@ async def verify_analysis(h, wire, view, pin):
 
 async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, monkeypatch):
     h = scheduling_pg
-    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0055"
+    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0056"
     embeds = ControlledEmbeddings()
     wire = Wire()
     shop = ProviderWire()
@@ -373,12 +375,13 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
     monkeypatch.setenv("TG_WEBHOOK_SECRET", tg.settings.webhook_secret.get_secret_value())
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(aclosing(tg))
+        vision = VisionClient(httpx.MockTransport(wire.vision))
         app = create_app(
             auth.settings,
             telegram=tg,
             object_storage=h.store,
             portfolio_storage=h.store,
-            portfolio_vision=VisionClient(httpx.MockTransport(wire.vision)),
+            portfolio_vision=vision,
             portfolio_embeddings=embeds.client,
             knowledge_embeddings=embeds.client,
         )
@@ -417,7 +420,9 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
         cid = await scalar(h, "SELECT id FROM app.conversations WHERE workspace_id=:w", w=A)
         accepted = await resume(owner, token, cid)
         control = os.getenv("ASM_M11_A1_V7_CONTROL") == "1"
-        worker, model = await runtime(h, cid, tg, embeds, files, payment.checkout, control)
+        worker, model = await runtime(
+            h, cid, tg, embeds, files, payment.checkout, control, vision, stack
+        )
         value = raw(100002, 502, photo=PHOTO, value=TEXT)
         value["business_message"]["photo"][0].update(width=64, height=96)
         await send(value)

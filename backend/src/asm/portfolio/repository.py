@@ -1,7 +1,7 @@
 """Closed owner capabilities and separate opaque-ticket accounting transactions."""
 
 import json
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -35,6 +35,23 @@ async def private_call(connection: AsyncConnection, sql: str, params: dict[str, 
         return (await connection.execute(text(sql), params)).scalar_one()
     except DBAPIError as error:
         raise database_error(error) from None
+
+
+async def complete_vision(
+    connection: AsyncConnection, analysis: UUID, ticket: UUID, outcome: dict[str, Any]
+) -> dict[str, Any]:
+    raw = await private_call(
+        connection,
+        "SELECT platform.vision_complete(:analysis,:ticket,CAST(:body AS jsonb))",
+        dict(
+            analysis=analysis,
+            ticket=ticket,
+            body=json.dumps(outcome, allow_nan=False, ensure_ascii=False),
+        ),
+    )
+    if type(raw) is not dict or raw.get("analysis_id") != str(analysis):
+        raise PortfolioError(PortfolioCode.UNAVAILABLE)
+    return cast(dict[str, Any], raw)
 
 
 class PortfolioRepository:

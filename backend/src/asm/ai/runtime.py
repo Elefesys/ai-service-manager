@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -21,6 +22,9 @@ from asm.messaging.database import MessagingDatabase
 from asm.messaging.errors import Code, MessagingError
 from asm.messaging.results import AIJobClaim, JobClaim
 from asm.telegram.client import TelegramClient
+
+if TYPE_CHECKING:
+    from asm.ai.turn_vision import TurnVision
 
 
 class RuntimeExecution:
@@ -228,6 +232,7 @@ class IntakeSyntheticRuntime(RuntimeExecution):
         environment: str,
         telegram: TelegramClient | None = None,
         embeddings: EmbeddingClient | None = None,
+        turn_vision: "TurnVision | None" = None,
     ):
         self.settings = IntakeRuntimeSettings.model_validate(settings)
         self.settings.current()
@@ -246,6 +251,7 @@ class IntakeSyntheticRuntime(RuntimeExecution):
             portfolio_session_id=self.settings.session_id,
             portfolio_delivery=True,
             intake=True,
+            turn_vision=turn_vision,
         )
         self.model, self.telegram = model, telegram
 

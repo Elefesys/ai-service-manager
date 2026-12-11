@@ -73,6 +73,11 @@ async def test_0055_preserves_live_u5_grant_and_prior_state(support):
                 assert populated_0054 == before
         finally:
             await _migrate("upgrade", "0055")
+            try:
+                async with support.migrator.connect() as connection:
+                    await assert_schema(connection, "0055", "ops_recovery_schema_profile")
+            finally:
+                await _migrate("upgrade", "0056")
         await support.runtime.engine.dispose()
         await support.runtime.check()
 

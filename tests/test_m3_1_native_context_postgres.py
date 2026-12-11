@@ -328,7 +328,9 @@ async def policy(
     binding["owner_user_id"] = state[0]["owner_user_id"] if state else None
     revision = getattr(h, "schema_revision", "0013")
     capability = (
-        "ops_recovery_schema_profile"
+        "turn_vision_schema_profile"
+        if revision == "0056"
+        else "ops_recovery_schema_profile"
         if revision == "0055"
         else "support_access_schema_profile"
         if revision == "0054"
