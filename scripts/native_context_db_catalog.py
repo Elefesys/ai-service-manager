@@ -181,6 +181,9 @@ SUPPORT_ACCESS_NONFUNCTION_SHA256 = (
 OPS_RECOVERY_NONFUNCTION_SHA256 = "659e515457c760f50c65d8f00319b33e78771dab161b8afff8f78ebd5c6d7184"
 OPS_RECOVERY_FUNCTION_COUNT = 593
 OPS_RECOVERY_COLUMN_COUNT = 1768
+TURN_VISION_NONFUNCTION_SHA256 = "029afecfd7c59779321d888d5cbf00983da0a15c3f83e927ce129bf15b2eb074"
+TURN_VISION_FUNCTION_COUNT = 596
+TURN_VISION_COLUMN_COUNT = 1769
 OPS_RECOVERY_TABLES = {
     "platform.ops_recovery_permissions",
     "platform.ops_recovery_receipts",
@@ -400,6 +403,7 @@ def capture_source(root, revision="0013"):
             "0053",
             "0054",
             "0055",
+            "0056",
         },
         "Unsupported catalog revision",
     )
@@ -696,6 +700,7 @@ def source_catalog(root, revision="0013"):
             "0053": 566,
             "0054": 575,
             "0055": OPS_RECOVERY_FUNCTION_COUNT,
+            "0056": TURN_VISION_FUNCTION_COUNT,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -761,6 +766,7 @@ def source_catalog(root, revision="0013"):
             "0053": 123,
             "0054": 125,
             "0055": 125 + len(OPS_RECOVERY_TABLES),
+            "0056": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -1068,11 +1074,14 @@ def compare_embedded_profile(expected):
             "0053",
             "0054",
             "0055",
+            "0056",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.ops_recovery_schema_profile()"
+        "platform.turn_vision_schema_profile()"
+        if revision == "0056"
+        else "platform.ops_recovery_schema_profile()"
         if revision == "0055"
         else "platform.support_access_schema_profile()"
         if revision == "0054"
@@ -1216,6 +1225,7 @@ def compare_embedded_profile(expected):
             "0053": 565,
             "0054": 574,
             "0055": OPS_RECOVERY_FUNCTION_COUNT - 1,
+            "0056": TURN_VISION_FUNCTION_COUNT - 1,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1289,6 +1299,7 @@ def compare_embedded_profile(expected):
             "0053": 123,
             "0054": 125,
             "0055": 125 + len(OPS_RECOVERY_TABLES),
+            "0056": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1431,6 +1442,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0053",
             "0054",
             "0055",
+            "0056",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1477,6 +1489,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0053": PLATFORM_OPS_HEALTH_NONFUNCTION_SHA256,
                 "0054": SUPPORT_ACCESS_NONFUNCTION_SHA256,
                 "0055": OPS_RECOVERY_NONFUNCTION_SHA256,
+                "0056": TURN_VISION_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3593,7 +3606,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0055"),
+            source_catalog(ROOT, "0056"),
         )
 
     def persist_partition(self, work):
@@ -3777,7 +3790,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0055"
+            and source["expected_revision"] == "0056"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

@@ -822,6 +822,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0053", "platform_ops_health_schema_profile"),
         ("0054", "support_access_schema_profile"),
         ("0055", "ops_recovery_schema_profile"),
+        ("0056", "turn_vision_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -899,6 +900,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.OPS_RECOVERY_FUNCTION_COUNT,
             catalog.OPS_RECOVERY_FUNCTION_COUNT - 1,
         ),
+        (
+            "0056",
+            "turn_vision_schema_profile",
+            catalog.TURN_VISION_FUNCTION_COUNT,
+            catalog.TURN_VISION_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -933,7 +940,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.ops_recovery_schema_profile()"
+    profile_name = "platform.turn_vision_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3851,6 +3858,7 @@ APPOINTMENT_PROOF_PATHS = HOLD_PROOF_PATHS | {
     "tests/test_m7_scheduling_appointments_postgres.py",
 }
 SCHEDULING_PROOF_PATHS = {
+    "turn_vision": {"tests/m11_a1.py"},
     "ops_recovery": {
         "backend/src/asm/ops/http.py",
         "frontend/src/PlatformOps.tsx",
@@ -3974,6 +3982,8 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
+    if feature == "turn_vision":
+        return "M11_TURN_VISION"
     if feature in {
         "owner_attention",
         "client_work_navigation",
@@ -3981,6 +3991,7 @@ def slice_prefix(feature):
         "platform_ops_health",
         "support_access",
         "ops_recovery",
+        "turn_vision",
     }:
         return "M10_" + feature.upper()
     if feature in {
@@ -4024,6 +4035,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "platform_ops_health": carrier.M10_OWNER_SETTINGS_OVERVIEW_MIGRATION,
             "support_access": carrier.M10_PLATFORM_OPS_HEALTH_MIGRATION,
             "ops_recovery": carrier.M10_SUPPORT_ACCESS_MIGRATION,
+            "turn_vision": carrier.M10_OPS_RECOVERY_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4033,6 +4045,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "platform_ops_health": "0052",
             "support_access": "0053",
             "ops_recovery": "0054",
+            "turn_vision": "0055",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4089,6 +4102,25 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if damage == "clarification_parent":
             amendment["parent"] = r["source"]
         monkeypatch.setattr(carrier, "M9_CLIENT_QUESTION_FOLLOWUP_CLARIFICATION", amendment)
+    if feature == "turn_vision":
+        path = carrier.M11_TURN_VISION_REPRODUCER
+        target = f.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# exact original C8 fixture\n")
+        f.git("add", path)
+        f.git("commit", "-qm", "carry unchanged C8 fixture")
+        start = f.git("rev-parse", "HEAD")
+        tree = f.git("rev-parse", "HEAD^{tree}")
+        origin = f.git("commit-tree", tree, "-p", r["source"], "-m", "original C8 fixture")
+        monkeypatch.setattr(carrier, "M11_TURN_VISION_START", start)
+        monkeypatch.setattr(carrier, "M11_TURN_VISION_START_TREE", tree)
+        monkeypatch.setattr(carrier, "M11_TURN_VISION_C8_COMMIT", origin)
+        blob = f.git("rev-parse", f"{start}:{path}")
+        monkeypatch.setattr(
+            carrier, "M11_TURN_VISION_C8_BLOB", "f" * 40 if damage == "c8_blob" else blob
+        )
+        if damage == "ancestor":
+            f.git("reset", "--hard", carrier.M11_TURN_VISION_ASSIGNMENT)
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
     elif migration_path is not None:
@@ -4151,6 +4183,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "platform_ops_health",
             "support_access",
             "ops_recovery",
+            "turn_vision",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4206,6 +4239,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("platform_ops_health", "0053"),
         ("support_access", "0054"),
         ("ops_recovery", "0055"),
+        ("turn_vision", "0056"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4264,6 +4298,37 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
     carrier.write(evidence / "source.json", source)
     with pytest.raises(carrier.Refusal, match=f"SOURCE_IDENTITY_{prefix}_CANDIDATE"):
         carrier.source_tree_from_evidence(evidence / "source.json")
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M11_TURN_VISION_EVENT"),
+        ("same-repository-pr-merge", "pr_number", "M11_TURN_VISION_PR_NUMBER"),
+        ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
+        ("same-repository-pr-merge", "protected", "M11_TURN_VISION_WRITE_SET"),
+        ("same-repository-pr-merge", "c8_blob", "M11_TURN_VISION_REPRODUCER_ORIGIN"),
+        ("main-push", "merge_tree", "M11_TURN_VISION_MERGE_TREE"),
+        ("main-push", "single_parent", "M11_TURN_VISION_MERGE_PARENTS"),
+        ("main-push", "ancestor", "M11_TURN_VISION_ASSIGNMENT_ANCESTRY"),
+        ("main-push", "extra_file", "M11_TURN_VISION_WRITE_SET"),
+    ],
+)
+def test_m11_turn_vision_rejects_unassigned_source(r11_event, monkeypatch, route, damage, reason):
+    prepare_slice_event(
+        r11_event,
+        monkeypatch,
+        route,
+        "turn_vision",
+        "0056",
+        protected=damage == "protected",
+        damage=damage,
+    )
+    with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
 
 
 @pytest.mark.parametrize(

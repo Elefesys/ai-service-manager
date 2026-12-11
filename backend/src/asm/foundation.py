@@ -56,9 +56,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0055"
-NATIVE_CONTEXT_PROFILE_SHA256 = "ccc8870b92cdface61d9de6f95074ee941b99dd0c654270dfc616593c3260075"
-NATIVE_PROFILE_BODY_SHA256 = "b8c7ecef719640658352ab3265a806e19823f53330c1ed8957a78296c8c47e85"
+DATABASE_SCHEMA_REVISION = "0056"
+NATIVE_CONTEXT_PROFILE_SHA256 = "68757c3f3646c528365a22d12aa9d1caa1b9ba9d9d458d11e8865c54bb593204"
+NATIVE_PROFILE_BODY_SHA256 = "db53944808b8748d48ab7cd523850a760ae702ec0e42022a46084e56ce9d6330"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -95,7 +95,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.ops_recovery_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.turn_vision_schema_profile()')
             """)
             )
         )
@@ -430,6 +430,7 @@ def create_worker(
     portfolio_delivery_settings: "PortfolioDeliveryRuntimeSettings | None" = None,
     intake_settings: "IntakeRuntimeSettings | None" = None,
     portfolio_storage: "PrivatePhotoStorage | None" = None,
+    ai_vision: "VisionClient | None" = None,
     provider_settings: "RuntimeSettings | None" = None,
     provider_key_file: Path | None = None,
     provider_transport: "AsyncBaseTransport | None" = None,
@@ -442,10 +443,14 @@ def create_worker(
         PortfolioSyntheticRuntime,
         SyntheticRuntime,
     )
+    from asm.ai.turn_vision import TurnVision
+    from asm.ai.vision import VisionClient
     from asm.messaging.errors import Code, MessagingError
     from asm.messaging.worker import Worker
     from asm.portfolio.delivery import PortfolioDelivery
 
+    if ai_vision is not None and (intake_settings is None or type(ai_vision) is not VisionClient):
+        raise MessagingError(Code.INVALID_INPUT)
     if provider_settings is not None:
         if (
             portfolio_settings is not None
@@ -493,6 +498,9 @@ def create_worker(
                 environment=environment,
                 telegram=ai_telegram,
                 embeddings=ai_embeddings,
+                turn_vision=TurnVision(database, portfolio_storage, ai_vision)
+                if ai_vision is not None
+                else None,
             ),
             portfolio_delivery=PortfolioDelivery(database, portfolio_storage),
         )

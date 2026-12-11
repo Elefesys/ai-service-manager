@@ -6,7 +6,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -44,7 +44,7 @@ from asm.portfolio.models import (
     UploadResponse,
     VisionReservation,
 )
-from asm.portfolio.repository import PortfolioRepository, decoded, private_call
+from asm.portfolio.repository import PortfolioRepository, complete_vision, decoded, private_call
 from asm.portfolio.storage import PortfolioStorage
 from asm.tenancy import MembershipRole
 
@@ -451,18 +451,7 @@ class PortfolioService:
         self, analysis: UUID, ticket: UUID, outcome: dict[str, Any]
     ) -> dict[str, Any]:
         async with self.auth.store.transaction() as connection:
-            raw = await private_call(
-                connection,
-                "SELECT platform.vision_complete(:analysis,:ticket,CAST(:body AS jsonb))",
-                dict(
-                    analysis=analysis,
-                    ticket=ticket,
-                    body=json.dumps(outcome, allow_nan=False, ensure_ascii=False),
-                ),
-            )
-        if type(raw) is not dict or raw.get("analysis_id") != str(analysis):
-            raise PortfolioError(PortfolioCode.UNAVAILABLE)
-        return cast(dict[str, Any], raw)
+            return await complete_vision(connection, analysis, ticket, outcome)
 
     async def _best_vision(self, reservation: VisionReservation, outcome: dict[str, Any]) -> None:
         if reservation.ticket is None:

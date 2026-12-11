@@ -633,7 +633,7 @@ async def test_populated_0051_preserves_business_usage_and_read_has_no_effects(s
                 async with h.migrator.connect() as connection:
                     await assert_schema(connection, "0052", "owner_ai_usage_schema_profile")
             finally:
-                await _migrate("upgrade", "0055")
+                await _migrate("upgrade", "0056")
 
         await h.runtime.check()
         assert await scalar(h, installed)
@@ -687,6 +687,9 @@ async def test_populated_0051_preserves_business_usage_and_read_has_no_effects(s
                     await raw_context(connection)
                     await connection.execute(text(f"SELECT count(*) FROM platform.{source}"))
             assert caught.value.orig.sqlstate == "42501"
+        # Migration 0056 adds an empty worker claim to each existing Vision row.
+        for row in before[1]:
+            row["turn_claim_hash"] = None
         assert await ledger(h) == before
     finally:
         async with h.migrator.begin() as connection:

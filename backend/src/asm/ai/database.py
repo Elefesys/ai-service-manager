@@ -94,6 +94,7 @@ from asm.messaging.results import JobClaim
 
 if TYPE_CHECKING:
     from asm.ai.runtime_settings import RuntimeSettings
+    from asm.ai.turn_vision import TurnVision
     from asm.telegram.client import TelegramClient
 
 
@@ -130,6 +131,7 @@ class AIDatabase:
         portfolio_session_id: UUID | None = None,
         portfolio_delivery: bool = False,
         intake: bool = False,
+        turn_vision: "TurnVision | None" = None,
     ):
         if environment not in {"LOCAL", "TEST"}:
             raise MessagingError(Code.NOT_ALLOWED)
@@ -154,7 +156,10 @@ class AIDatabase:
             raise MessagingError(Code.NOT_ALLOWED)
         if type(intake) is not bool or intake and not portfolio_delivery:
             raise MessagingError(Code.NOT_ALLOWED)
+        if turn_vision is not None and (not intake or turn_vision.database is not messaging):
+            raise MessagingError(Code.NOT_ALLOWED)
         self.intake = intake
+        self.turn_vision = turn_vision
         self.portfolio_delivery = portfolio_delivery
         self.portfolio_session_id = portfolio_session_id
         self.provider = provider
@@ -434,6 +439,13 @@ class AIDatabase:
             # No durable wire exchanges are stored. An interrupted invocation
             # cannot reconstruct its Gateway and never starts another POST.
             return RuntimeStop(run_id=run.run_id, reason="INCOMPLETE")
+        if (
+            self.turn_vision is not None
+            and isinstance(run, PreparedIntakeRun)
+            and await self.turn_vision.analyse(claim, run)
+        ):
+            # APPLY pins the same source to this AIRun before any shared query or model call.
+            run = await self.prepare(claim, config, deadline=run.deadline)
         projection: SearchProjection | None = None
         portfolio_data: AnyPortfolioQueryData | None = None
         if isinstance(run, (PreparedPortfolioRun, PreparedPortfolioDeliveryRun, PreparedIntakeRun)):

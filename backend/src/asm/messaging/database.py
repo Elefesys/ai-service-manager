@@ -292,6 +292,19 @@ class WorkerUnitOfWork:
             {"run": run, "pin": json.dumps(pin, allow_nan=False)},
         )
 
+    async def turn_vision(
+        self,
+        operation: Literal["RESERVE", "DISPATCH", "APPLY"],
+        run: UUID,
+        analysis: UUID | None = None,
+        ticket: UUID | None = None,
+    ) -> Any:
+        require_uuid(run)
+        return await self._portfolio_command(
+            "SELECT platform.turn_vision(:job,:token,:run,:operation,:analysis,:ticket)",
+            {"run": run, "operation": operation, "analysis": analysis, "ticket": ticket},
+        )
+
     async def portfolio_query_apply(
         self, run: UUID, call_id: UUID, ticket: UUID, vectors: list[list[float]]
     ) -> Any:
@@ -392,6 +405,18 @@ class MessagingDatabase:
         async with self._transaction() as connection:
             result = await record_embedding(connection, call_id, ticket, outcome)
         return result
+
+    async def complete_vision(
+        self, analysis: UUID, ticket: UUID, outcome: dict[str, Any]
+    ) -> dict[str, Any]:
+        from asm.portfolio.repository import complete_vision
+
+        if not self._guards_enabled:
+            raise MessagingError(Code.NOT_ALLOWED)
+        require_uuid(analysis)
+        require_uuid(ticket)
+        async with self._transaction() as connection:
+            return await complete_vision(connection, analysis, ticket, outcome)
 
     async def ingest_event(
         self,

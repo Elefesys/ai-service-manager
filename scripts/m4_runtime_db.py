@@ -2581,6 +2581,99 @@ M10_PLATFORM_OPS_HEALTH_PATHS = {
 }
 
 
+M11_TURN_VISION_PR = 98
+M11_TURN_VISION_BASE = "dafdd79f1c2891d846038f980928574ea4062be3"
+M11_TURN_VISION_TREE = "e6f7847f942a0c0b8458a7a1223c31395e02a2e2"
+M11_TURN_VISION_ASSIGNMENT = "4e4e812cfbda8283d04cf00b41c570127c2d99ed"
+M11_TURN_VISION_ASSIGNMENT_TREE = "be8cfc9c3c41bdf66a146142b26b6edd8fb45be4"
+M11_TURN_VISION_START = "9231d720d4a54129473d3b20b10f4c63e7eac4dd"
+M11_TURN_VISION_START_TREE = "e8d5bdcc7a9bc361edd375152a219f08588065b0"
+M11_TURN_VISION_REPRODUCER = "tests/m11_a1.py"
+M11_TURN_VISION_C8_COMMIT = "c2484ff732671dda8818265e3a6041f8629e1dc9"
+M11_TURN_VISION_C8_BLOB = "bf9eaeccefd7530275e69cc0704ebc51e6400013"
+M11_TURN_VISION_BRANCH = "c4/m11-1a-r1-automatic-vision"
+M11_TURN_VISION_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "docs/tasks/M11_1A_ACCEPTANCE.md",
+}
+M11_TURN_VISION_MIGRATION = "migrations/versions/0056_turn_vision.py"
+M11_TURN_VISION_PATHS = {
+    M11_TURN_VISION_MIGRATION,
+    M11_TURN_VISION_REPRODUCER,
+    "backend/src/asm/ai/database.py",
+    "backend/src/asm/ai/runtime.py",
+    "backend/src/asm/ai/turn_vision.py",
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/messaging/database.py",
+    "backend/src/asm/portfolio/repository.py",
+    "backend/src/asm/portfolio/service.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m11_turn_vision.py",
+    "tests/test_m11_turn_vision_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2602,6 +2695,15 @@ class SchedulingSource(NamedTuple):
         }
         if self.revision == "0047":
             assignment["clarification"] = M9_CLIENT_QUESTION_FOLLOWUP_CLARIFICATION
+        if self.revision == "0056":
+            assignment["reproducer"] = {
+                "sha": M11_TURN_VISION_START,
+                "tree": M11_TURN_VISION_START_TREE,
+                "parent": self.assignment,
+                "path": M11_TURN_VISION_REPRODUCER,
+                "origin": M11_TURN_VISION_C8_COMMIT,
+                "blob": M11_TURN_VISION_C8_BLOB,
+            }
         return assignment
 
     def permits(self, paths: set[str]) -> bool:
@@ -2666,6 +2768,7 @@ class SchedulingSource(NamedTuple):
             "0053": M10_PLATFORM_OPS_HEALTH_PR,
             "0054": M10_SUPPORT_ACCESS_PR,
             "0055": M10_OPS_RECOVERY_PR,
+            "0056": M11_TURN_VISION_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -2688,6 +2791,8 @@ class SchedulingSource(NamedTuple):
                 and commit_parents(start) == [self.assignment],
                 "M10_OWNER_ATTENTION_R1_START_IDENTITY",
             )
+        if self.revision == "0056":
+            start = M11_TURN_VISION_START
         return merge_candidate(event, self.base, self.branch, start, self.prefix.upper())
 
 
@@ -4908,6 +5013,22 @@ def admit_m6_slice_source(
             f"{prefix.upper()}_CLARIFICATION_WRITE_SET",
         )
         docs |= amendment_paths
+    if reproducer := assignment.get("reproducer"):
+        implementation_base = reproducer["sha"]
+        path = reproducer["path"]
+        require(
+            capture(["git", "rev-parse", implementation_base + "^{tree}"]) == reproducer["tree"]
+            and commit_parents(implementation_base) == [assignment_sha],
+            "M11_TURN_VISION_START_IDENTITY",
+        )
+        require(
+            capture([*diff, assignment_sha, implementation_base]).splitlines() == [path]
+            and capture(["git", "rev-parse", f"{implementation_base}:{path}"])
+            == capture(["git", "rev-parse", f"{reproducer['origin']}:{path}"])
+            == reproducer["blob"],
+            "M11_TURN_VISION_REPRODUCER_ORIGIN",
+        )
+        docs.add(path)
     implementation = set(capture([*diff, implementation_base, candidate["sha"]]).splitlines())
     require(
         bool(implementation)
@@ -5256,6 +5377,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M10_OPS_RECOVERY_MIGRATION,
             M10_OPS_RECOVERY_PATHS,
             "0055",
+        ),
+        SchedulingSource(
+            "m11_turn_vision",
+            M11_TURN_VISION_BASE,
+            M11_TURN_VISION_TREE,
+            M11_TURN_VISION_ASSIGNMENT,
+            M11_TURN_VISION_ASSIGNMENT_TREE,
+            M11_TURN_VISION_BRANCH,
+            M11_TURN_VISION_DOCS,
+            M11_TURN_VISION_MIGRATION,
+            M11_TURN_VISION_PATHS,
+            "0056",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -6195,7 +6328,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.ops_recovery_schema_profile()"
+        "platform.turn_vision_schema_profile()"
+        if revision == "0056"
+        else "platform.ops_recovery_schema_profile()"
         if revision == "0055"
         else "platform.support_access_schema_profile()"
         if revision == "0054"
@@ -6281,6 +6416,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0055":
+        profile_pin = "ccc8870b92cdface61d9de6f95074ee941b99dd0c654270dfc616593c3260075"
+        body_pin = "b8c7ecef719640658352ab3265a806e19823f53330c1ed8957a78296c8c47e85"
     if revision == "0054":
         profile_pin = "5f074066d5d4a7e0060429a2cf26321495667877ed2577b6788ba57f8bf9fb73"
         body_pin = "bf94857efcb6fbff48e4c05b93c2b8978901081b55d7756c078b03cebdad82f4"
@@ -6460,6 +6598,7 @@ def stock_catalog():
                 "0053",
                 "0054",
                 "0055",
+                "0056",
             },
             "CATALOG_REVISION",
         )
@@ -6507,6 +6646,7 @@ def stock_catalog():
             "0053",
             "0054",
             "0055",
+            "0056",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -6554,7 +6694,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.ops_recovery_schema_profile()"
+            "platform.turn_vision_schema_profile()"
+            if revision == "0056"
+            else "platform.ops_recovery_schema_profile()"
             if revision == "0055"
             else "platform.support_access_schema_profile()"
             if revision == "0054"
