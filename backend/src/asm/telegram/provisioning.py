@@ -497,9 +497,9 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
         stage = "HOST_SOURCE_EXPANSION"
         expected = runner.source_catalog(root, "0056")
         if (
-            len(expected["functions"]) != runner.OPS_RECOVERY_FUNCTION_COUNT
+            len(expected["functions"]) != runner.TURN_VISION_FUNCTION_COUNT
             or len(expected["columns"]) != 128
-            or sum(map(len, expected["columns"].values())) != runner.OPS_RECOVERY_COLUMN_COUNT
+            or sum(map(len, expected["columns"].values())) != runner.TURN_VISION_COLUMN_COUNT
         ):
             raise ValueError
         return runner, expected
