@@ -4,13 +4,11 @@
 
 <a id="m11-current"></a>
 
-## CURRENT — M11.0 REVIEW · сквозная приёмка и Feature Freeze · 11.12.2026
+## CURRENT — M11.1A IN_PROGRESS · одна работа от фото до напоминания · 11.12.2026
 
-**Основание:** [M10 принята](tasks/M10_HANDOFF.md#m10-final) в synthetic LOCAL/TEST, [main после #96](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee), схема `0055`. [Отчёт C8](tasks/M10_3_ACCEPTANCE.md) и [итог C0](https://github.com/Elefesys/ai-service-manager/commit/fd47ffed990a08ddd5de936e6d9ca31370681733) входят в историю ветки плана. Причина первого падения `browser` на `booking-select` не установлена; повтор на том же SHA успешен.
-
-- **M11.0 REVIEW · C0.** [План и очередь](tasks/M11_HANDOFF.md#m11-current) · [IMPL-011 принят C0](decisions/IMPL-011-m11-integration-freeze.md). В [#97](https://github.com/Elefesys/ai-service-manager/pull/97) проверить исправление теста E03 и ограниченный допуск плана на 0055. Требуются независимое ревью, CI кандидата, сверка дерева слияния и отдельный CI фактического main.
-- **M11.1A TODO · C8.** Только после M11.0: [одна работа от фото до напоминания](tasks/M11_HANDOFF.md#m11-1a). Сохранить воспроизведение и независимые наблюдения. Далее M11.1B → M11.2 → M11.3 → M11.4 → M11.5.
-- **Результат M11:** [матрица A–J и дополнения](tasks/M11_HANDOFF.md#journeys) — NOT RUN. [Решение о Feature Freeze](tasks/M11_HANDOFF.md#m11-freeze) не принято. Live Telegram, настоящий TEST-магазин ЮKassa ([#81](https://github.com/Elefesys/ai-service-manager/issues/81)) и production MFA остаются отдельными проверками до соответствующего включения.
+- **M11.1A · C8.** [Единственное активное поручение, база и допустимые пути](tasks/M11_HANDOFF.md#m11-1a). Сохранить команду запуска и один путь A1 в ветке `c8/m11-1a-first-journey`. При разрыве вернуть первое наблюдаемое расхождение на исходной цепочке.
+- **M11.0 · INTEGRATED / VERIFIED.** [#97](https://github.com/Elefesys/ai-service-manager/pull/97) вошёл в [main `dafdd79`](https://github.com/Elefesys/ai-service-manager/commit/dafdd79f1c2891d846038f980928574ea4062be3). [CI кандидата](https://github.com/Elefesys/ai-service-manager/actions/runs/48660101124) и [push/main](https://github.com/Elefesys/ai-service-manager/actions/runs/48690088160) прошли 12/12. [Решение C0, независимая проверка и подтверждение дерева](tasks/M11_HANDOFF.md#m11-0). [IMPL-011 принят](decisions/IMPL-011-m11-integration-freeze.md).
+- [Матрица M11](tasks/M11_HANDOFF.md#journeys) пока не принята. Feature Freeze не объявлен. Следующие группы не выданы. Live Telegram, настоящий TEST-магазин ЮKassa ([#81](https://github.com/Elefesys/ai-service-manager/issues/81)) и production MFA остаются отдельными проверками.
 
 <a id="m10-current"></a>
 
