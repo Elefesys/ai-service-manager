@@ -466,7 +466,37 @@ M10_PLAN = PlanningSource(
         }
     ),
 )
-PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI, M9_PLAN, M10_PLAN)
+# Pin the M10 closeout, original plan and one E03 test repair. None of the
+# inherited evidence or the repaired fixture may change during plan review.
+M11_PLAN = PlanningSource(
+    prefix="M11_PLAN",
+    pr=97,
+    branch="c0/m11-pilot-plan-20261211",
+    base="5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee",
+    base_tree="1ecb3df140b117b83faa9a973e2fb3d6d2055b3d",
+    initial="cf675c5564b40dfab58af9cac22019d54ff840b0",
+    revision="0055",
+    review_paths=frozenset(
+        {
+            "AGENTS.md",
+            "README.md",
+            "docs/TASK_REGISTER.md",
+            "docs/tasks/M11_HANDOFF.md",
+            "docs/decisions/IMPL-011-m11-integration-freeze.md",
+            "scripts/m4_runtime_db.py",
+            "tests/test_m4_runtime_db_runner.py",
+        }
+    ),
+    inherited_paths=frozenset(
+        {
+            "docs/tasks/M10_HANDOFF.md",
+            "docs/tasks/M10_3_ACCEPTANCE.md",
+            "docs/decisions/IMPL-010-m10-pilot-consoles.md",
+            "tests/test_telegram_egress_postgres.py",
+        }
+    ),
+)
+PLANNING_SOURCES = (M6_PLAN, M7_PLAN, M8_PLAN, M8_REFUND_CI, M9_PLAN, M10_PLAN, M11_PLAN)
 
 # M7.1A handoff scope on the accepted M7.0 base. Historical lanes stay closed.
 M7_SCHEDULING_BASE = "ac30da7897cbf088cd8c9fb9262a52d67a278582"

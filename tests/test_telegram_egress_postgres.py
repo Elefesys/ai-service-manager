@@ -56,7 +56,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_auth_postgres import LOGIN, login
 from test_auth_postgres import auth as auth
-from test_m2_1_postgres import cleanup, delivery, due, expire, finish_text_turns, query, receive
+from test_m2_1_postgres import cleanup, delivery, expire, finish_text_turns, query, receive
 from test_m2_1_postgres import messaging as messaging
 from test_m2_2_storage_postgres import grant, image_bytes, plan
 from test_m2_2_storage_postgres import images as images
@@ -413,6 +413,31 @@ async def unknown_scenario(case, h, stage):
     )
 
 
+async def retry_interrupted_image(h, worker, job):
+    # The relay can take longer to restart than the turn's GROUP deadline.
+    # Respect both the persisted retry time and the order of the real queue.
+    (retry,) = await query(
+        h,
+        "SELECT m.turn_id, extract(epoch FROM j.available_at-clock_timestamp()) AS delay "
+        "FROM platform.messaging_jobs j JOIN app.conversation_turn_messages m "
+        "ON (j.workspace_id,j.file_id)=(m.workspace_id,m.file_id) "
+        "WHERE j.id=:id AND j.kind='FETCH_IMAGE' AND j.status='READY' AND j.attempt_count=1",
+        id=job["id"],
+    )
+    if retry["delay"] > 0:
+        await asyncio.sleep(float(retry["delay"]))
+    remaining = {"GROUP", "MEDIA", "TEST_CONSUME"}
+    claim = await h.kernel.claim_job(worker.worker_id)
+    while claim is not None and claim.kind == "PROCESS_TURN":
+        assert claim.turn_id == retry["turn_id"] and claim.step in remaining
+        remaining.remove(claim.step)
+        await worker.execute(claim)
+        claim = await h.kernel.claim_job(worker.worker_id)
+    assert claim is not None and claim.kind == "FETCH_IMAGE"
+    assert (claim.job_id, claim.file_id, claim.attempt_count) == (job["id"], job["file_id"], 2)
+    await worker.execute(claim)
+
+
 class TelegramEgressPostgresChecks:
     async def test_readonly_tls_mapping_and_auth_db_s3_survive_relay_failure(
         self, egress_case, telegram_case, images, auth, monkeypatch
@@ -569,8 +594,8 @@ class TelegramEgressPostgresChecks:
             assert replacement["relay_id"] != case.relay_id
             await assert_mapping()
             scenario(case, "normal")
-            await due(h)
-            assert await Worker(h.kernel, h.adapter, files=transfer, telegram=client).run_once()
+            retry_worker = Worker(h.kernel, h.adapter, files=transfer, telegram=client)
+            await retry_interrupted_image(h, retry_worker, job)
             ready = (await query(h, "SELECT * FROM app.file_objects WHERE id=:id", id=file_id))[0]
             content = image_bytes("JPEG")
             assert ready["message_id"] == message_id and ready["status"] == "READY"
