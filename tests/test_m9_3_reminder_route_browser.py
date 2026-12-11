@@ -147,7 +147,7 @@ async def test_m9_3_browser_task(scheduling_pg, auth, cause):
                 booked = await pick_delivered(h, scenario)
                 booked.task = await legacy_projection(h, auth, scenario, booked)
             finally:
-                await _migrate("upgrade", "0056")
+                await _migrate("upgrade", "0057")
         else:
             booked = await pick_delivered(h, scenario)
         await check_page(h, auth, scenario, booked, cause)

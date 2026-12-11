@@ -18,7 +18,7 @@ from asm.files.transfer import FetchTransfer
 from asm.foundation import create_worker
 from asm.messaging.worker import Worker
 from asm.telegram.database import TelegramIngress
-from generic_pg_schema import assert_current_schema, assert_schema
+from generic_pg_schema import assert_schema
 from m5_knowledge_search_fixtures import db as db
 from m5_knowledge_search_fixtures import publication
 from m5_knowledge_search_fixtures import search_pg as search_pg
@@ -36,6 +36,10 @@ from test_m5_intake_postgres import intake_pg as intake_pg
 from test_m5_intake_v7_integration_postgres import session
 from test_m5_portfolio_runtime_postgres import portfolio_runtime_pg as portfolio_runtime_pg
 from test_m5_vision_pixels import observation
+from test_m6_owner_decisions_postgres import approval_pg as approval_pg
+from test_m6_pricing_postgres import pricing_pg as pricing_pg
+from test_m6_service_assessments_postgres import assessment_pg as assessment_pg
+from test_m6_service_requests_postgres import service_request_pg as service_request_pg
 from test_m7_scheduling_intents_postgres import PROFILE
 from test_tenancy_postgres import BA, A
 
@@ -172,6 +176,7 @@ async def analyses(h, cid):
 
 
 @pytest.mark.parametrize("v9", [False, True], ids=["telegram-v7", "telegram-v9"])
+@pytest.mark.usefixtures("approval_pg")
 async def test_current_photo_and_published_knowledge_are_ready_before_first_model(flow, v9):
     h, cid, wire, _, _, ingress, _, _ = flow
     _, _, embeddings = await publication(h, [KNOWLEDGE])
@@ -387,13 +392,14 @@ async def test_upgrade_populated_0055_preserves_reference_and_owner_analysis(flo
         await analyse(h, cid, behavior=wire.vision)
         before = await analyses(h, cid)
         assert len(before) == 1 and before[0]["applied_at"] is not None
-    finally:
         await _migrate("upgrade", "0056")
-    assert await analyses(h, cid) == before
-    async with h.migrator.connect() as c:
-        await assert_current_schema(c)
-    assert await scalar(
-        h,
-        "SELECT turn_claim_hash IS NULL FROM platform.vision_analyses WHERE id=:id",
-        id=before[0]["id"],
-    )
+        assert await analyses(h, cid) == before
+        async with h.migrator.connect() as c:
+            await assert_schema(c, "0056", "turn_vision_schema_profile")
+        assert await scalar(
+            h,
+            "SELECT turn_claim_hash IS NULL FROM platform.vision_analyses WHERE id=:id",
+            id=before[0]["id"],
+        )
+    finally:
+        await _migrate("upgrade", "0057")

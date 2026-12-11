@@ -40,10 +40,10 @@ async def scheduling_pg(approval_pg):
             revision = (
                 await connection.execute(text("SELECT version_num FROM platform.alembic_version"))
             ).scalar_one()
-        if revision != "0056":
+        if revision != "0057":
             from test_m2_1_schema_postgres import _migrate
 
-            await _migrate("upgrade", "0056")
+            await _migrate("upgrade", "0057")
         async with approval_pg.migrator.begin() as connection:
             await connection.execute(
                 text(

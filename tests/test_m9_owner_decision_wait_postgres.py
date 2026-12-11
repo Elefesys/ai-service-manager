@@ -746,7 +746,7 @@ async def test_upgrade_preserves_existing_approvals_without_enrolling_old_waits(
         )
         before = await effects(h)
     finally:
-        await _migrate("upgrade", "0056")
+        await _migrate("upgrade", "0057")
     a = await read_card(auth, flower)
     b = await read_card(auth, bird)
     (mark,) = a["wait_reminders"]
@@ -827,7 +827,7 @@ async def prepare_revoked_upgrade(h, auth, adapter, *, first_mark=False):
             assert legacy["first_reminded_at"] is None
         before = await effects(h)
     finally:
-        await _migrate("upgrade", "0056")
+        await _migrate("upgrade", "0057")
     assert (
         await scalar(h, "SELECT to_jsonb(e) FROM app.escalations e WHERE id=:id", id=escalation)
         == legacy
@@ -875,7 +875,7 @@ async def prepare_answered_upgrade(h, auth, adapter, decision_body=CONFIRM):
         assert separate["can_resolve"] and separate["can_cancel"]
         before = await effects(h)
     finally:
-        await _migrate("upgrade", "0056")
+        await _migrate("upgrade", "0057")
     assert await read_legacy_escalation(h, legacy["id"]) == legacy
     assert await effects(h) == before and not adapter.calls
     return token, decided, bird, legacy, separate
@@ -1019,7 +1019,7 @@ async def test_upgrade_preserves_both_marks_after_m3_expires_first(approval_pg, 
         assert pending["can_resolve"] and pending["expires_at"] == flower["expires_at"]
         assert pending["decision"] is None and not pending["wait_reminders"]
     finally:
-        await _migrate("upgrade", "0056")
+        await _migrate("upgrade", "0057")
     upgraded = await read_card(auth, flower)
     await replay_m3_after_restart(adapter, claim)
     restored = await read_card(auth, flower)

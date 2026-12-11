@@ -82,7 +82,7 @@ async def test_m10_populated_0050_upgrade_retains_owner_task_expiry(scheduling_p
         ]
         assert (await owner_get(auth, TASKS + EXPIRY))["items"] == expanded
     finally:
-        await _migrate("upgrade", "0056")
+        await _migrate("upgrade", "0057")
 
     await h.runtime.check()
     assert (await owner_get(auth, TASKS + EXPIRY))["items"] == expanded
