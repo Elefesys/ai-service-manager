@@ -443,8 +443,8 @@ class CommittedNativePolicy:
     current: NativePolicyCurrent | None
 
 
-def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[str, Any]]:
-    """Actual clean approved Git bytes, then four source-derived component proofs.
+def _native_host_manifest(approval: NativeHostApproval) -> tuple[Path, ModuleType]:
+    """Verify clean approved Git bytes and all four component digests.
 
     This host-only path intentionally refuses the runtime image (no Git/Console).
     An approval is a C0/operator input, not a trusted=true bypass or automatic
@@ -494,7 +494,15 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             ).hexdigest()
             if digest != approval.components[role]:
                 raise ValueError
-        stage = "HOST_SOURCE_EXPANSION"
+        return root, runner
+    except Exception as error:
+        schema_failure(stage, error)
+        raise ProvisioningError("POLICY_PREREQUISITE_FAILED") from None
+
+
+def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[str, Any]]:
+    root, runner = _native_host_manifest(approval)
+    try:
         expected = runner.source_catalog(root, "0058")
         if (
             len(expected["functions"]) != runner.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT
@@ -505,7 +513,7 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             raise ValueError
         return runner, expected
     except Exception as error:
-        schema_failure(stage, error)
+        schema_failure("HOST_SOURCE_EXPANSION", error)
         raise ProvisioningError("POLICY_PREREQUISITE_FAILED") from None
 
 
@@ -767,8 +775,9 @@ async def commit_native_context_policy(
                     connection, request
                 )  # actual scoped binding, no CAS/replay gate
                 await native_policy_request_source(connection, request, approval)
-                # A cancelled/slow source check is read-only and cannot reach RPC.
-                await asyncio.to_thread(native_host_source, approval)
+                # The catalogue above belongs to the approved tree. Recheck
+                # the live source and component digests under the transaction.
+                await asyncio.to_thread(_native_host_manifest, approval)
                 raw = (
                     await connection.execute(
                         text(
