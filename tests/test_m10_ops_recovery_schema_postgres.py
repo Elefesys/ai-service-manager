@@ -36,7 +36,9 @@ async def preserved_fingerprints(connection):
                   SELECT count(*), encode(sha256(convert_to(coalesce(
                     string_agg(saved, E'\n' ORDER BY saved),''), 'UTF8')), 'hex')
                   FROM (
-                    SELECT (to_jsonb(t) - 'dispatch_started_at')::text AS saved FROM {table} t
+                    SELECT (CASE WHEN data->'accepted_quote_claim_hash' = 'null'::jsonb
+                      THEN data - 'accepted_quote_claim_hash' ELSE data END)::text AS saved
+                    FROM (SELECT to_jsonb(t) - 'dispatch_started_at' AS data FROM {table} t) projection
                   ) rows
                 """)
             )
