@@ -484,7 +484,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     holds = catalog.source_catalog(catalog.ROOT, "0033")
     appointments = catalog.source_catalog(catalog.ROOT, "0034")
     obligation = catalog.source_catalog(catalog.ROOT, "0038")
-    current = catalog.source_catalog(catalog.ROOT, "0057")
+    current = catalog.source_catalog(catalog.ROOT, "0058")
     assert (len(request["functions"]), len(request["columns"])) == (331, 75)
     assert (len(intake["functions"]), len(intake["columns"])) == (318, 73)
     assert (len(v7_repair["functions"]), len(v7_repair["columns"])) == (321, 73)
@@ -507,7 +507,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         416,
         430,
         434,
-        catalog.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT,
+        catalog.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT,
     )
     assert (
         len(old["columns"]),
@@ -583,10 +583,10 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         "tables": 101,
         "result": "PASS",
     }
-    body = current["functions"]["platform.telegram_service_request_schema_profile()"]["body"]
+    body = current["functions"]["platform.accepted_quote_turn_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
-        "other_functions": catalog.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT - 1,
+        "other_functions": catalog.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT - 1,
         "tables": 128,
         "result": "PASS",
     }

@@ -464,7 +464,7 @@ async def verify_service_request(h, owner, run, model, wire, totals):
 
 async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, monkeypatch):
     h = scheduling_pg
-    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0057"
+    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0058"
     embeds = ControlledEmbeddings()
     wire = Wire()
     shop = ReconciliationWire()

@@ -77,7 +77,7 @@ async def test_0055_preserves_live_u5_grant_and_prior_state(support):
                 async with support.migrator.connect() as connection:
                     await assert_schema(connection, "0055", "ops_recovery_schema_profile")
             finally:
-                await _migrate("upgrade", "0057")
+                await _migrate("upgrade", "0058")
         await support.runtime.engine.dispose()
         await support.runtime.check()
 
