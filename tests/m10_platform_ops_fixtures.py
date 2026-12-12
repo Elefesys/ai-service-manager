@@ -328,7 +328,7 @@ async def cleanup(migrator, pilot, operators=()):
 async def prepared_pilot(db, pilot):
     runtime, migrator = db
     async with migrator.begin() as connection:
-        await seed_owner(connection, pilot, "0056")
+        await seed_owner(connection, pilot, "0057")
         oldest, oldest_inbox = await seed_queues(connection, pilot)
     operators = []
     try:

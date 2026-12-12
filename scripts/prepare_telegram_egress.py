@@ -2123,6 +2123,7 @@ SCHEMA_TABLES["0055"] = SCHEMA_TABLES["0054"] | {
 }
 
 SCHEMA_TABLES["0056"] = SCHEMA_TABLES["0055"]
+SCHEMA_TABLES["0057"] = SCHEMA_TABLES["0056"]
 
 
 def native_source_profile():
@@ -2130,10 +2131,10 @@ def native_source_profile():
     from scripts import native_context_db_catalog as runner
 
     require(runner.ROOT == ROOT, "NATIVE_PROFILE_SOURCE_MISMATCH")
-    profile = runner.source_catalog(ROOT, "0056")
-    schema_inventory("0056", profile["columns"])
+    profile = runner.source_catalog(ROOT, "0057")
+    schema_inventory("0057", profile["columns"])
     require(
-        len(profile["functions"]) == runner.TURN_VISION_FUNCTION_COUNT
+        len(profile["functions"]) == runner.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT
         and sum(map(len, profile["columns"].values())) == runner.TURN_VISION_COLUMN_COUNT,
         "NATIVE_PROFILE_INVENTORY",
     )
@@ -2162,7 +2163,7 @@ def native_host_profile(accepted_sha, accepted_tree):
         material = {
             "role": role,
             "source_tree": tree,
-            "schema_revision": "0056",
+            "schema_revision": "0057",
             "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
             "files": {name: entries[name] for name in paths},
         }

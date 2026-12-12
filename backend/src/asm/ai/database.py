@@ -337,7 +337,7 @@ class AIDatabase:
             if isinstance(result, SchedulingIntentResult):
                 return await self._commit_scheduling_intent(claim, run, result, telegram)
             if isinstance(result, ServiceIntentResult):
-                return await self._commit_service_intents(claim, run, result)
+                return await self._commit_service_intents(claim, run, result, telegram)
             return self.receipt(
                 run.config,
                 await self._command(
@@ -399,25 +399,49 @@ class AIDatabase:
             return receipt
 
     async def _commit_service_intents(
-        self, claim: JobClaim, run: AnyPreparedRun, result: ServiceIntentResult
-    ) -> ServiceIntentRuntimeReceipt:
+        self,
+        claim: JobClaim,
+        run: AnyPreparedRun,
+        result: ServiceIntentResult,
+        telegram: "TelegramClient | None",
+    ) -> ServiceIntentRuntimeReceipt | RuntimeStop:
         from asm.service_requests.agent import finish_service_intents
 
-        async with self.messaging.admit_job(claim.job_id, claim.claim_token) as unit:
-            raw = await unit.ai_runtime(
-                "COMMIT",
-                {"run_id": str(run.run_id), "result": result.model_dump(mode="json")},
-                delivery=self.delivery,
-            )
+        candidate = result.model_dump(mode="json")
+        while True:
+            probe = None
+            if telegram is not None and isinstance(run.config, SchedulingIntentGatewayConfig):
+                async with asyncio.timeout((run.deadline - datetime.now(UTC)).total_seconds()):
+                    probe = await self.messaging.ai_reply_probe(claim, run.run_id)
+                    if probe is not None:
+                        observation = await telegram.observe(
+                            probe.bot_identity, probe.external_connection_id, probe.owner_user_id
+                        )
 
-            async def continue_intents(stage: str, payload: dict[str, object]) -> object:
-                return await unit.continue_service_intents(run.run_id, stage, payload)
+            async with self.messaging.admit_job(claim.job_id, claim.claim_token) as unit:
+                if probe is None:
+                    raw = await unit.ai_runtime(
+                        "COMMIT",
+                        {"run_id": str(run.run_id), "result": candidate},
+                        delivery=self.delivery,
+                    )
+                else:
+                    raw = await unit.commit_telegram_service_request(
+                        run.run_id, probe, observation, candidate
+                    )
+                    if raw == {"code": "RIGHTS_REFRESH_REQUIRED"}:
+                        continue
+                    if raw == {"code": "RIGHTS_REJECTED"}:
+                        return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
 
-            effects = await finish_service_intents(continue_intents)
-            receipt = decoded(ServiceIntentRuntimeReceipt, raw | {"service_intents": effects})
-            await self.messaging.checkpoint("service_intents_before_commit")
-        await self.messaging.checkpoint("service_intents_after_commit")
-        return receipt
+                async def continue_intents(stage: str, payload: dict[str, object]) -> object:
+                    return await unit.continue_service_intents(run.run_id, stage, payload)
+
+                effects = await finish_service_intents(continue_intents)
+                receipt = decoded(ServiceIntentRuntimeReceipt, raw | {"service_intents": effects})
+                await self.messaging.checkpoint("service_intents_before_commit")
+            await self.messaging.checkpoint("service_intents_after_commit")
+            return receipt
 
     async def execute(
         self,
@@ -559,6 +583,12 @@ class AIDatabase:
         if isinstance(outcome.candidate, SchedulingIntentResult) and telegram is not None:
             return await self.commit(claim, run, outcome.candidate, telegram=telegram)
         try:
+            if (
+                isinstance(outcome.candidate, ServiceIntentResult)
+                and isinstance(config, SchedulingIntentGatewayConfig)
+                and telegram is not None
+            ):
+                return await self.commit(claim, run, outcome.candidate, telegram=telegram)
             return await self.commit(claim, run, outcome.candidate)
         except MessagingError as intent_error:
             if intent_error.code != Code.AI_INTENT_AMBIGUOUS or not isinstance(

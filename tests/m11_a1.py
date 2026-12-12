@@ -43,9 +43,10 @@ from test_m4_agent import config
 from test_m4_reply_rights_postgres import telegram
 from test_m5_intake_v7_integration_postgres import session
 from test_m5_vision_pixels import body, observation, source
-from test_m6_agent_intents_postgres import IntentModel
+from test_m6_agent_intents_postgres import FLOWER, IntentModel
 from test_m6_owner_decisions_postgres import owner_get, owner_post
 from test_m6_pricing_postgres import sign_in
+from test_m6_quote_delivery_postgres import delivery
 from test_m7_scheduling_intents_postgres import PROFILE
 from test_m9_appointment_reminder_postgres import ZONE, TelegramWire, enable_policy
 from test_m9_appointment_reminder_postgres import approval_pg as approval_pg
@@ -244,30 +245,34 @@ async def runtime(h, cid, tg, embeddings, files, checkout, control, vision, stac
         max_cost=Decimal(10),
         config=cfg,
     )
-    model = A1Model(cfg.route)
-    configured = create_worker(
-        h.kernel,
-        h.adapter,
-        environment="TEST",
-        intake_settings=settings,
-        ai_telegram=tg,
-        ai_embeddings=embeddings.client,
-        model=lambda: model,
-        portfolio_storage=h.store,
-        ai_vision=vision,
-    )
-    stack.push_async_callback(configured.ai.database.turn_vision.close)
-    h.intake_workers.append(configured)
-    return Worker(
-        h.kernel,
-        h.adapter,
-        files=files,
-        telegram=tg,
-        ai=configured.ai,
-        portfolio_delivery=configured.portfolio_delivery,
-        checkout=checkout,
-        fiscal_receipts=True,
-    ), model
+
+    def start():
+        model = A1Model(cfg.route)
+        configured = create_worker(
+            h.kernel,
+            h.adapter,
+            environment="TEST",
+            intake_settings=settings,
+            ai_telegram=tg,
+            ai_embeddings=embeddings.client,
+            model=lambda: model,
+            portfolio_storage=h.store,
+            ai_vision=vision,
+        )
+        stack.push_async_callback(configured.ai.database.turn_vision.close)
+        h.intake_workers.append(configured)
+        return Worker(
+            h.kernel,
+            h.adapter,
+            files=files,
+            telegram=tg,
+            ai=configured.ai,
+            portfolio_delivery=configured.portfolio_delivery,
+            checkout=checkout,
+            fiscal_receipts=True,
+        ), model
+
+    return start
 
 
 async def drain(h, worker):
@@ -361,9 +366,97 @@ async def verify_analysis(h, wire, view, pin):
     assert public["result"] == observation()
 
 
+async def verify_service_request(h, owner, run, model, wire, totals):
+    assert run["result"] == "no_reply" and model.answer.reason == "REQUEST_PREPARATION"
+    [effect] = await query(
+        h,
+        """SELECT request_id,request_revision,source_message_id,quote_id,approval_id,phase
+        FROM platform.service_request_agent_intents WHERE (workspace_id,run_id)=(:w,:run)""",
+        w=A,
+        run=run["id"],
+    )
+    assert effect["phase"] == "DONE" and effect["approval_id"] is None
+    request_id = str(effect["request_id"])
+    pin = run["media_pin"]
+    [intent] = model.answer.intents
+    assert str(effect["source_message_id"]) == intent.source.message_id == pin["message_id"]
+    endpoint = (
+        f"/api/v1/workspaces/{A}/businesses/{BA}/intake"
+        f"/conversations/{pin['conversation_id']}/service-requests"
+    )
+    [card] = (await owner_get(owner, endpoint + "/cards"))["items"]
+    detail = await owner_get(owner, f"{endpoint}?request_id={request_id}")
+    identity = {
+        "workspace_id": str(A),
+        "business_id": str(BA),
+        "client_id": pin["client_id"],
+        "conversation_id": pin["conversation_id"],
+        "request_id": request_id,
+        "revision": str(effect["request_revision"]),
+    }
+    assert {key: detail[key] for key in identity} == identity
+    assert card["request_id"] == request_id and card["revision"] == detail["revision"]
+    assert card["intent_source"] == detail["intent_source"] == intent.source.model_dump(mode="json")
+    assert {fact["field"]: fact["value"] for fact in detail["facts"]} == FLOWER
+    for fact in detail["facts"]:
+        assert fact["status"] == "client-stated" and not fact["conflict"]
+        assert fact["source"]["message_id"] == pin["message_id"]
+        assert fact["source"]["source_version"] == intent.source.source_version
+
+    quote_view = await owner_get(owner, f"{endpoint}/{request_id}/quote")
+    quote = quote_view["quote"]
+    assert quote["quote_id"] == str(effect["quote_id"])
+    material = quote["material"]
+    assert (
+        material["request_id"] == request_id and material["request_revision"] == detail["revision"]
+    )
+    assert (material["amount_minor"], material["occupied_minutes"]) == (400_000, 65)
+    assert material["deposit"] == {"mode": "FIXED_DEPOSIT", "amount_minor": 50_000, "percent": None}
+    assert quote_view["status"] == "SENT"
+    [sent] = wire.sent
+    dispatch = await delivery(h, quote)
+    assert dispatch["status"] == "SENT" and dispatch["job_status"] == "SUCCEEDED"
+    assert dispatch["message_id"] and dispatch["outbox_id"] and dispatch["send_job_id"]
+    assert sent["text"] == dispatch["text"] == quote["text"]
+    assert all(
+        totals[key] == 1
+        for key in ("service_requests", "service_assessments", "price_calculations", "quotes")
+    )
+    assert all(
+        totals[key] == 0
+        for key in (
+            "service_orders",
+            "service_sessions",
+            "reservation_holds",
+            "payment_obligations",
+            "payment_checkout_attempts",
+            "payment_movements",
+            "appointments",
+            "appointment_reminders",
+            "fiscal_receipt_obligations",
+        )
+    )
+    log(
+        "owner_request",
+        **identity,
+        run_id=run["id"],
+        source=detail["intent_source"],
+        fact_fields=sorted(FLOWER),
+        file_id=pin["file_id"],
+        analysis_id=pin["analysis_id"],
+        assessment_id=material["assessment_id"],
+        price_calculation_id=material["price_calculation_id"],
+        quote_id=quote["quote_id"],
+        outbox_id=dispatch["outbox_id"],
+        send_job_id=dispatch["send_job_id"],
+        delivery=dispatch["status"],
+    )
+    return endpoint, detail
+
+
 async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, monkeypatch):
     h = scheduling_pg
-    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0056"
+    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0057"
     embeds = ControlledEmbeddings()
     wire = Wire()
     shop = ProviderWire()
@@ -420,9 +513,8 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
         cid = await scalar(h, "SELECT id FROM app.conversations WHERE workspace_id=:w", w=A)
         accepted = await resume(owner, token, cid)
         control = os.getenv("ASM_M11_A1_V7_CONTROL") == "1"
-        worker, model = await runtime(
-            h, cid, tg, embeds, files, payment.checkout, control, vision, stack
-        )
+        start = await runtime(h, cid, tg, embeds, files, payment.checkout, control, vision, stack)
+        worker, model = start()
         value = raw(100002, 502, photo=PHOTO, value=TEXT)
         value["business_message"]["photo"][0].update(width=64, height=96)
         await send(value)
@@ -521,3 +613,35 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
         assert analysis["source_sha256"] == pin["source_sha256"]
         assert analysis["derivative_sha256"] == wire.derivative
         assert generation["status"] == "SUCCEEDED"
+        if not control:
+            endpoint, detail = await verify_service_request(
+                h, owner, run, model, wire, counts_at_stop
+            )
+            transport = list(wire.calls)
+            shop_requests = len(shop.requests)
+            await send(value)
+            assert await drain(h, worker) == jobs
+            restarted, new_model = start()
+            assert await drain(h, restarted) == jobs
+            assert await counts(h) == counts_at_stop
+            assert wire.calls == transport and wire.vision_calls == 1 and len(wire.sent) == 1
+            assert (
+                len(model.requests) == 1
+                and not new_model.requests
+                and len(shop.requests) == shop_requests
+            )
+            assert await owner_get(owner, f"{endpoint}?request_id={detail['request_id']}") == detail
+            assert (await owner_get(owner, endpoint + "/cards"))["items"][0]["revision"] == detail[
+                "revision"
+            ]
+            log(
+                "restart_replay",
+                request_id=detail["request_id"],
+                revision=detail["revision"],
+                vision=wire.vision_calls,
+                model=len(model.requests),
+                quote_deliveries=len(wire.sent),
+                added_jobs=0,
+                added_quotes=0,
+                added_messages=0,
+            )

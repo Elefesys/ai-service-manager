@@ -1128,5 +1128,5 @@ async def test_upgrade_with_existing_checkout_is_disabled_until_explicit_policy(
             assert str(planned["hold_id"]) == case.hold.hold_id
             report("0048-to-0049", case, planned, default_warnings=0)
     finally:
-        await _migrate("upgrade", "0056")
-        h.schema_revision = "0056"
+        await _migrate("upgrade", "0057")
+        h.schema_revision = "0057"

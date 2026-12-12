@@ -230,6 +230,26 @@ class WorkerUnitOfWork:
             {"run": run, "stage": stage, "payload": json.dumps(payload, allow_nan=False)},
         )
 
+    async def commit_telegram_service_request(
+        self,
+        run: UUID,
+        probe: "TelegramProbe",
+        observation: dict[str, object],
+        result: dict[str, object],
+    ) -> Any:
+        require_uuid(run)
+        payload = {
+            "run_id": str(run),
+            "generation": probe.generation,
+            "version": probe.observation_version,
+            "observation": observation,
+            "result": result,
+        }
+        return await self._execute(
+            "SELECT platform.ai_delivery_command(:job,:token,'TELEGRAM_PREPARE_SERVICE_REQUEST',CAST(:payload AS jsonb))",
+            {"payload": json.dumps(payload, allow_nan=False)},
+        )
+
     async def scheduling_intent(self, run: UUID, stage: str, payload: dict[str, object]) -> Any:
         require_uuid(run)
         return await self._execute(

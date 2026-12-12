@@ -309,7 +309,7 @@ async def test_0054_refuses_downgrade_with_support_access_history(support, with_
     """)
     async with support.migrator.connect() as connection:
         before = (await connection.execute(history)).mappings().one()
-    assert before["version_num"] == "0056"
+    assert before["version_num"] == "0057"
     if with_grant:
         saved = before["grants"][0]
         assert len(before["grants"]) == 1 and saved["id"] == grant["id"]
@@ -385,7 +385,7 @@ async def test_upgrade_populated_0053_preserves_sessions_requests_and_u4(support
                     )
                 ).scalar_one()
         finally:
-            await _migrate("upgrade", "0056")
+            await _migrate("upgrade", "0057")
 
         await support.runtime.check()
         async with support.migrator.connect() as connection:
@@ -408,6 +408,6 @@ async def test_upgrade_populated_0053_preserves_sessions_requests_and_u4(support
         assert after_job | {"occurred_at": before_job["occurred_at"]} == before_job
         assert await snapshot(support) == before
         print(
-            "U5 empty history 0056 → 0053 → 0056: both tables empty, sessions, role, requests and U4 facts retained",
+            "U5 empty history 0057 → 0053 → 0057: both tables empty, sessions, role, requests and U4 facts retained",
             flush=True,
         )

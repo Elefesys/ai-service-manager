@@ -223,7 +223,7 @@ async def test_m9_3_upgrade_legacy_route(scheduling_pg, auth):
             booked = await pick_delivered(h, scenario)
             task = await legacy_projection(h, auth, scenario, booked)
         finally:
-            await _migrate("upgrade", "0056")
+            await _migrate("upgrade", "0057")
         async with reach_due(h, booked.goal, at=booked.goal["expires_at"], ready=False):
             assert (await owner_get(auth, TASKS))["items"] == []
         async with reach_due(h, booked.goal, ready=False):
@@ -255,7 +255,7 @@ async def test_m9_3_route_boundaries(scheduling_pg, auth, case):
                 )
                 report("0049-before", conversation=chat.conversation, lists=0, calendar_commands=0)
             finally:
-                await _migrate("upgrade", "0056")
+                await _migrate("upgrade", "0057")
         elif case == "rights-before-pick":
             _, _, listing = await chat.say(LIST_REQUEST)
             from test_m7_scheduling_intents_postgres import offered
