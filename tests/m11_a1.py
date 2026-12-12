@@ -5,8 +5,10 @@ import base64
 import hashlib
 import json
 import os
+import re
+from collections import Counter
 from contextlib import AsyncExitStack, aclosing
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -14,12 +16,14 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from asm.ai.contracts import (
+    AdapterResponse,
     IntakeGatewayConfig,
     SchedulingIntentGatewayConfig,
     validate_conversation_result,
 )
 from asm.ai.runtime_settings import IntakeRuntimeSettings
 from asm.ai.vision import VisionClient, pixels
+from asm.client_payments.reconciliation import PaymentReconciliation
 from asm.files.provider import ChannelImageProvider
 from asm.files.transfer import FetchTransfer
 from asm.files.validation import decode_image
@@ -34,8 +38,22 @@ from m5_knowledge_search_fixtures import (
 )
 from m7_scheduling_fixtures import POLICY
 from m8_fiscal_fixtures import seed_fiscal_profile
-from m8_payment_checkout_fixtures import ProviderWire, checkout_worker
+from m8_payment_checkout_fixtures import SHOP, checkout_worker
 from m8_payment_obligation_fixtures import fixed_price, terms
+from m11_a1_fixtures import (
+    counts,
+    drain,
+    log,
+    owner_chromium,
+    paid_visit,
+    reminder_clock,
+    reply,
+    scheduling_action,
+    verified_payment,
+    verify_agreement,
+    verify_checkout,
+)
+from m11_a1_fixtures import seeded as seeded
 from test_m2_1_postgres import query
 from test_m3_1_native_context_postgres import reconcile_body, scalar
 from test_m3_1_provenance_postgres import raw
@@ -47,8 +65,9 @@ from test_m6_agent_intents_postgres import FLOWER, IntentModel
 from test_m6_owner_decisions_postgres import owner_get, owner_post
 from test_m6_pricing_postgres import sign_in
 from test_m6_quote_delivery_postgres import delivery
-from test_m7_scheduling_intents_postgres import PROFILE
-from test_m9_appointment_reminder_postgres import ZONE, TelegramWire, enable_policy
+from test_m7_scheduling_intents_postgres import PROFILE, SchedulingFake
+from test_m8_payment_reconciliation_postgres import ReconciliationWire, inbox, notify
+from test_m9_appointment_reminder_postgres import ZONE, TelegramWire, enable_policy, reminder
 from test_m9_appointment_reminder_postgres import approval_pg as approval_pg
 from test_m9_appointment_reminder_postgres import assessment_pg as assessment_pg
 from test_m9_appointment_reminder_postgres import auth as auth
@@ -58,7 +77,6 @@ from test_m9_appointment_reminder_postgres import portfolio_runtime_pg as portfo
 from test_m9_appointment_reminder_postgres import pricing_pg as pricing_pg
 from test_m9_appointment_reminder_postgres import scheduling_pg as scheduling_pg
 from test_m9_appointment_reminder_postgres import search_pg as search_pg
-from test_m9_appointment_reminder_postgres import seeded as seeded
 from test_m9_appointment_reminder_postgres import service_request_pg as service_request_pg
 from test_tenancy_postgres import BA, A
 
@@ -67,48 +85,50 @@ pytestmark = pytest.mark.integration
 PHOTO = "a1-photo"
 TEXT = "Хочу тату: flower forearm 20 mm linework. Прикладываю референс."
 KNOWLEDGE = "A1KB При записи на консультацию по татуировке можно приложить фото к описанию."
-TABLES = (
-    "app.clients",
-    "app.conversations",
-    "app.messages",
-    "app.file_objects",
-    "platform.vision_analyses",
-    "platform.ai_runs",
-    "app.service_requests",
-    "app.service_assessments",
-    "app.price_calculations",
-    "app.quotes",
-    "app.service_orders",
-    "app.service_sessions",
-    "app.reservation_holds",
-    "app.payment_obligations",
-    "app.payment_checkout_attempts",
-    "app.payment_movements",
-    "app.appointments",
-    "platform.appointment_reminders",
-    "platform.fiscal_receipt_obligations",
-)
-
-
-def log(event, **fields):
-    print(
-        "M11.1A",
-        json.dumps({"event": event, **fields}, default=str, ensure_ascii=False),
-        flush=True,
-    )
-
-
-async def counts(h):
-    projections = ",".join(
-        f"(SELECT count(*) FROM {t} WHERE workspace_id=:w) AS {t.split('.')[1]}" for t in TABLES
-    )
-    return dict((await query(h, "SELECT " + projections, w=A))[0])
+LIST_REQUEST = "На завтра после обеда"
 
 
 class A1Model(IntentModel):
     """Record the actual model boundary, including schema validation of the test answer."""
 
+    def __init__(self, route):
+        super().__init__(route)
+        self.scheduling = SchedulingFake(route)
+
     async def complete(self, request):
+        if isinstance(request.config, SchedulingIntentGatewayConfig):
+            intake = next(
+                value
+                for message in request.request.messages
+                if message.role == "context"
+                if (value := json.loads(message.text)).get("revision") == "conversation_intake_v1"
+            )
+            latest = intake["sources"][-1]["text"]
+            if latest == LIST_REQUEST or latest.startswith("Выбираю S-"):
+                answer = await self.scheduling.complete(request)
+                result = json.loads(answer.output_json)
+                log("scheduling_model", input=latest, intent=result["scheduling"])
+            elif latest.startswith("Принимаю Q-"):
+                result = {
+                    "kind": "no_reply",
+                    "text": None,
+                    "reason": "AGREEMENT_HANDLED",
+                    "intake": {
+                        "service_id": None,
+                        "category": "FAQ_ONLY",
+                        "switch_request": False,
+                        "facts": [],
+                    },
+                }
+                answer = AdapterResponse(kind="OUTPUT", output_json=json.dumps(result))
+            else:
+                return await self.prepare_request(request)
+            self.requests.append(request)
+            self.answer = validate_conversation_result(request.config, result)
+            return answer
+        return await self.prepare_request(request)
+
+    async def prepare_request(self, request):
         answer = await super().complete(request)
         self.answer = validate_conversation_result(request.config, json.loads(answer.output_json))
         return answer
@@ -220,7 +240,7 @@ async def resume(owner, token, cid):
     return result["result"]
 
 
-async def runtime(h, cid, tg, embeddings, files, checkout, control, vision, stack):
+async def runtime(h, cid, tg, embeddings, files, checkout, control, vision, stack, reconciliation):
     # Only the EVAL_ONLY connection is configured here, once the subject IDs exist.
     profile = "SYNTHETIC_INTAKE_V1" if control else PROFILE
     admission = await session(h, cid, profile=profile)
@@ -232,7 +252,13 @@ async def runtime(h, cid, tg, embeddings, files, checkout, control, vision, stac
             "schema_revision": "conversation_result_v3" if control else "conversation_result_v5",
         }
     )
-    log("runtime", profile=profile, prompt=cfg.prompt_revision, schema=cfg.schema_revision)
+    log(
+        "runtime",
+        profile=profile,
+        prompt=cfg.prompt_revision,
+        schema=cfg.schema_revision,
+        session=admission["session_id"],
+    )
     settings = IntakeRuntimeSettings(
         session_id=UUID(admission["session_id"]),
         workspace_id=A,
@@ -269,30 +295,11 @@ async def runtime(h, cid, tg, embeddings, files, checkout, control, vision, stac
             ai=configured.ai,
             portfolio_delivery=configured.portfolio_delivery,
             checkout=checkout,
+            reconciliation=reconciliation,
             fiscal_receipts=True,
         ), model
 
     return start
-
-
-async def drain(h, worker):
-    # Let PostgreSQL's real debounce deadline elapse. No forced claims or clock changes.
-    async with asyncio.timeout(20):
-        while True:
-            worked = await worker.run_once()
-            if worker.ai is not None:
-                worked = await worker.run_once(ai_only=True) or worked
-            if worked:
-                continue
-            jobs = await query(
-                h,
-                """SELECT id,kind,step,status,attempt_count,error_code,turn_outcome
-                FROM platform.messaging_jobs WHERE workspace_id=:w ORDER BY created_at""",
-                w=A,
-            )
-            if jobs and all(j["status"] in ("SUCCEEDED", "DEAD") for j in jobs):
-                return jobs
-            await asyncio.sleep(0.1)
 
 
 def check_context(model, run, published, control):
@@ -425,6 +432,7 @@ async def verify_service_request(h, owner, run, model, wire, totals):
     assert all(
         totals[key] == 0
         for key in (
+            "quote_acceptances",
             "service_orders",
             "service_sessions",
             "reservation_holds",
@@ -451,7 +459,7 @@ async def verify_service_request(h, owner, run, model, wire, totals):
         send_job_id=dispatch["send_job_id"],
         delivery=dispatch["status"],
     )
-    return endpoint, detail
+    return endpoint, detail, quote
 
 
 async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, monkeypatch):
@@ -459,7 +467,7 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
     assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0057"
     embeds = ControlledEmbeddings()
     wire = Wire()
-    shop = ProviderWire()
+    shop = ReconciliationWire()
     tg = telegram(wire.request)
     monkeypatch.setenv("ASM_TELEGRAM_ENABLED", "true")
     monkeypatch.setenv("ASM_TELEGRAM_EXPECTED_BOT_ID", tg.settings.bot_id)
@@ -489,6 +497,7 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
         published = await prepare(h, embeds)
         payment, adapter = await checkout_worker(h, shop, telegram_client=tg)
         await stack.enter_async_context(aclosing(adapter))
+        reconciliation = PaymentReconciliation(h.kernel, adapter, {SHOP.scope: SHOP})
         files = FetchTransfer(h.files, h.kernel, ChannelImageProvider(h.provider, tg), h.store)
         stack.push_async_callback(files.close)
         bare = Worker(h.kernel, h.adapter, telegram=tg, files=files)
@@ -513,7 +522,9 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
         cid = await scalar(h, "SELECT id FROM app.conversations WHERE workspace_id=:w", w=A)
         accepted = await resume(owner, token, cid)
         control = os.getenv("ASM_M11_A1_V7_CONTROL") == "1"
-        start = await runtime(h, cid, tg, embeds, files, payment.checkout, control, vision, stack)
+        start = await runtime(
+            h, cid, tg, embeds, files, payment.checkout, control, vision, stack, reconciliation
+        )
         worker, model = start()
         value = raw(100002, 502, photo=PHOTO, value=TEXT)
         value["business_message"]["photo"][0].update(width=64, height=96)
@@ -614,20 +625,20 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
         assert analysis["derivative_sha256"] == wire.derivative
         assert generation["status"] == "SUCCEEDED"
         if not control:
-            endpoint, detail = await verify_service_request(
+            endpoint, detail, quote = await verify_service_request(
                 h, owner, run, model, wire, counts_at_stop
             )
             transport = list(wire.calls)
             shop_requests = len(shop.requests)
             await send(value)
             assert await drain(h, worker) == jobs
-            restarted, new_model = start()
+            restarted, consent_model = start()
             assert await drain(h, restarted) == jobs
             assert await counts(h) == counts_at_stop
             assert wire.calls == transport and wire.vision_calls == 1 and len(wire.sent) == 1
             assert (
                 len(model.requests) == 1
-                and not new_model.requests
+                and not consent_model.requests
                 and len(shop.requests) == shop_requests
             )
             assert await owner_get(owner, f"{endpoint}?request_id={detail['request_id']}") == detail
@@ -645,3 +656,216 @@ async def test_m11_a1_reference_before_first_generation(scheduling_pg, auth, mon
                 added_quotes=0,
                 added_messages=0,
             )
+
+            [phrase] = [
+                line for line in wire.sent[0]["text"].splitlines() if line.startswith("Принимаю Q-")
+            ]
+            assert phrase == f"Принимаю {quote['code']}"
+            quote_url = f"{endpoint}/{detail['request_id']}/quote"
+            # Telegram supplies whole seconds. The reply must be strictly after delivery.
+            await asyncio.sleep(1.01)
+            consent = reply(100003, 503, phrase)
+            await send(consent)
+            accepted_jobs = await drain(h, restarted)
+            agreement = await verify_agreement(h, owner, quote_url, quote, phrase)
+
+            await send(consent)
+            restarted, consent_repeat_model = start()
+            assert await drain(h, restarted) == accepted_jobs
+            assert not consent_repeat_model.requests
+            await send(reply(100004, 504, phrase))
+            agreement_jobs = await drain(h, restarted)
+            assert await verify_agreement(h, owner, quote_url, quote, phrase) == agreement
+
+            quotas = await query(
+                h,
+                """SELECT s.id,s.max_calls,s.max_cost,
+                          platform.portfolio_session_usage(s.workspace_id,s.business_id,s.id) AS usage
+                   FROM platform.portfolio_ai_sessions s WHERE (s.workspace_id,s.conversation_id)=(:w,:cid)""",
+                w=A,
+                cid=cid,
+            )
+            log(
+                "agreement_ai_budget",
+                sessions=list(map(dict, quotas)),
+                ai_jobs=[
+                    dict(job) for job in agreement_jobs[len(jobs) :] if job["step"] == "AI_GENERATE"
+                ],
+            )
+            # The first session has a four-call TEST budget shared by Vision, embeddings and chat.
+            calendar_start = await runtime(
+                h, cid, tg, embeds, files, payment.checkout, False, vision, stack, reconciliation
+            )
+            restarted, calendar_model = calendar_start()
+            await send(reply(100005, 505, LIST_REQUEST))
+            jobs = await drain(h, restarted)
+            listing = await scheduling_action(h, cid, LIST_REQUEST, jobs[len(agreement_jobs) :])
+            assert listing["intent"] == "list_availability" and listing["delivery_status"] == "SENT"
+            assert listing["text"] == wire.sent[-1]["text"]
+            codes = re.findall(r"S-[A-Z0-9]{6}", wire.sent[-1]["text"])
+            assert codes, "A1: the delivered availability contains no option code"
+            options = {o["code"]: o for o in listing["result"]["offer"]["options"]}
+            assert set(codes) == set(options)
+            option = options[codes[0]]
+            log(
+                "chosen_option",
+                code=codes[0],
+                **{k: option[k] for k in ("option_id", "visit_start", "visit_end")},
+            )
+            assert datetime.fromisoformat(option["visit_end"]) - datetime.fromisoformat(
+                option["visit_start"]
+            ) == timedelta(minutes=65)
+            choice_text = f"Выбираю {codes[0]}"
+            choice_event = reply(100006, 506, choice_text)
+            await send(choice_event)
+            choice_jobs = await drain(h, restarted)
+            choice = await scheduling_action(h, cid, choice_text, choice_jobs[len(jobs) :])
+            checkout = await verify_checkout(h, wire, shop, agreement, choice, option)
+
+            await send(choice_event)
+            restarted, new_model = calendar_start()
+            assert await drain(h, restarted) == choice_jobs
+            assert not new_model.requests
+            assert await verify_checkout(h, wire, shop, agreement, choice, option) == checkout
+
+            notification_client = await stack.enter_async_context(
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app, client=("185.71.76.8", 32123)),
+                    base_url=auth.settings.auth_origins[0],
+                )
+            )
+            paid = shop.paid()
+            assert paid["id"] == checkout["provider_id"]
+            assert datetime.fromisoformat(paid["captured_at"]) < checkout["expires_at"]
+            assert await notify(notification_client, paid["id"]) == 200
+            notice = await inbox(h, paid["id"])
+            assert (notice["status"], notice["attempts"]) == ("READY", 0)
+            assert (await counts(h))["payment_movements"] == 0 and not shop.verified_gets
+            log("payment_notified", inbox=dict(notice), payment=paid["id"], movement_count=0)
+
+            assert await reconciliation.run_once()
+            assert shop.verified_gets == [("payments", paid["id"])]
+            movement = await verified_payment(h, paid["id"])
+            assert movement["attempt_id"] == checkout["attempt_id"]
+            assert (await counts(h))["appointments"] == 0
+            jobs = await drain(h, restarted, before_reminder=True)
+            visit, receipt = await paid_visit(
+                h, wire, checkout, movement, option, jobs[len(choice_jobs) :]
+            )
+
+            transport = list(wire.calls)
+            assert await notify(notification_client, paid["id"]) == 200
+            restarted, new_model = calendar_start()
+            assert await drain(h, restarted, before_reminder=True) == jobs
+            assert not new_model.requests and wire.calls == transport
+            assert await verified_payment(h, paid["id"]) == movement
+            assert await paid_visit(h, wire, checkout, movement, option, []) == (visit, receipt)
+            assert shop.verified_gets == [("payments", paid["id"])]
+            assert [method for method, *_ in shop.requests] == ["GET", "POST"]
+
+            goal = await reminder(h, visit["appointment_id"])
+            assert goal["due_at"] == visit["visit_start"] - timedelta(minutes=30)
+            assert goal["policy_revision"] == 1 and goal["job_status"] == "READY"
+            assert goal["available_at"] == goal["due_at"] and goal["outbox_id"] is None
+            inbound_at = await scalar(
+                h, "SELECT last_client_inbound_at FROM app.conversations WHERE id=:cid", cid=cid
+            )
+            assert goal["due_at"] + timedelta(seconds=5) < inbound_at + timedelta(hours=24)
+            reminder_counts = [len(wire.reminders)]
+            log(
+                "reminder_before",
+                goal=dict(goal),
+                reminders=reminder_counts[0],
+                last_inbound=inbound_at,
+            )
+            async with reminder_clock(h, goal["due_at"] + timedelta(seconds=1)):
+                reminder_jobs = await drain(h, restarted)
+                sent = await reminder(h, visit["appointment_id"])
+                reminder_counts.append(len(wire.reminders))
+                log(
+                    "reminder_after",
+                    scheduled=goal["id"],
+                    actual=dict(sent),
+                    reminders=reminder_counts[-1],
+                )
+                assert sent["id"] == goal["id"] and sent["due_at"] == goal["due_at"]
+                assert (
+                    sent["appointment_id"] == visit["appointment_id"]
+                    and sent["outbox_id"] != visit["outbox_id"]
+                )
+                assert (sent["delivery"], sent["job_status"], sent["skip_reason"]) == (
+                    "SENT",
+                    "SUCCEEDED",
+                    None,
+                )
+                [reminder_message] = wire.reminders
+                assert reminder_message["text"] == sent["text"]
+                assert reminder_message["chat_id"] == wire.sent[0]["chat_id"]
+
+                await send(choice_event)
+                assert await notify(notification_client, paid["id"]) == 200
+                restarted = Worker(
+                    h.kernel,
+                    h.adapter,
+                    telegram=tg,
+                    checkout=payment.checkout,
+                    reconciliation=reconciliation,
+                    fiscal_receipts=True,
+                )
+                assert await drain(h, restarted) == reminder_jobs
+                reminder_counts.append(len(wire.reminders))
+                assert reminder_counts == [0, 1, 1]
+                assert await reminder(h, visit["appointment_id"]) == sent
+                assert shop.verified_gets == [("payments", paid["id"])]
+                assert [method for method, *_ in shop.requests] == ["GET", "POST"]
+                assert wire.vision_calls == 1 and len(wire.sent) == 5
+                log(
+                    "reminder_replay",
+                    counts=reminder_counts,
+                    vision=wire.vision_calls,
+                    telegram_sends=len(wire.sent),
+                    appointment=visit["appointment_id"],
+                )
+                completed = await counts(h)
+                await owner_chromium(
+                    app,
+                    auth,
+                    {
+                        "workspace": str(A),
+                        "business": str(BA),
+                        "client": detail["client_id"],
+                        "conversation": str(cid),
+                        "request": detail["request_id"],
+                        "order": agreement["order_id"],
+                        "session": agreement["session_id"],
+                        "quote_code": quote["code"],
+                        "appointment": str(visit["appointment_id"]),
+                        "day": visit["visit_start"].astimezone(ZONE).date().isoformat(),
+                        "timezone": ZONE.key,
+                        "start_time": visit["visit_start"].astimezone(ZONE).strftime("%H:%M"),
+                        "end_time": visit["visit_end"].astimezone(ZONE).strftime("%H:%M"),
+                        "movement": str(movement["id"]),
+                        "receipt": str(receipt["id"]),
+                        "receipt_status": receipt["status"],
+                        "confirmation": str(visit["message_id"]),
+                        "confirmation_text": visit["confirmation"],
+                        "reminder": str(sent["message_id"]),
+                        "reminder_text": sent["text"],
+                    },
+                )
+                assert await counts(h) == completed
+                log(
+                    "external_totals",
+                    vision=wire.vision_calls,
+                    model=sum(
+                        len(m.requests)
+                        for m in (model, consent_model, consent_repeat_model, calendar_model)
+                    ),
+                    embeddings=len(embeds.requests),
+                    telegram=dict(Counter(wire.calls)),
+                    shop_get=sum(method == "GET" for method, *_ in shop.requests),
+                    payment_get=len(shop.verified_gets),
+                    shop_post=sum(method == "POST" for method, *_ in shop.requests),
+                    provider_objects=len(shop.objects),
+                    counts=completed,
+                )
