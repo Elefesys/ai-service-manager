@@ -3867,6 +3867,13 @@ APPOINTMENT_PROOF_PATHS = HOLD_PROOF_PATHS | {
 SCHEDULING_PROOF_PATHS = {
     "turn_vision": {"tests/m11_a1.py"},
     "telegram_service_request": {"tests/m11_a1.py"},
+    "foundation_budget": {
+        ".github/workflows/ci.yml",
+        "scripts/native_context_db_catalog.py",
+        "scripts/m4_runtime_db.py",
+        "tests/test_native_context_db_runner.py",
+        "tests/test_m4_runtime_db_runner.py",
+    },
     "ops_recovery": {
         "backend/src/asm/ops/http.py",
         "frontend/src/PlatformOps.tsx",
@@ -3990,7 +3997,7 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature in {"turn_vision", "telegram_service_request"}:
+    if feature in {"turn_vision", "telegram_service_request", "foundation_budget"}:
         return "M11_" + feature.upper()
     if feature in {
         "owner_attention",
@@ -4028,6 +4035,12 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     prefix = slice_prefix(feature)
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
+    if feature == "foundation_budget":
+        workflow = f.root / ".github/workflows/ci.yml"
+        updated = workflow.read_bytes()
+        assert updated.count(b"timeout-minutes: 240\n") == 1
+        workflow.write_bytes(updated.replace(b"timeout-minutes: 240\n", b"timeout-minutes: 180\n"))
+        f.git("add", str(workflow))
     if migration_path is None or feature in {
         "owner_attention",
         "owner_settings_overview",
@@ -4045,6 +4058,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "ops_recovery": carrier.M10_SUPPORT_ACCESS_MIGRATION,
             "turn_vision": carrier.M10_OPS_RECOVERY_MIGRATION,
             "telegram_service_request": carrier.M11_TURN_VISION_MIGRATION,
+            "foundation_budget": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4141,7 +4155,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         )
         if damage == "ancestor":
             f.git("reset", "--hard", carrier.M11_TURN_VISION_ASSIGNMENT)
-    if feature == "telegram_service_request" and damage == "ancestor":
+    if feature in {"telegram_service_request", "foundation_budget"} and damage == "ancestor":
         f.git("reset", "--hard", r["source"])
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
@@ -4174,9 +4188,25 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path = f.root / outside
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not part of the assignment\n")
-    if damage is None or feature in {"owner_attention", "client_work_navigation"}:
+    if damage is None or feature in {
+        "owner_attention",
+        "client_work_navigation",
+        "foundation_budget",
+    }:
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
+            if feature == "foundation_budget" and path == workflow:
+                if damage == "wrong_cap":
+                    updated = updated.replace(b"timeout-minutes: 240", b"timeout-minutes: 241")
+                if damage == "other_job":
+                    updated = updated.replace(b"timeout-minutes: 35", b"timeout-minutes: 36", 1)
+                path.write_bytes(updated)
+                if damage in {"wrong_cap", "other_job"}:
+                    # Even a matching input digest cannot authorize another workflow edit.
+                    monkeypatch.setitem(catalog.CI_INPUT_SHA256, relative, catalog.sha256(updated))
+                continue
+            if damage == "missing_path" and relative == "tests/test_native_context_db_runner.py":
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# permitted scheduling implementation\n")
     f.git("add", ".")
@@ -4207,6 +4237,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "ops_recovery",
             "turn_vision",
             "telegram_service_request",
+            "foundation_budget",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4215,6 +4246,10 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         monkeypatch.setenv("GITHUB_REF", f"refs/pull/{number}/merge")
     if damage in {"merge_tree", "single_parent"}:
         tree = assignment_tree if damage == "merge_tree" else f.git("rev-parse", head + "^{tree}")
+        if feature == "foundation_budget" and damage == "merge_tree":
+            # Keep the new workflow intact so the merge-tree check itself rejects the merge.
+            f.git("rm", "tests/test_native_context_db_runner.py")
+            tree = f.git("write-tree")
         parents = ["-p", r["source"]]
         if damage == "merge_tree":
             parents.extend(["-p", head])
@@ -4264,6 +4299,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("ops_recovery", "0055"),
         ("turn_vision", "0056"),
         ("telegram_service_request", "0057"),
+        ("foundation_budget", "0057"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4346,6 +4382,48 @@ def test_m11_turn_vision_rejects_unassigned_source(r11_event, monkeypatch, route
         route,
         "turn_vision",
         "0056",
+        protected=damage == "protected",
+        damage=damage,
+    )
+    with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M11_FOUNDATION_BUDGET_EVENT"),
+        ("same-repository-pr-merge", "pr_number", "M11_FOUNDATION_BUDGET_PR_NUMBER"),
+        ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
+        (
+            "same-repository-pr-merge",
+            "assignment_tree",
+            "M11_FOUNDATION_BUDGET_ASSIGNMENT_IDENTITY",
+        ),
+        ("main-push", "assignment_paths", "M11_FOUNDATION_BUDGET_ASSIGNMENT_WRITE_SET"),
+        ("main-push", "ancestor", "M11_FOUNDATION_BUDGET_ASSIGNMENT_ANCESTRY"),
+        ("main-push", "merge_tree", "M11_FOUNDATION_BUDGET_MERGE_TREE"),
+        ("main-push", "single_parent", "M11_FOUNDATION_BUDGET_MERGE_PARENTS"),
+        ("same-repository-pr-merge", "protected", "M11_FOUNDATION_BUDGET_WRITE_SET"),
+        ("same-repository-pr-merge", "product", "M11_FOUNDATION_BUDGET_WRITE_SET"),
+        ("main-push", "other_migration", "M11_FOUNDATION_BUDGET_WRITE_SET"),
+        ("main-push", "missing_path", "M11_FOUNDATION_BUDGET_WRITE_SET"),
+        ("same-repository-pr-merge", "wrong_cap", "M11_FOUNDATION_BUDGET_WORKFLOW"),
+        ("main-push", "other_job", "M11_FOUNDATION_BUDGET_WORKFLOW"),
+    ],
+)
+def test_m11_foundation_budget_rejects_unassigned_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event,
+        monkeypatch,
+        route,
+        "foundation_budget",
+        "0057",
         protected=damage == "protected",
         damage=damage,
     )
