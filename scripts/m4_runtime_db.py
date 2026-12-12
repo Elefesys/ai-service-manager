@@ -2760,6 +2760,23 @@ M11_TELEGRAM_SERVICE_REQUEST_PATHS = {
 }
 
 
+M11_FOUNDATION_BUDGET_PR = 100
+M11_FOUNDATION_BUDGET_BASE = "890efd72636179d758611faad218c76cb6790bd7"
+M11_FOUNDATION_BUDGET_TREE = "c2c74b71e04e93a6afc1a279476a0acc9c63a374"
+M11_FOUNDATION_BUDGET_ASSIGNMENT = "7e32699c8b8be1790864e14f607e701e21be5285"
+M11_FOUNDATION_BUDGET_ASSIGNMENT_TREE = "7ea67f26d574f75481290d7f217ca57f0259aca7"
+M11_FOUNDATION_BUDGET_BRANCH = "c0/m11-1a-r2-foundation-budget"
+M11_FOUNDATION_BUDGET_DOCS = {"docs/TASK_REGISTER.md", "docs/tasks/M11_HANDOFF.md"}
+M11_FOUNDATION_BUDGET_MIGRATION = None
+M11_FOUNDATION_BUDGET_PATHS = {
+    ".github/workflows/ci.yml",
+    "scripts/native_context_db_catalog.py",
+    "scripts/m4_runtime_db.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_m4_runtime_db_runner.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2790,7 +2807,7 @@ class SchedulingSource(NamedTuple):
                 "origin": M11_TURN_VISION_C8_COMMIT,
                 "blob": M11_TURN_VISION_C8_BLOB,
             }
-        if self.revision == "0057":
+        if self.prefix == "m11_telegram_service_request":
             assignment["reproducer_base"] = {
                 "path": M11_TURN_VISION_REPRODUCER,
                 "blob": M11_TELEGRAM_SERVICE_REQUEST_BASE_BLOB,
@@ -2798,6 +2815,8 @@ class SchedulingSource(NamedTuple):
         return assignment
 
     def permits(self, paths: set[str]) -> bool:
+        if self.prefix == "m11_foundation_budget":
+            return paths == self.paths
         if self.migration is None:
             return paths <= self.paths
         return all(
@@ -2865,6 +2884,8 @@ class SchedulingSource(NamedTuple):
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
             number = M10_CLIENT_WORK_NAVIGATION_PR
+        if self.prefix == "m11_foundation_budget":
+            number = M11_FOUNDATION_BUDGET_PR
         if number is not None and event["event"] == "pull_request":
             require(
                 event["pr_number"] == number,
@@ -5137,6 +5158,19 @@ def admit_m6_slice_source(
         f"{prefix.upper()}_WRITE_SET",
     )
     workflow = ".github/workflows/ci.yml"
+    if prefix == "m11_foundation_budget":
+        # The input pin alone would also accept an unrelated edit paired with a new pin.
+        before, after = (
+            subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{workflow}"], timeout=30)
+            for rev in (base, candidate["sha"])
+        )
+        job = b"  foundation:\n    needs: [foundation-durable]\n    runs-on: ubuntu-24.04\n"
+        old = job + b"    timeout-minutes: 180\n"
+        require(
+            before.count(old) == 1
+            and after == before.replace(old, job + b"    timeout-minutes: 240\n", 1),
+            "M11_FOUNDATION_BUDGET_WORKFLOW",
+        )
     if scheduling and scheduling.revision == "0048" and workflow in implementation:
         before = capture(["git", "show", f"{base}:{workflow}"])
         after = capture(["git", "show", f"{candidate['sha']}:{workflow}"])
@@ -5500,6 +5534,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_TELEGRAM_SERVICE_REQUEST_DOCS,
             M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
             M11_TELEGRAM_SERVICE_REQUEST_PATHS,
+            "0057",
+        ),
+        SchedulingSource(
+            "m11_foundation_budget",
+            M11_FOUNDATION_BUDGET_BASE,
+            M11_FOUNDATION_BUDGET_TREE,
+            M11_FOUNDATION_BUDGET_ASSIGNMENT,
+            M11_FOUNDATION_BUDGET_ASSIGNMENT_TREE,
+            M11_FOUNDATION_BUDGET_BRANCH,
+            M11_FOUNDATION_BUDGET_DOCS,
+            M11_FOUNDATION_BUDGET_MIGRATION,
+            M11_FOUNDATION_BUDGET_PATHS,
             "0057",
         ),
     )
