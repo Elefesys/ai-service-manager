@@ -639,8 +639,8 @@ async def test_upgrade_from_0029_preserves_sent_quote_without_promoting_waiting_
         pending_event = tg_reply(h, f"Принимаю {quote['code']}")
         pending = await telegram_inbox(h, pending_event)
     finally:
-        await _migrate("upgrade", "0057")
-    profile = await scalar(h, "SELECT platform.telegram_service_request_schema_profile()")
+        await _migrate("upgrade", "0058")
+    profile = await scalar(h, "SELECT platform.accepted_quote_turn_schema_profile()")
     assert profile["valid"] is True
     assert (await read(h, auth, url))["quote"] == quote
     assert (await telegram_inbox(h, pending_event)).code == "DUPLICATE"

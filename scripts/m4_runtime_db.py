@@ -2776,6 +2776,97 @@ M11_FOUNDATION_BUDGET_PATHS = {
     "tests/test_m4_runtime_db_runner.py",
 }
 
+M11_ACCEPTED_QUOTE_TURN_PR = 101
+M11_ACCEPTED_QUOTE_TURN_BASE = "5da99ddde1c9d84450853268c41f8b407b47add7"
+M11_ACCEPTED_QUOTE_TURN_TREE = "1b0dc3266e10c3133316376fbdd744df128c7977"
+M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT = "157ed4a5b3d8cfeb99b7ed1053b3c944f22f2692"
+M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT_TREE = "f9932fb2e92762bdd493c41a14ded5f787774f50"
+M11_ACCEPTED_QUOTE_TURN_BRANCH = "c4/m11-1a-r3-accepted-quote-turn"
+M11_ACCEPTED_QUOTE_TURN_MIGRATION = "migrations/versions/0058_accepted_quote_turn.py"
+M11_ACCEPTED_QUOTE_TURN_REPRODUCER = "tests/m11_a1.py"
+M11_ACCEPTED_QUOTE_TURN_SCHEMA_PIN = (
+    b'assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0057"\n'
+)
+M11_ACCEPTED_QUOTE_TURN_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/tasks/M11_1A_ACCEPTANCE.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "frontend/e2e/m11-a1.mjs",
+    M11_ACCEPTED_QUOTE_TURN_REPRODUCER,
+    "tests/m11_a1_fixtures.py",
+}
+M11_ACCEPTED_QUOTE_TURN_PATHS = {
+    M11_ACCEPTED_QUOTE_TURN_MIGRATION,
+    M11_ACCEPTED_QUOTE_TURN_REPRODUCER,
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/messaging/database.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m11_accepted_quote_turn.py",
+    "tests/test_m11_accepted_quote_turn_postgres.py",
+    "tests/test_m11_telegram_service_request_postgres.py",
+    "tests/test_m11_turn_vision_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
 
 class SchedulingSource(NamedTuple):
     prefix: str
@@ -2880,6 +2971,7 @@ class SchedulingSource(NamedTuple):
             "0055": M10_OPS_RECOVERY_PR,
             "0056": M11_TURN_VISION_PR,
             "0057": M11_TELEGRAM_SERVICE_REQUEST_PR,
+            "0058": M11_ACCEPTED_QUOTE_TURN_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5158,6 +5250,22 @@ def admit_m6_slice_source(
         f"{prefix.upper()}_WRITE_SET",
     )
     workflow = ".github/workflows/ci.yml"
+    if prefix == "m11_accepted_quote_turn":
+        path = M11_ACCEPTED_QUOTE_TURN_REPRODUCER
+        before, after = (
+            subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
+            for rev in (assignment_sha, candidate["sha"])
+        )
+        pin = M11_ACCEPTED_QUOTE_TURN_SCHEMA_PIN
+        require(
+            before.count(pin) == 1
+            and after == before.replace(pin, pin.replace(b"0057", b"0058"), 1)
+            and all(
+                capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
+                for rev in (assignment_sha, candidate["sha"])
+            ),
+            "M11_ACCEPTED_QUOTE_TURN_REPRODUCER_SCHEMA_PIN",
+        )
     if prefix == "m11_foundation_budget":
         # The input pin alone would also accept an unrelated edit paired with a new pin.
         before, after = (
@@ -5547,6 +5655,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_FOUNDATION_BUDGET_MIGRATION,
             M11_FOUNDATION_BUDGET_PATHS,
             "0057",
+        ),
+        SchedulingSource(
+            "m11_accepted_quote_turn",
+            M11_ACCEPTED_QUOTE_TURN_BASE,
+            M11_ACCEPTED_QUOTE_TURN_TREE,
+            M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT,
+            M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT_TREE,
+            M11_ACCEPTED_QUOTE_TURN_BRANCH,
+            M11_ACCEPTED_QUOTE_TURN_DOCS,
+            M11_ACCEPTED_QUOTE_TURN_MIGRATION,
+            M11_ACCEPTED_QUOTE_TURN_PATHS,
+            "0058",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -6486,7 +6606,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.telegram_service_request_schema_profile()"
+        "platform.accepted_quote_turn_schema_profile()"
+        if revision == "0058"
+        else "platform.telegram_service_request_schema_profile()"
         if revision == "0057"
         else "platform.turn_vision_schema_profile()"
         if revision == "0056"
@@ -6763,6 +6885,7 @@ def stock_catalog():
                 "0055",
                 "0056",
                 "0057",
+                "0058",
             },
             "CATALOG_REVISION",
         )
@@ -6812,6 +6935,7 @@ def stock_catalog():
             "0055",
             "0056",
             "0057",
+            "0058",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -6859,7 +6983,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.telegram_service_request_schema_profile()"
+            "platform.accepted_quote_turn_schema_profile()"
+            if revision == "0058"
+            else "platform.telegram_service_request_schema_profile()"
             if revision == "0057"
             else "platform.turn_vision_schema_profile()"
             if revision == "0056"

@@ -24,12 +24,12 @@ _catalog = runpy.run_path(
 
 
 @cache
-def schema_source(revision="0057"):
+def schema_source(revision="0058"):
     return _catalog["source_catalog"](Path(__file__).resolve().parents[1], revision)
 
 
 async def assert_current_schema(c):
-    return await assert_schema(c, "0057", "telegram_service_request_schema_profile")
+    return await assert_schema(c, "0058", "accepted_quote_turn_schema_profile")
 
 
 async def assert_schema(c, revision, profile_name):
@@ -108,7 +108,7 @@ async def historical_schema(h, revision):
             await h.runtime.check()
         yield
     finally:
-        await _migrate("upgrade", "0057")
+        await _migrate("upgrade", "0058")
         await h.runtime.engine.dispose()
         await h.runtime.check()
         with pytest.raises(RuntimeError, match="schema"):

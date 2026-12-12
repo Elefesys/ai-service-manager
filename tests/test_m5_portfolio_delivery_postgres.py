@@ -384,7 +384,7 @@ async def test_used_downgrade_refuses_and_preserves_dispatching_receipts(photo_p
             h, "SELECT * FROM platform.portfolio_delivery_intents WHERE workspace_id=:ws", ws=A
         )
     finally:
-        await _migrate("upgrade", "0057")
+        await _migrate("upgrade", "0058")
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -396,7 +396,7 @@ async def test_used_downgrade_refuses_and_preserves_dispatching_receipts(photo_p
     )
     stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=20)
     assert process.returncode != 0 and b"PORTFOLIO_DELIVERY_DURABLE_DATA" in stdout + stderr
-    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0057"
+    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0058"
     assert await status(h, delivery) == "DISPATCHING"
     assert await worker.ai.database.replay(ai_claim, worker.ai.config) == before
     assert (
