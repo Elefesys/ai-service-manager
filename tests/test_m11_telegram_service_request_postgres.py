@@ -263,7 +263,7 @@ async def test_populated_0056_upgrade_preserves_request_and_current_constraints(
             await assert_schema(connection, "0056", "turn_vision_schema_profile")
         assert await snapshot() == before
     finally:
-        await _migrate("upgrade", "0057")
+        await _migrate("upgrade", "0058")
     async with turn.h.migrator.connect() as connection:
         await assert_current_schema(connection)
     assert await snapshot() == before

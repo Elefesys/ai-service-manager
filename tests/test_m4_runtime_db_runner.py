@@ -824,6 +824,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0055", "ops_recovery_schema_profile"),
         ("0056", "turn_vision_schema_profile"),
         ("0057", "telegram_service_request_schema_profile"),
+        ("0058", "accepted_quote_turn_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -913,6 +914,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT,
             catalog.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT - 1,
         ),
+        (
+            "0058",
+            "accepted_quote_turn_schema_profile",
+            catalog.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT,
+            catalog.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -947,7 +954,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.telegram_service_request_schema_profile()"
+    profile_name = "platform.accepted_quote_turn_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -3997,7 +4004,12 @@ SCHEDULING_PROOF_PATHS = {
 
 
 def slice_prefix(feature):
-    if feature in {"turn_vision", "telegram_service_request", "foundation_budget"}:
+    if feature in {
+        "turn_vision",
+        "telegram_service_request",
+        "foundation_budget",
+        "accepted_quote_turn",
+    }:
         return "M11_" + feature.upper()
     if feature in {
         "owner_attention",
@@ -4048,6 +4060,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "support_access",
         "ops_recovery",
         "telegram_service_request",
+        "accepted_quote_turn",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
@@ -4059,6 +4072,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "turn_vision": carrier.M10_OPS_RECOVERY_MIGRATION,
             "telegram_service_request": carrier.M11_TURN_VISION_MIGRATION,
             "foundation_budget": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
+            "accepted_quote_turn": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4070,6 +4084,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "ops_recovery": "0054",
             "turn_vision": "0055",
             "telegram_service_request": "0056",
+            "accepted_quote_turn": "0057",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4093,6 +4108,11 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path = f.root / document
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("C0 assignment\n")
+        if (
+            feature == "accepted_quote_turn"
+            and document == carrier.M11_ACCEPTED_QUOTE_TURN_REPRODUCER
+        ):
+            path.write_bytes(b"# C0 test\n" + carrier.M11_ACCEPTED_QUOTE_TURN_SCHEMA_PIN)
     if damage == "assignment_paths":
         (f.root / "docs/unassigned.md").write_text("unassigned documentation\n")
     f.git("add", ".")
@@ -4155,8 +4175,16 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         )
         if damage == "ancestor":
             f.git("reset", "--hard", carrier.M11_TURN_VISION_ASSIGNMENT)
-    if feature in {"telegram_service_request", "foundation_budget"} and damage == "ancestor":
+    if (
+        feature in {"telegram_service_request", "foundation_budget", "accepted_quote_turn"}
+        and damage == "ancestor"
+    ):
         f.git("reset", "--hard", r["source"])
+    if feature == "accepted_quote_turn" and damage != "ancestor":
+        path = f.root / carrier.M11_ACCEPTED_QUOTE_TURN_REPRODUCER
+        path.write_bytes(path.read_bytes().replace(b"0057", b"0058"))
+        if damage == "reproducer":
+            path.write_bytes(path.read_bytes() + b"# changed C0 test\n")
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
     elif migration_path is not None:
@@ -4238,6 +4266,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "turn_vision",
             "telegram_service_request",
             "foundation_budget",
+            "accepted_quote_turn",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4300,6 +4329,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("turn_vision", "0056"),
         ("telegram_service_request", "0057"),
         ("foundation_budget", "0057"),
+        ("accepted_quote_turn", "0058"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4467,6 +4497,49 @@ def test_m11_telegram_service_request_rejects_unassigned_source(
         route,
         "telegram_service_request",
         "0057",
+        protected=damage == "protected",
+        damage=damage,
+    )
+    with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M11_ACCEPTED_QUOTE_TURN_EVENT"),
+        ("same-repository-pr-merge", "pr_number", "M11_ACCEPTED_QUOTE_TURN_PR_NUMBER"),
+        ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
+        (
+            "same-repository-pr-merge",
+            "assignment_tree",
+            "M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT_IDENTITY",
+        ),
+        (
+            "same-repository-pr-merge",
+            "assignment_paths",
+            "M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT_WRITE_SET",
+        ),
+        ("same-repository-pr-merge", "protected", "M11_ACCEPTED_QUOTE_TURN_WRITE_SET"),
+        ("same-repository-pr-merge", "reproducer", "M11_ACCEPTED_QUOTE_TURN_REPRODUCER_SCHEMA_PIN"),
+        ("main-push", "merge_tree", "M11_ACCEPTED_QUOTE_TURN_MERGE_TREE"),
+        ("main-push", "single_parent", "M11_ACCEPTED_QUOTE_TURN_MERGE_PARENTS"),
+        ("main-push", "ancestor", "M11_ACCEPTED_QUOTE_TURN_ASSIGNMENT_ANCESTRY"),
+        ("main-push", "extra_file", "M11_ACCEPTED_QUOTE_TURN_WRITE_SET"),
+    ],
+)
+def test_m11_accepted_quote_turn_rejects_unassigned_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event,
+        monkeypatch,
+        route,
+        "accepted_quote_turn",
+        "0058",
         protected=damage == "protected",
         damage=damage,
     )

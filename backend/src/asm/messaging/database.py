@@ -961,7 +961,9 @@ class MessagingDatabase:
                 },
             )
 
-    async def enqueue_ai(self, claim: JobClaim, provider_session: UUID | None = None) -> UUID:
+    async def enqueue_ai(
+        self, claim: JobClaim, provider_session: UUID | None = None
+    ) -> UUID | None:
         if provider_session is not None:
             require_uuid(provider_session)
         async with self._transaction() as connection:
@@ -974,6 +976,8 @@ class MessagingDatabase:
             )
             await self.checkpoint("ai_enqueue_before_commit")
         await self.checkpoint("ai_enqueue_after_commit")
+        if result == {"code": "ACCEPTED_QUOTE_TURN"}:
+            return None
         return UUID(result["job_id"])
 
     async def begin_ai_send(

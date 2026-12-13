@@ -250,7 +250,7 @@ async def test_billing_and_binding_use_one_short_reviewed_capability_transaction
                 return Result("asm_migrator")
             if sql == "SELECT version_num FROM platform.alembic_version":
                 # Setup is paired with current0018; native policy remains a separate command.
-                return Result("0057")
+                return Result("0058")
             assert sql.startswith("SELECT platform.initialize_")
             assert params["workspace"] == WS
             if "initialize_local_messaging_billing" in sql:
@@ -571,7 +571,7 @@ def native_request(**updates):
         },
         "source_profile": {
             "source_tree": "b" * 40,
-            "schema_revision": "0057",
+            "schema_revision": "0058",
             "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
             "drain_confirmed": True,
         },
@@ -687,6 +687,7 @@ def test_native_policy_closed_request_never_coerces_private_inputs(damage):
         "rpc_error",
         "invalid_result",
         "commit_error",
+        "source_changed",
         "STALE_STATE",
         "IDEMPOTENCY_KEY_CONFLICT",
     ],
@@ -699,8 +700,17 @@ async def test_native_policy_transaction_boundary_and_read_after_commit(monkeypa
 
     events = []
     statements = []
+    # Expand the catalogue once. Only the manifest is rechecked inside the transaction.
     source = Mock(return_value=(SimpleNamespace(), {}))
     monkeypatch.setattr(setup, "native_host_source", source)
+
+    def recheck(approval):
+        events.append("recheck")
+        assert approval == native_approval()
+        if mode == "source_changed":
+            raise setup.ProvisioningError("POLICY_PREREQUISITE_FAILED")
+
+    monkeypatch.setattr(setup, "_native_host_manifest", recheck)
 
     async def catalog(*args):
         events.append("catalog")
@@ -738,7 +748,7 @@ async def test_native_policy_transaction_boundary_and_read_after_commit(monkeypa
                     one=lambda: ("asm_migrator", "asm_migrator", "asm_local", "read committed")
                 )
             assert sql.startswith("SELECT platform.human_context_policy_command(")
-            assert source.call_count == 2 and events[-1] == "binding"
+            assert events[-2:] == ["binding", "recheck"]
             events.append("capability")
             assert params["key"] == native_request().key and params["epoch"] == 0
             if mode == "rpc_error":
@@ -762,6 +772,7 @@ async def test_native_policy_transaction_boundary_and_read_after_commit(monkeypa
             events.append("dispose")
 
     def engine(*args, **kwargs):
+        source.assert_called_once_with(native_approval())
         assert kwargs["hide_parameters"] is True
         assert kwargs["isolation_level"] == "READ COMMITTED"
         assert kwargs["connect_args"] == {"connect_timeout": 3}
@@ -770,7 +781,11 @@ async def test_native_policy_transaction_boundary_and_read_after_commit(monkeypa
     monkeypatch.setattr(setup, "create_async_engine", engine)
     with monkeypatch.context() as no_network:
         no_network.setattr(httpx, "AsyncClient", lambda *a, **k: pytest.fail("No HTTP for policy"))
-        if mode in {
+        if mode == "source_changed":
+            with pytest.raises(setup.ProvisioningError, match="^POLICY_PREREQUISITE_FAILED$"):
+                await setup.commit_native_context_policy(native_request(), URL, native_approval())
+            assert events == ["begin", "catalog", "binding", "recheck", "rollback", "dispose"]
+        elif mode in {
             "rpc_error",
             "invalid_result",
             "commit_error",
@@ -792,6 +807,9 @@ async def test_native_policy_transaction_boundary_and_read_after_commit(monkeypa
             else:
                 assert result.current.policy == "PAUSED" and result.current.policy_epoch == "1"
             assert events.index("commit") < events.index("current_read")
+    source.assert_called_once_with(native_approval())
+    if mode != "source_changed":
+        assert events[:5] == ["begin", "catalog", "binding", "recheck", "capability"]
     assert events[-1] == "dispose"
     assert not any(
         "initialize_" in sql or "INSERT " in sql or "UPDATE " in sql for sql in statements

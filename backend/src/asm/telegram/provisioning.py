@@ -325,7 +325,7 @@ class NativePolicyBinding(NativeOperatorModel):
 
 class NativeSourceProfile(NativeOperatorModel):
     source_tree: str = Field(pattern=r"^[0-9a-f]{40}$", repr=False)
-    schema_revision: Literal["0057"]
+    schema_revision: Literal["0058"]
     profile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
     drain_confirmed: Literal[True]
 
@@ -443,8 +443,8 @@ class CommittedNativePolicy:
     current: NativePolicyCurrent | None
 
 
-def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[str, Any]]:
-    """Actual clean approved Git bytes, then four source-derived component proofs.
+def _native_host_manifest(approval: NativeHostApproval) -> tuple[Path, ModuleType]:
+    """Verify clean approved Git bytes and all four component digests.
 
     This host-only path intentionally refuses the runtime image (no Git/Console).
     An approval is a C0/operator input, not a trusted=true bypass or automatic
@@ -485,7 +485,7 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             material = {
                 "role": role,
                 "source_tree": tree,
-                "schema_revision": "0057",
+                "schema_revision": "0058",
                 "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
                 "files": {name: entries[name] for name in paths},
             }
@@ -494,17 +494,26 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
             ).hexdigest()
             if digest != approval.components[role]:
                 raise ValueError
-        stage = "HOST_SOURCE_EXPANSION"
-        expected = runner.source_catalog(root, "0057")
+        return root, runner
+    except Exception as error:
+        schema_failure(stage, error)
+        raise ProvisioningError("POLICY_PREREQUISITE_FAILED") from None
+
+
+def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[str, Any]]:
+    root, runner = _native_host_manifest(approval)
+    try:
+        expected = runner.source_catalog(root, "0058")
         if (
-            len(expected["functions"]) != runner.TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT
+            len(expected["functions"]) != runner.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT
             or len(expected["columns"]) != 128
-            or sum(map(len, expected["columns"].values())) != runner.TURN_VISION_COLUMN_COUNT
+            or sum(map(len, expected["columns"].values()))
+            != runner.ACCEPTED_QUOTE_TURN_COLUMN_COUNT
         ):
             raise ValueError
         return runner, expected
     except Exception as error:
-        schema_failure(stage, error)
+        schema_failure("HOST_SOURCE_EXPANSION", error)
         raise ProvisioningError("POLICY_PREREQUISITE_FAILED") from None
 
 
@@ -529,7 +538,7 @@ async def native_catalog_profile(
             raise ValueError
         if (
             await connection.execute(text("SELECT version_num FROM platform.alembic_version"))
-        ).scalar_one() != "0057":
+        ).scalar_one() != "0058":
             raise ValueError
         extra = (
             await connection.execute(
@@ -562,7 +571,7 @@ async def native_catalog_profile(
             expected["functions"], functions, {r["signature"]: r["oid"] for r in resolved_rows}
         )
         stage = "CATALOG_NONFUNCTION"
-        digest = runner.compare_snapshot(expected["columns"], full, nonfunction, revision="0057")
+        digest = runner.compare_snapshot(expected["columns"], full, nonfunction, revision="0058")
         stage = "APPLICATION_FULL_CATALOG_PIN"
         if digest != NATIVE_CONTEXT_PROFILE_SHA256:
             raise ValueError
@@ -590,12 +599,10 @@ async def native_catalog_profile(
         runner.compare_roles(roles, memberships, owned)
         stage = "CATALOG_DECLARED_PROFILE"
         declared = (
-            await connection.execute(
-                text("SELECT platform.telegram_service_request_schema_profile()")
-            )
+            await connection.execute(text("SELECT platform.accepted_quote_turn_schema_profile()"))
         ).scalar_one()
         if (
-            declared != {"schema_revision": "0057", "valid": True, "profile_sha256": digest}
+            declared != {"schema_revision": "0058", "valid": True, "profile_sha256": digest}
             or type(declared["valid"]) is not bool
         ):
             raise ValueError
@@ -768,8 +775,9 @@ async def commit_native_context_policy(
                     connection, request
                 )  # actual scoped binding, no CAS/replay gate
                 await native_policy_request_source(connection, request, approval)
-                # A cancelled/slow source check is read-only and cannot reach RPC.
-                await asyncio.to_thread(native_host_source, approval)
+                # The catalogue above belongs to the approved tree. Recheck
+                # the live source and component digests under the transaction.
+                await asyncio.to_thread(_native_host_manifest, approval)
                 raw = (
                     await connection.execute(
                         text(

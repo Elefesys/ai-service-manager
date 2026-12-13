@@ -192,11 +192,11 @@ async def test_payment_review_upgrade_preserves_existing_operations(paid_checkou
         before_movements = await movements(p.h)
         assert await reviews(p.auth, p.work) == {"items": [], "next_cursor": None}
     finally:
-        await _migrate("upgrade", "0057")
+        await _migrate("upgrade", "0058")
 
     await p.h.runtime.check()
     async with p.h.migrator.connect() as conn:
-        await assert_schema(conn, "0057", "telegram_service_request_schema_profile")
+        await assert_schema(conn, "0058", "accepted_quote_turn_schema_profile")
     assert await activity(p.auth, p.work, p.hold) == before_activity
     assert await movements(p.h) == before_movements
     item = {
