@@ -1900,13 +1900,22 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             native_profiles[
                 "platform.telegram_service_request_observe(platform.messaging_jobs,platform.ai_runs,jsonb)"
             ] = (True, False)
-        if revision >= "0059":
-            native_profiles["platform.client_request_withdrawal_schema_profile()"] = (True, False)
+        if revision >= "0058":
+            native_profiles["platform.accepted_quote_turn_schema_profile()"] = (True, False)
             native_profiles["platform.accepted_quote_turn(platform.messaging_jobs)"] = (
                 False,
                 False,
             )
             native_profiles["platform.accepted_quote_turn_replay(uuid,bytea)"] = (False, False)
+        if revision >= "0059":
+            native_profiles["platform.client_request_withdrawal_schema_profile()"] = (True, False)
+            for signature in (
+                "platform.client_withdrawal_form(text)",
+                "platform.record_client_request_withdrawal(platform.messaging_jobs)",
+                "platform.client_withdrawal_turn(platform.messaging_jobs)",
+                "platform.client_withdrawal_turn_replay(uuid,bytea)",
+            ):
+                native_profiles[signature] = (False, False)
         native_names = {signature.split(".")[1].split("(")[0] for signature in native_profiles}
         native_rows = [row for row in functions if row["proname"] in native_names]
         assert len(native_rows) == len(native_profiles)
