@@ -976,7 +976,7 @@ class MessagingDatabase:
             )
             await self.checkpoint("ai_enqueue_before_commit")
         await self.checkpoint("ai_enqueue_after_commit")
-        if result == {"code": "ACCEPTED_QUOTE_TURN"}:
+        if result in ({"code": "ACCEPTED_QUOTE_TURN"}, {"code": "CLIENT_WITHDRAWAL_TURN"}):
             return None
         return UUID(result["job_id"])
 

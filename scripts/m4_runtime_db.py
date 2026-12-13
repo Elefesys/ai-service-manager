@@ -2868,6 +2868,44 @@ M11_ACCEPTED_QUOTE_TURN_PATHS = {
 }
 
 
+M11_CLIENT_WITHDRAWAL_PR = 102
+M11_CLIENT_WITHDRAWAL_BASE = "9cf3f57ee14bf161d5f4bb94e9caf9716e2b1822"
+M11_CLIENT_WITHDRAWAL_TREE = "7675fb4cc748ab67da47f3e4a8aa43306bb204fc"
+M11_CLIENT_WITHDRAWAL_ASSIGNMENT = "1383e0e6e655ff7d38145ae2f8d37a10fe552bfa"
+M11_CLIENT_WITHDRAWAL_ASSIGNMENT_TREE = "6cf11a816449a683b49b7a3fda1ccb71c972e547"
+M11_CLIENT_WITHDRAWAL_BRANCH = "c1/m11-1b-r1-client-withdrawal"
+M11_CLIENT_WITHDRAWAL_MIGRATION = "migrations/versions/0059_client_request_withdrawal.py"
+M11_CLIENT_WITHDRAWAL_SCHEMA_PIN = (
+    b'assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0058"\n'
+)
+M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES = ("tests/m11_a1.py", "tests/m11_1b_fixtures.py")
+M11_CLIENT_WITHDRAWAL_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/tasks/M11_1A_R3_C8_ACCEPTANCE.md",
+    "docs/tasks/M11_1B_ACCEPTANCE.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "frontend/e2e/m11-1b.mjs",
+    "tests/m11_1b.py",
+    "tests/m11_1b_fixtures.py",
+}
+M11_CLIENT_WITHDRAWAL_PATHS = {
+    M11_CLIENT_WITHDRAWAL_MIGRATION,
+    *M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES,
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/messaging/database.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "frontend/e2e/m11-1b-withdrawal.mjs",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m11_client_request_withdrawal.py",
+    "tests/test_m11_client_request_withdrawal_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -2908,6 +2946,9 @@ class SchedulingSource(NamedTuple):
     def permits(self, paths: set[str]) -> bool:
         if self.prefix == "m11_foundation_budget":
             return paths == self.paths
+        if self.prefix == "m11_client_withdrawal":
+            pinned = capture(["git", "grep", "-l", "-w", "0058", self.base, "--", "tests/*.py"])
+            return paths <= self.paths | {item.split(":", 1)[1] for item in pinned.splitlines()}
         if self.migration is None:
             return paths <= self.paths
         return all(
@@ -2972,6 +3013,7 @@ class SchedulingSource(NamedTuple):
             "0056": M11_TURN_VISION_PR,
             "0057": M11_TELEGRAM_SERVICE_REQUEST_PR,
             "0058": M11_ACCEPTED_QUOTE_TURN_PR,
+            "0059": M11_CLIENT_WITHDRAWAL_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5266,6 +5308,27 @@ def admit_m6_slice_source(
             ),
             "M11_ACCEPTED_QUOTE_TURN_REPRODUCER_SCHEMA_PIN",
         )
+    if prefix == "m11_client_withdrawal":
+        pin = M11_CLIENT_WITHDRAWAL_SCHEMA_PIN
+        for path in M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES:
+            before, after = (
+                subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
+                for rev in (assignment_sha, candidate["sha"])
+            )
+            require(
+                before.count(pin) == 1
+                and after == before.replace(pin, pin.replace(b"0058", b"0059"), 1)
+                and all(
+                    capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
+                    for rev in (assignment_sha, candidate["sha"])
+                ),
+                "M11_CLIENT_WITHDRAWAL_FIXTURE_SCHEMA_PIN",
+            )
+        schema = capture(["git", "show", f"{candidate['sha']}:{migration}"]).splitlines()
+        require(
+            'revision = "0059"' in schema and 'down_revision = "0058"' in schema,
+            "M11_CLIENT_WITHDRAWAL_MIGRATION",
+        )
     if prefix == "m11_foundation_budget":
         # The input pin alone would also accept an unrelated edit paired with a new pin.
         before, after = (
@@ -5667,6 +5730,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_ACCEPTED_QUOTE_TURN_MIGRATION,
             M11_ACCEPTED_QUOTE_TURN_PATHS,
             "0058",
+        ),
+        SchedulingSource(
+            "m11_client_withdrawal",
+            M11_CLIENT_WITHDRAWAL_BASE,
+            M11_CLIENT_WITHDRAWAL_TREE,
+            M11_CLIENT_WITHDRAWAL_ASSIGNMENT,
+            M11_CLIENT_WITHDRAWAL_ASSIGNMENT_TREE,
+            M11_CLIENT_WITHDRAWAL_BRANCH,
+            M11_CLIENT_WITHDRAWAL_DOCS,
+            M11_CLIENT_WITHDRAWAL_MIGRATION,
+            M11_CLIENT_WITHDRAWAL_PATHS,
+            "0059",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -6606,7 +6681,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.accepted_quote_turn_schema_profile()"
+        "platform.client_request_withdrawal_schema_profile()"
+        if revision == "0059"
+        else "platform.accepted_quote_turn_schema_profile()"
         if revision == "0058"
         else "platform.telegram_service_request_schema_profile()"
         if revision == "0057"
@@ -6698,6 +6775,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0058":
+        profile_pin = "df47292847c985ea30124e99b156c0df02d387ad90ea467ccf8b75307eed4836"
+        body_pin = "6261a2a603737a7f754f926ebe8f1db7bb43367fd16bcc92aa8e13c740689b44"
     if revision == "0056":
         profile_pin = "68757c3f3646c528365a22d12aa9d1caa1b9ba9d9d458d11e8865c54bb593204"
         body_pin = "db53944808b8748d48ab7cd523850a760ae702ec0e42022a46084e56ce9d6330"
@@ -6886,6 +6966,7 @@ def stock_catalog():
                 "0056",
                 "0057",
                 "0058",
+                "0059",
             },
             "CATALOG_REVISION",
         )
@@ -6936,6 +7017,7 @@ def stock_catalog():
             "0056",
             "0057",
             "0058",
+            "0059",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -6983,7 +7065,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.accepted_quote_turn_schema_profile()"
+            "platform.client_request_withdrawal_schema_profile()"
+            if revision == "0059"
+            else "platform.accepted_quote_turn_schema_profile()"
             if revision == "0058"
             else "platform.telegram_service_request_schema_profile()"
             if revision == "0057"

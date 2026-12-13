@@ -825,6 +825,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0056", "turn_vision_schema_profile"),
         ("0057", "telegram_service_request_schema_profile"),
         ("0058", "accepted_quote_turn_schema_profile"),
+        ("0059", "client_request_withdrawal_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -920,6 +921,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT,
             catalog.ACCEPTED_QUOTE_TURN_FUNCTION_COUNT - 1,
         ),
+        (
+            "0059",
+            "client_request_withdrawal_schema_profile",
+            catalog.CLIENT_WITHDRAWAL_FUNCTION_COUNT,
+            catalog.CLIENT_WITHDRAWAL_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -954,7 +961,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.accepted_quote_turn_schema_profile()"
+    profile_name = "platform.client_request_withdrawal_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -4009,6 +4016,7 @@ def slice_prefix(feature):
         "telegram_service_request",
         "foundation_budget",
         "accepted_quote_turn",
+        "client_withdrawal",
     }:
         return "M11_" + feature.upper()
     if feature in {
@@ -4061,6 +4069,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "ops_recovery",
         "telegram_service_request",
         "accepted_quote_turn",
+        "client_withdrawal",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
@@ -4073,6 +4082,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "telegram_service_request": carrier.M11_TURN_VISION_MIGRATION,
             "foundation_budget": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
             "accepted_quote_turn": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
+            "client_withdrawal": carrier.M11_ACCEPTED_QUOTE_TURN_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4085,6 +4095,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "turn_vision": "0055",
             "telegram_service_request": "0056",
             "accepted_quote_turn": "0057",
+            "client_withdrawal": "0058",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4093,6 +4104,11 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             reproducer.parent.mkdir(parents=True, exist_ok=True)
             reproducer.write_text("# accepted R1 reproducer\n")
             f.git("add", str(reproducer))
+        if feature == "client_withdrawal":
+            fixture = f.root / "tests/m11_a1.py"
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_bytes(carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN)
+            f.git("add", str(fixture))
         f.git("commit", "-qm", "accepted scheduling schema")
         r["source"] = f.git("rev-parse", "HEAD")
         if feature == "telegram_service_request":
@@ -4113,6 +4129,8 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             and document == carrier.M11_ACCEPTED_QUOTE_TURN_REPRODUCER
         ):
             path.write_bytes(b"# C0 test\n" + carrier.M11_ACCEPTED_QUOTE_TURN_SCHEMA_PIN)
+        if feature == "client_withdrawal" and document == "tests/m11_1b_fixtures.py":
+            path.write_bytes(b"# C0 fixture\n" + carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN)
     if damage == "assignment_paths":
         (f.root / "docs/unassigned.md").write_text("unassigned documentation\n")
     f.git("add", ".")
@@ -4176,7 +4194,13 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if damage == "ancestor":
             f.git("reset", "--hard", carrier.M11_TURN_VISION_ASSIGNMENT)
     if (
-        feature in {"telegram_service_request", "foundation_budget", "accepted_quote_turn"}
+        feature
+        in {
+            "telegram_service_request",
+            "foundation_budget",
+            "accepted_quote_turn",
+            "client_withdrawal",
+        }
         and damage == "ancestor"
     ):
         f.git("reset", "--hard", r["source"])
@@ -4185,12 +4209,25 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         path.write_bytes(path.read_bytes().replace(b"0057", b"0058"))
         if damage == "reproducer":
             path.write_bytes(path.read_bytes() + b"# changed C0 test\n")
+    if feature == "client_withdrawal" and damage != "ancestor":
+        for name in carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES:
+            path = f.root / name
+            path.write_bytes(path.read_bytes().replace(b"0058", b"0059"))
+        if damage == "reproducer":
+            path = f.root / "tests/m11_1b.py"
+            path.write_text("# changed C0 test\n")
+        if damage == "fixture":
+            path = f.root / "tests/m11_1b_fixtures.py"
+            path.write_bytes(path.read_bytes() + b"# changed C0 fixture\n")
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
     elif migration_path is not None:
         migration = f.root / migration_path
         migration.parent.mkdir(parents=True, exist_ok=True)
         migration.write_text(f"revision = '{revision}'\n")
+        if feature == "client_withdrawal":
+            predecessor = "0057" if damage == "predecessor" else "0058"
+            migration.write_text(f'revision = "0059"\ndown_revision = "{predecessor}"\n')
     if protected:
         handoff = prefix.split("_", 1)[0]
         (f.root / f"docs/tasks/{handoff}_HANDOFF.md").write_text("changed assignment\n")
@@ -4267,6 +4304,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "telegram_service_request",
             "foundation_budget",
             "accepted_quote_turn",
+            "client_withdrawal",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4330,6 +4368,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("telegram_service_request", "0057"),
         ("foundation_budget", "0057"),
         ("accepted_quote_turn", "0058"),
+        ("client_withdrawal", "0059"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4353,6 +4392,8 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         == {"tree": tree, "sha": head, "merge_parents": [r["source"], head]}
     )
     expected_paths = getattr(carrier, prefix + "_DOCS") | SCHEDULING_PROOF_PATHS.get(feature, set())
+    if feature == "client_withdrawal":
+        expected_paths.update(carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES)
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is not None:
         expected_paths.add(migration_path)
@@ -4544,6 +4585,30 @@ def test_m11_accepted_quote_turn_rejects_unassigned_source(
         damage=damage,
     )
     with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "pr_number", "PR_NUMBER"),
+        ("same-repository-pr-merge", "base", "EVENT"),
+        ("same-repository-pr-merge", "extra_file", "WRITE_SET"),
+        ("same-repository-pr-merge", "reproducer", "WRITE_SET"),
+        ("same-repository-pr-merge", "fixture", "FIXTURE_SCHEMA_PIN"),
+        ("same-repository-pr-merge", "predecessor", "MIGRATION"),
+        ("main-push", "ancestor", "ASSIGNMENT_ANCESTRY"),
+        ("main-push", "merge_tree", "MERGE_TREE"),
+        ("main-push", "single_parent", "MERGE_PARENTS"),
+    ],
+)
+def test_m11_client_withdrawal_refuses_unassigned_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(r11_event, monkeypatch, route, "client_withdrawal", "0059", damage=damage)
+    with pytest.raises(carrier.Refusal, match=f"^M11_CLIENT_WITHDRAWAL_{reason}$"):
         r11_event["run"]()
     assert not list((r11_event["root"] / "private").iterdir())
     assert not (r11_event["root"] / "evidence/source-admission.json").exists()
