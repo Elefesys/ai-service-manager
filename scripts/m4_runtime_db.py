@@ -2903,6 +2903,10 @@ M11_CLIENT_WITHDRAWAL_PATHS = {
     "tests/test_m4_runtime_db_runner.py",
     "tests/test_m11_client_request_withdrawal.py",
     "tests/test_m11_client_request_withdrawal_postgres.py",
+} | {
+    path
+    for path in M11_ACCEPTED_QUOTE_TURN_PATHS
+    if path.startswith("tests/") and path != "tests/test_m11_accepted_quote_turn.py"
 }
 
 
@@ -2946,9 +2950,6 @@ class SchedulingSource(NamedTuple):
     def permits(self, paths: set[str]) -> bool:
         if self.prefix == "m11_foundation_budget":
             return paths == self.paths
-        if self.prefix == "m11_client_withdrawal":
-            pinned = capture(["git", "grep", "-l", "-w", "0058", self.base, "--", "tests/*.py"])
-            return paths <= self.paths | {item.split(":", 1)[1] for item in pinned.splitlines()}
         if self.migration is None:
             return paths <= self.paths
         return all(

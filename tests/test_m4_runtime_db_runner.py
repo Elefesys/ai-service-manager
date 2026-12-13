@@ -4405,10 +4405,13 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         "RUN_ATTEMPT": "1",
     }.items():
         monkeypatch.setenv("ASM_M4_" + key, val)
-    assert carrier.source_tree_from_evidence(evidence / "source.json") == tree
+    with monkeypatch.context() as reader:
+        if feature == "client_withdrawal":
+            reader.setenv("PATH", "")  # The test image has the source evidence and no Git.
+        assert carrier.source_tree_from_evidence(evidence / "source.json") == tree
     phases = {label for _, label, _ in aggregate_driver["calls"]}
     assert {"schema-" + revision, "catalog-" + revision, "readiness"} <= phases
-    if feature in SCHEDULING_PROOF_PATHS:
+    if feature in SCHEDULING_PROOF_PATHS or feature == "client_withdrawal":
         assert source["branch"] == getattr(carrier, prefix + "_BRANCH")
         source["paths"].append("tests/test_unassigned.py")
         carrier.write(evidence / "source.json", source)
