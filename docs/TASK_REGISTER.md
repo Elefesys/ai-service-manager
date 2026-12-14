@@ -4,9 +4,11 @@
 
 <a id="m11-current"></a>
 
-## CURRENT — M11.1B-R1 IN_PROGRESS · C1 · 13.12.2026
+## CURRENT — M11.1B-R2 IN_PROGRESS · C1 · 14.12.2026
 
-- **Единственное активное поручение — [M11.1B-R1](tasks/M11_HANDOFF.md#m11-1b-r1).** C1 на `c1/m11-1b-r1-client-withdrawal` от [main `9cf3f57`](https://github.com/Elefesys/ai-service-manager/commit/9cf3f57ee14bf161d5f4bb94e9caf9716e2b1822), схема `0058`. После явного отзыва клиентом заявки отклонить позднее решение мастера по этой редакции. Сохранить историю и остальные работы клиента. Для C2 зарезервирована `0059` поверх `0058`. Один Draft PR, до слияния независимая проверка C8.
+- **Единственное активное поручение — [M11.1B-R2](tasks/M11_HANDOFF.md#m11-1b-r2).** C1 исправляет `C0-M11.1B-02` в том же [Draft PR #102](https://github.com/Elefesys/ai-service-manager/pull/102) от `8039a05`, кандидат `0059`. После явного нового запроса клиента и сохранения новой редакции разрешить отдельное решение мастера. Прежняя карточка остаётся закрытой.
+- **[M11.1B-R1](tasks/M11_HANDOFF.md#m11-1b-r1) · REVIEW.** На `8039a05` [CI #102](https://github.com/Elefesys/ai-service-manager/actions/runs/49134870789) прошёл 12/12, C0 повторил оба исходных B2. [Парный тест](../tests/m11_1b_withdrawal_revision.py) выявил блокировку новой редакции после отзыва. До приёмки C8 и интеграции результат на main прежний.
+
 - **M11.1B · BLOCKED · `C8-M11.1B-01`.** [Проверка C8](tasks/M11_1B_ACCEPTANCE.md) на `9cf3f57` подтверждает A2–A5 и B1. В B2 ожидание и правка прошли. После отзыва старая команда получила `200 APPROVED`, один Quote перешёл в `QUEUED`. Доставки до остановки не было. [Решение C0](tasks/M11_HANDOFF.md#m11-1b). C1 из матрицы пока NOT RUN.
 - **M11.1A-R3 · INTEGRATED / VERIFIED · A1 PASS.** [C8](tasks/M11_1A_R3_C8_ACCEPTANCE.md) подтвердил закрытие `C0-M11.1A-03` и всю цепочку до напоминания. [#101](https://github.com/Elefesys/ai-service-manager/pull/101) вошёл в main с тем же деревом `7675fb4cc748ab67da47f3e4a8aa43306bb204fc`. [CI PR](https://github.com/Elefesys/ai-service-manager/actions/runs/49066153173) и [push/main](https://github.com/Elefesys/ai-service-manager/actions/runs/49086375712) прошли 12/12. [Решение C0](tasks/M11_HANDOFF.md#m11-1a-r3).
 - **M11.1A-R2-CI · INTEGRATED / VERIFIED.** [#100](https://github.com/Elefesys/ai-service-manager/pull/100) увеличил лимит только для Foundation до 240 минут. [CI PR](https://github.com/Elefesys/ai-service-manager/actions/runs/48950248006) и [push/main](https://github.com/Elefesys/ai-service-manager/actions/runs/48968322345) прошли 12/12. Foundation PostgreSQL в обоих запусках — 1 631/1 631. [Итог C0](tasks/M11_HANDOFF.md#m11-1a-r2-ci).
