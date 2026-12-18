@@ -12,6 +12,8 @@ depends_on = None
 
 PROFILE = "platform.client_request_withdrawal_schema_profile()"
 FORM = "platform.client_withdrawal_form(text)"
+REPRICE_SIZE = "platform.client_reprice_size_mm(text)"
+REPRICE_SOURCE = "platform.client_reprice_source(app.service_requests,jsonb,boolean)"
 RECORD = "platform.record_client_request_withdrawal(platform.messaging_jobs)"
 MATCH = "platform.client_withdrawal_turn(platform.messaging_jobs)"
 REPLAY = "platform.client_withdrawal_turn_replay(uuid,bytea)"
@@ -19,11 +21,18 @@ INGEST = "platform.telegram_ingest_own_text(text,jsonb,uuid)"
 PROCESS = "platform.quote_process_inbox(uuid,uuid)"
 BASIS = "platform.approval_basis(app.service_requests)"
 VALIDITY = "platform.approval_validity(app.approval_requests,app.service_requests,timestamptz)"
+OPEN = "platform.approval_open_scoped(app.service_requests,uuid,text)"
+REVISE = "platform.service_request_revise_scoped(app.conversations,uuid,uuid,uuid,text,jsonb)"
 IMMUTABLE = "platform.owner_decision_immutable()"
-NONFUNCTION = "293204a42e076acce44ab239de066fab0b826e7e361d450e47b2f158f349d6f2"
+NONFUNCTION = "903741471ecae5fc9e2ba9f9f7963a6c22f26bf25e4cf97e8893c4c31b78058d"
 
 COLUMNS = {
-    "platform.inbox_events": ("client_withdrawal_complete",),
+    "platform.inbox_events": (
+        "client_withdrawal_complete",
+        "client_reprice_size_mm",
+        "client_reprice_request_id",
+        "client_reprice_revision",
+    ),
     "platform.messaging_jobs": ("client_withdrawal_claim_hash",),
     "app.approval_requests": (
         "client_withdrawal_inbox_id",
@@ -34,7 +43,14 @@ COLUMNS = {
 }
 
 DDL = (
-    "ALTER TABLE platform.inbox_events ADD COLUMN client_withdrawal_complete boolean",
+    """ALTER TABLE platform.inbox_events
+        ADD COLUMN client_withdrawal_complete boolean,
+        ADD COLUMN client_reprice_size_mm integer CHECK(client_reprice_size_mm>0),
+        ADD COLUMN client_reprice_request_id uuid,
+        ADD COLUMN client_reprice_revision bigint CHECK(client_reprice_revision>1),
+        ADD CONSTRAINT client_reprice_revision_check CHECK (
+          (client_reprice_request_id IS NULL)=(client_reprice_revision IS NULL)
+          AND (client_reprice_revision IS NULL OR client_reprice_size_mm IS NOT NULL))""",
     """ALTER TABLE platform.messaging_jobs ADD COLUMN client_withdrawal_claim_hash bytea,
         ADD CONSTRAINT client_withdrawal_turn_claim_check CHECK (client_withdrawal_claim_hash IS NULL OR (
           kind='PROCESS_TURN' AND step IN ('TEST_CONSUME','GUARDED_TEXT','ESCALATE_OWNER')
@@ -51,6 +67,11 @@ DDL = (
     """CREATE UNIQUE INDEX approval_client_withdrawal_inbox
         ON app.approval_requests(workspace_id,client_withdrawal_inbox_id)
         WHERE client_withdrawal_inbox_id IS NOT NULL""",
+    """ALTER TABLE app.approval_requests DROP CONSTRAINT approval_requests_check1,
+        ADD CONSTRAINT approval_requests_check1 CHECK (
+          (retired_at IS NULL)=(retired_reason IS NULL) AND CASE
+            WHEN client_withdrawn_at IS NULL THEN (retired_at IS NULL)=(retired_by IS NULL)
+            ELSE retired_by IS NULL AND (retired_reason IS NULL OR retired_reason='STALE') END)""",
 )
 
 # NULL means the whole text does not establish a withdrawal. False means it
@@ -70,6 +91,69 @@ BEGIN
     THEN RETURN false; END IF;
   RETURN NULL;
 END $$"""
+
+REPRICE_SIZE_SQL = """CREATE FUNCTION platform.client_reprice_size_mm(p_text text)
+RETURNS integer LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE normalized text; clauses text[]; size_clause text; measurement text;
+  reprice constant text:=
+    '^(прошу (пересчитать цену|рассчитать новую цену)|пересчитайте цену)( по (этой|моей|своей) заявке)?[.!]?$';
+BEGIN
+  normalized:=btrim(regexp_replace(lower(p_text COLLATE pg_catalog.pg_c_utf8),'[[:space:]]+',' ','g'));
+  normalized:=regexp_replace(normalized,'^хочу продолжить (работу )?по (этой|моей|своей) заявке[.!] ','');
+  clauses:=regexp_split_to_array(normalized,'[,!.] ');
+  IF cardinality(clauses) IS DISTINCT FROM 2 THEN RETURN NULL; END IF;
+  size_clause:=CASE WHEN clauses[1] ~ reprice THEN clauses[2] WHEN clauses[2] ~ reprice THEN clauses[1] END;
+  measurement:=regexp_replace(size_clause,'^(новый размер|(меняю|исправляю) размер на) ','');
+  IF measurement IS NOT DISTINCT FROM size_clause THEN RETURN NULL; END IF;
+  RETURN platform.price_size_mm(rtrim(measurement,'.!'));
+END $$"""
+
+REPRICE_SOURCE_SQL = """CREATE FUNCTION platform.client_reprice_source(
+  d app.service_requests, fact jsonb, unassigned boolean
+) RETURNS uuid LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+  WITH last_withdrawal AS MATERIALIZED (
+    SELECT a.client_withdrawn_at,a.request_revision,a.basis->'facts' AS facts
+    FROM app.approval_requests a
+    WHERE (a.workspace_id,a.business_id,a.conversation_id,a.client_id,a.request_id)
+      =(d.workspace_id,d.business_id,d.conversation_id,d.client_id,d.id)
+      AND a.client_withdrawn_at IS NOT NULL
+    ORDER BY a.client_withdrawn_at DESC,a.request_revision DESC LIMIT 1
+  )
+  SELECT i.id FROM last_withdrawal prior
+  JOIN app.conversations c ON (c.workspace_id,c.business_id,c.id,c.client_id)
+    =(d.workspace_id,d.business_id,d.conversation_id,d.client_id)
+  JOIN app.client_identities identity ON (identity.workspace_id,identity.id,identity.client_id)
+    =(c.workspace_id,c.identity_id,c.client_id)
+  JOIN app.messages m ON (m.workspace_id,m.id,m.conversation_id,m.connection_id)
+    =(c.workspace_id,(fact->'source'->>'message_id')::uuid,c.id,c.connection_id)
+  JOIN platform.inbox_events i ON (i.workspace_id,i.message_id,i.connection_id)
+    =(m.workspace_id,m.id,m.connection_id)
+  WHERE d.revision>prior.request_revision AND fact->>'field'='approximate_size'
+    AND fact->>'conflict'='false' AND m.direction='INBOUND' AND m.content_type='TEXT'
+    AND m.version=1 AND m.media_group_id IS NULL AND m.occurred_at>prior.client_withdrawn_at
+    AND i.received_at>prior.client_withdrawn_at AND i.status='PROCESSED' AND i.result_code='PROCESSED'
+    AND (identity.provider,identity.external_user_id)=('TELEGRAM',i.normalized_event->>'sender_id')
+    AND i.provider='TELEGRAM' AND m.text=i.normalized_event->>'text'
+    AND (m.provider_chat_id,m.provider_message_id)
+      =(i.normalized_event->>'chat_id',i.normalized_event->>'message_id')
+    AND i.client_reprice_size_mm=platform.price_size_mm(fact->>'value')
+    AND i.client_reprice_size_mm IS DISTINCT FROM (
+      SELECT platform.price_size_mm(f.value->>'value') FROM jsonb_array_elements(prior.facts) f(value)
+      WHERE f.value->>'field'='approximate_size')
+    AND CASE WHEN unassigned THEN i.client_reprice_request_id IS NULL
+      ELSE (i.client_reprice_request_id,i.client_reprice_revision)=(d.id,d.revision) END
+    AND platform.intake_source_current(d.workspace_id,d.business_id,d.conversation_id,d.client_id,fact->'source')
+    AND NOT EXISTS(SELECT 1 FROM platform.message_material_targets target
+      WHERE (target.workspace_id,target.message_id)=(m.workspace_id,m.id)
+        AND ((target.connection_id,target.conversation_id,target.client_id)
+          IS DISTINCT FROM (c.connection_id,c.id,c.client_id)
+          OR target.max_edit_at IS NOT NULL OR target.undated_seen OR target.deleted))
+    -- This wording names the ongoing work only in a one-work dialogue at receipt.
+    AND NOT EXISTS(SELECT 1 FROM app.service_requests other
+      WHERE (other.workspace_id,other.business_id,other.conversation_id,other.client_id)
+        =(d.workspace_id,d.business_id,d.conversation_id,d.client_id)
+        AND other.id<>d.id AND other.created_at<=i.completed_at)
+$$"""
 
 RECORD_SQL = """CREATE FUNCTION platform.record_client_request_withdrawal(j platform.messaging_jobs)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
@@ -184,12 +268,18 @@ def previous_sql():
     sql, definitions = previous.schema_sql(profile, sql, callers, replace)
     inbox = scripts.get_revision("0030").module.FUNCTIONS
     approval = scripts.get_revision("0028").module.FUNCTIONS
+    intents = {
+        signature: body
+        for signature, body, _ in scripts.get_revision("0031").module._agent_shared_bodies()
+    }
     original = {
         previous.ENQUEUE: definitions[previous.ENQUEUE],
         INGEST: inbox[INGEST],
         PROCESS: inbox[PROCESS],
         BASIS: approval[BASIS],
         VALIDITY: approval[VALIDITY],
+        OPEN: intents[OPEN],
+        REVISE: intents[REVISE],
         IMMUTABLE: approval[IMMUTABLE],
     }
     for signature, definition in original.items():
@@ -202,21 +292,24 @@ def inbox_sql(original, replace):
     ingest = replace(
         original[INGEST],
         "result jsonb; recorded_at",
-        "result jsonb; withdrawal boolean; recorded_at",
+        "result jsonb; withdrawal boolean; reprice_size integer; recorded_at",
     )
     ingest = replace(
         ingest,
         "          r:=platform.quote_reply_snapshot",
         """          withdrawal:=platform.client_withdrawal_form(p->'legacy_v1'->'event'->>'text');
+          reprice_size:=platform.client_reprice_size_mm(p->'legacy_v1'->'event'->>'text');
           r:=platform.quote_reply_snapshot""",
     )
     ingest = replace(
         ingest,
         "      RETURN result;",
-        """      IF withdrawal IS NOT NULL AND (result->>'code',result->>'result_code',
+        """      IF (withdrawal IS NOT NULL OR reprice_size IS NOT NULL)
+        AND (result->>'code',result->>'result_code',
         (result->>'workspace_id')::uuid,(result->>'connection_id')::uuid)
         =('ACCEPTED','QUEUED',bound.workspace_id,bound.connection_id) THEN
-        UPDATE platform.inbox_events SET client_withdrawal_complete=withdrawal
+        UPDATE platform.inbox_events SET (client_withdrawal_complete,client_reprice_size_mm)
+          =(withdrawal,reprice_size)
           WHERE (workspace_id,id,connection_id)=(bound.workspace_id,(result->>'inbox_id')::uuid,bound.connection_id);
       END IF;
       RETURN result;""",
@@ -282,6 +375,9 @@ def schema_sql(previous, profile, callers, original, replace):
             """      IF EXISTS(SELECT 1 FROM app.approval_requests withdrawn
         WHERE (withdrawn.workspace_id,withdrawn.request_id)=(p_draft.workspace_id,p_draft.id)
           AND withdrawn.client_withdrawn_at IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(p_draft.facts) f(value)
+          WHERE f.value->>'field'='approximate_size'
+            AND platform.client_reprice_source(p_draft,f.value,false) IS NOT NULL)
         THEN RETURN NULL; END IF;
       material:=platform.service_assessment_material(p_draft);""",
         ),
@@ -290,6 +386,24 @@ def schema_sql(previous, profile, callers, original, replace):
             "      IF p.expires_at<=moment THEN RETURN 'EXPIRED'; END IF;",
             """      IF p.client_withdrawn_at IS NOT NULL THEN RETURN 'STALE'; END IF;
       IF p.expires_at<=moment THEN RETURN 'EXPIRED'; END IF;""",
+        ),
+        OPEN: replace(
+            original[OPEN],
+            "SET retired_at=moment,retired_reason=validity,retired_by=actor",
+            """SET retired_at=moment,retired_reason=validity,
+          retired_by=CASE WHEN p.client_withdrawn_at IS NULL THEN actor END""",
+        ),
+        REVISE: replace(
+            original[REVISE],
+            "        effect:='REVISE';",
+            """        -- Bind the verified client message to this saved size revision exactly once.
+        IF p_actor IS NOT NULL AND selected_field='approximate_size' THEN
+          UPDATE platform.inbox_events SET (client_reprice_request_id,client_reprice_revision)
+            =(draft.id,draft.revision)
+            WHERE (workspace_id,id)=(draft.workspace_id,platform.client_reprice_source(draft,fact,true))
+              AND client_reprice_request_id IS NULL;
+        END IF;
+        effect:='REVISE';""",
         ),
         IMMUTABLE: replace(
             original[IMMUTABLE],
@@ -318,6 +432,8 @@ def schema_sql(previous, profile, callers, original, replace):
     }
     definitions = existing | {
         FORM: FORM_SQL,
+        REPRICE_SIZE: REPRICE_SIZE_SQL,
+        REPRICE_SOURCE: REPRICE_SOURCE_SQL,
         RECORD: RECORD_SQL,
         MATCH: MATCH_SQL,
         REPLAY: REPLAY_SQL,
@@ -340,8 +456,8 @@ def schema_sql(previous, profile, callers, original, replace):
         rows.append(f"('{signature}','{digest}','{language}',{definer},'{volatility}',{allowed})")
     profile = replace(profile, previous.PROFILE, PROFILE)
     profile = profile.replace(" AS (VALUES ", " AS (VALUES " + ",\n".join(rows) + ",\n", 1)
-    profile = replace(profile, "FROM functions)=601", "FROM functions)=606")
-    profile = replace(profile, "FROM expected)=600", "FROM expected)=605")
+    profile = replace(profile, "FROM functions)=601", "FROM functions)=608")
+    profile = replace(profile, "FROM expected)=600", "FROM expected)=607")
     for table, added_columns in COLUMNS.items():
         columns = re.search(r"\('" + re.escape(table) + r"',ARRAY\[[^\]]+\]::text\[\]\)", profile)[
             0
@@ -356,7 +472,7 @@ def upgrade():
     profile, definitions = schema_sql(*previous_sql())
     for sql in (*DDL, *definitions.values(), profile):
         op.execute(sql)
-    for signature in (FORM, RECORD, MATCH, REPLAY, PROFILE):
+    for signature in (FORM, REPRICE_SIZE, REPRICE_SOURCE, RECORD, MATCH, REPLAY, PROFILE):
         op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC,asm_runtime")
 
 
@@ -370,8 +486,11 @@ def downgrade():
       END $$""")
     for sql in (*callers.values(), *original.values()):
         op.execute(sql.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1))
-    for signature in (PROFILE, REPLAY, MATCH, RECORD, FORM):
+    for signature in (PROFILE, REPLAY, MATCH, RECORD, REPRICE_SOURCE, REPRICE_SIZE, FORM):
         op.execute(f"DROP FUNCTION {signature}")
+    op.execute("""ALTER TABLE app.approval_requests DROP CONSTRAINT approval_requests_check1,
+        ADD CONSTRAINT approval_requests_check1 CHECK (
+          (retired_at IS NULL)=(retired_reason IS NULL) AND (retired_at IS NULL)=(retired_by IS NULL))""")
     for table, columns in COLUMNS.items():
         op.execute(
             f"ALTER TABLE {table} " + ", ".join(f"DROP COLUMN {column}" for column in columns)

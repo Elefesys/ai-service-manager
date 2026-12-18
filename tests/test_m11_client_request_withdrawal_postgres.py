@@ -1,4 +1,4 @@
-"""M11.1B-R1 contract through the Telegram inbox, real connections and OWNER API."""
+"""M11.1B withdrawal and new price revision through Telegram and the OWNER API."""
 
 import asyncio
 import json
@@ -38,6 +38,7 @@ from test_auth_postgres import LOGIN, browser
 from test_m2_1_schema_postgres import _migrate
 from test_m2_3_db_postgres import BOT, OWNER, observed
 from test_m3_1_native_context_postgres import claim_job, scalar
+from test_m4_delivery_postgres import run_turn
 from test_m5_intake_postgres import next_turn, summary
 from test_m6_owner_decisions_postgres import (
     CONFIRM,
@@ -51,12 +52,15 @@ from test_m6_owner_decisions_postgres import (
 from test_m6_pricing_postgres import MANUAL, draft_for_size, publish, sign_in
 from test_m6_quote_acceptance_postgres import new_reply, process, telegram_inbox, tg_reply
 from test_m6_service_assessments_api_postgres import create_draft
+from test_m6_service_requests_api_postgres import route as request_route
+from test_m6_service_requests_postgres import revise_body
 from test_m9_owner_decision_wait_postgres import at, ready, restarted, sql, wait
 from test_m11_accepted_quote_turn_postgres import consumer, turn_id
 from test_tenancy_postgres import BA, BB, A, B
 
 pytestmark = pytest.mark.integration
 WITHDRAW = "Я отзываю свою заявку!"
+REPRICE = "Прошу пересчитать цену по этой заявке. Новый размер 2,8 см."
 
 
 async def pending(h, auth, *, timer=False):
@@ -111,6 +115,125 @@ async def no_commercial_effect(h):
         )
         == 0
     )
+
+
+async def new_revision_input(h, message, **telegram_fields):
+    # Telegram dates are integral seconds. Use a provably later client source.
+    await asyncio.sleep(1.05)
+    reply = await new_reply(h, message, **telegram_fields)
+    assert reply.code == "PROCESSED"
+    return reply.message_id, await consumer(h, await turn_id(h, reply.message_id))
+
+
+async def withdraw_before_revision(h, auth, url, card, token):
+    _, claim = await new_revision_input(h, WITHDRAW)
+    assert await h.kernel.enqueue_ai(claim) is None
+    old = url + "/" + card["approval_id"]
+    assert (await owner_get(auth, old))["status"] == "STALE"
+    await assert_denial(auth, old, token, CONFIRM, 409, "STALE_STATE")
+    fact = await withdrawal_fact(h, card["approval_id"])
+    assert fact["revision"] == int(card["request_revision"]) and fact["retired_by"] is None
+    return fact
+
+
+async def save_revision_source(h, auth, card, token, message_id, field="approximate_size"):
+    cid, request = UUID(card["conversation_id"]), card["request_id"]
+    projection = await summary(h, cid)
+    read = await auth.client.get(request_route(cid), params={"request_id": request})
+    assert read.status_code == 200
+    body = revise_body(projection, read.json(), field)
+    assert str(body["source"]["message_id"]) == str(message_id)
+    result = await auth.client.patch(
+        f"{request_route(cid)}/{request}",
+        headers=token | {"Idempotency-Key": str(uuid4())},
+        json=body,
+    )
+    assert (result.status_code, result.json()) == (200, {"request_id": request})
+    after = await auth.client.get(request_route(cid), params={"request_id": request})
+    assert after.status_code == 200
+    return after.json()["revision"]
+
+
+@pytest.mark.parametrize("withdrawn", [False, True], ids=["control", "after-withdrawal"])
+async def test_reprice_allows_one_approval_for_the_saved_revision(scheduling_pg, auth, withdrawn):
+    h = scheduling_pg
+    url, card, token, worker, model = await pending(h, auth)
+    old = url + "/" + card["approval_id"]
+    fact = await withdraw_before_revision(h, auth, url, card, token) if withdrawn else None
+
+    message, claim = await new_revision_input(h, REPRICE)
+    model.values = {"approximate_size": "2,8 см"}
+    model.correction = True
+    await run_turn(h, worker, claim)
+    assert await save_revision_source(h, auth, card, token, message) == "2"
+
+    fresh, repeat = await asyncio.gather(
+        owner_open(auth, url, token, "2"), owner_open(auth, url, token, "2")
+    )
+    assert fresh == repeat
+    assert (fresh["request_id"], fresh["status"], fresh["can_resolve"], fresh["decision"]) == (
+        card["request_id"],
+        "PENDING",
+        True,
+        None,
+    )
+    assert fresh["approval_id"] != card["approval_id"]
+    stale = await owner_get(auth, old)
+    assert (stale["status"], stale["can_resolve"], stale["decision"]) == ("STALE", False, None)
+    async with browser(auth.settings) as (_, client):
+        fresh_owner = SimpleNamespace(client=client, password=auth.password)
+        fresh_token = await sign_in(fresh_owner)
+        await assert_denial(fresh_owner, old, fresh_token, CONFIRM, 409, "STALE_STATE")
+    assert await withdrawal_fact(h, card["approval_id"]) == fact
+    await no_commercial_effect(h)
+
+    if withdrawn:
+        # A later owner edit retains the size fact but cannot reuse its permission.
+        later, next_claim = await new_revision_input(h, "Место татуировки — запястье.")
+        model.values = {"placement": "запястье"}
+        await run_turn(h, worker, next_claim)
+        assert await save_revision_source(h, auth, card, token, later, "placement") == "3"
+        await assert_denial(auth, url, token, {"expected_revision": "3"}, 409, "STALE_STATE")
+        await no_commercial_effect(h)
+
+
+@pytest.mark.parametrize("source", ["earlier", "neutral", "model-size", "quote", "two-works"])
+async def test_revision_without_current_client_reprice_is_blocked(scheduling_pg, auth, source):
+    h = scheduling_pg
+    url, card, token, worker, model = await pending(h, auth)
+    if source != "earlier":
+        await withdraw_before_revision(h, auth, url, card, token)
+    if source == "two-works":
+        model.values = {
+            "idea": "bird",
+            "placement": "shoulder",
+            "approximate_size": "21 mm",
+            "style": "linework",
+        }
+        model.switch = True
+        await next_turn(h, worker, "Separate bird shoulder, 21 mm, linework")
+        cid = UUID(card["conversation_id"])
+        assert await create_draft(auth, cid, token, await summary(h, cid)) != card["request_id"]
+        model.switch = False
+
+    message_text = "Предпочитаю размер 28 mm." if source == "neutral" else REPRICE
+    telegram_fields = (
+        {"entities": [{"type": "blockquote", "offset": 0, "length": len(message_text)}]}
+        if source == "quote"
+        else {}
+    )
+    message, claim = await new_revision_input(h, message_text, **telegram_fields)
+    # The model can quote a numeric substring, but it does not attest the measurement.
+    value = {"model-size": "8 см", "neutral": "28 mm"}.get(source, "2,8 см")
+    model.values = {"approximate_size": value}
+    model.correction = True
+    await run_turn(h, worker, claim)
+    if source == "earlier":
+        await withdraw_before_revision(h, auth, url, card, token)
+    assert await save_revision_source(h, auth, card, token, message) == "2"
+    await assert_denial(auth, url, token, {"expected_revision": "2"}, 409, "STALE_STATE")
+    await assert_denial(auth, url + "/" + card["approval_id"], token, CONFIRM, 409, "STALE_STATE")
+    await no_commercial_effect(h)
 
 
 async def wait_for_blocked_transaction(h):

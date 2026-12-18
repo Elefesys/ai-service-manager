@@ -190,10 +190,10 @@ ACCEPTED_QUOTE_TURN_COLUMN_COUNT = 1770
 ACCEPTED_QUOTE_TURN_NONFUNCTION_SHA256 = (
     "d5f823510e6de2aa2d660fe06bb19e430fb744944d848265baf12ca137786107"
 )
-CLIENT_WITHDRAWAL_FUNCTION_COUNT = 606
-CLIENT_WITHDRAWAL_COLUMN_COUNT = 1776
+CLIENT_WITHDRAWAL_FUNCTION_COUNT = 608
+CLIENT_WITHDRAWAL_COLUMN_COUNT = 1779
 CLIENT_WITHDRAWAL_NONFUNCTION_SHA256 = (
-    "293204a42e076acce44ab239de066fab0b826e7e361d450e47b2f158f349d6f2"
+    "903741471ecae5fc9e2ba9f9f7963a6c22f26bf25e4cf97e8893c4c31b78058d"
 )
 OPS_RECOVERY_TABLES = {
     "platform.ops_recovery_permissions",
@@ -736,7 +736,12 @@ def source_catalog(root, revision="0013"):
     if revision >= "0058":
         ops_columns["platform.messaging_jobs"] = ["accepted_quote_claim_hash"]
     if revision >= "0059":
-        ops_columns["platform.inbox_events"] = ["client_withdrawal_complete"]
+        ops_columns["platform.inbox_events"] = [
+            "client_withdrawal_complete",
+            "client_reprice_size_mm",
+            "client_reprice_request_id",
+            "client_reprice_revision",
+        ]
         ops_columns["platform.messaging_jobs"].append("client_withdrawal_claim_hash")
     require(
         all(
