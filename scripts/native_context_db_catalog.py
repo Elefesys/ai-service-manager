@@ -190,6 +190,11 @@ ACCEPTED_QUOTE_TURN_COLUMN_COUNT = 1770
 ACCEPTED_QUOTE_TURN_NONFUNCTION_SHA256 = (
     "d5f823510e6de2aa2d660fe06bb19e430fb744944d848265baf12ca137786107"
 )
+CLIENT_WITHDRAWAL_FUNCTION_COUNT = 609
+CLIENT_WITHDRAWAL_COLUMN_COUNT = 1783
+CLIENT_WITHDRAWAL_NONFUNCTION_SHA256 = (
+    "a7d5a42f6e1eac8ce21e64dfd585180997e615a2b4f691e734d7ff788e4fb20b"
+)
 OPS_RECOVERY_TABLES = {
     "platform.ops_recovery_permissions",
     "platform.ops_recovery_receipts",
@@ -412,6 +417,7 @@ def capture_source(root, revision="0013"):
             "0056",
             "0057",
             "0058",
+            "0059",
         },
         "Unsupported catalog revision",
     )
@@ -711,6 +717,7 @@ def source_catalog(root, revision="0013"):
             "0056": TURN_VISION_FUNCTION_COUNT,
             "0057": TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT,
             "0058": ACCEPTED_QUOTE_TURN_FUNCTION_COUNT,
+            "0059": CLIENT_WITHDRAWAL_FUNCTION_COUNT,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -728,6 +735,18 @@ def source_catalog(root, revision="0013"):
         ops_columns["app.outbox_events"] = ["dispatch_started_at"]
     if revision >= "0058":
         ops_columns["platform.messaging_jobs"] = ["accepted_quote_claim_hash"]
+    if revision >= "0059":
+        ops_columns["platform.inbox_events"] = [
+            "client_withdrawal_complete",
+            "client_reprice_size_mm",
+            "client_reprice_request_id",
+            "client_reprice_revision",
+            "client_withdrawal_request_id",
+            "client_withdrawal_request_revision",
+            "client_withdrawal_source_version",
+            "client_withdrawal_size_mm",
+        ]
+        ops_columns["platform.messaging_jobs"].append("client_withdrawal_claim_hash")
     require(
         all(
             columns[t] == list(c) + ops_columns.get(t, [])
@@ -781,6 +800,7 @@ def source_catalog(root, revision="0013"):
             "0056": 125 + len(OPS_RECOVERY_TABLES),
             "0057": 125 + len(OPS_RECOVERY_TABLES),
             "0058": 125 + len(OPS_RECOVERY_TABLES),
+            "0059": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -1091,11 +1111,14 @@ def compare_embedded_profile(expected):
             "0056",
             "0057",
             "0058",
+            "0059",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.accepted_quote_turn_schema_profile()"
+        "platform.client_request_withdrawal_schema_profile()"
+        if revision == "0059"
+        else "platform.accepted_quote_turn_schema_profile()"
         if revision == "0058"
         else "platform.telegram_service_request_schema_profile()"
         if revision == "0057"
@@ -1248,6 +1271,7 @@ def compare_embedded_profile(expected):
             "0056": TURN_VISION_FUNCTION_COUNT - 1,
             "0057": TELEGRAM_SERVICE_REQUEST_FUNCTION_COUNT - 1,
             "0058": ACCEPTED_QUOTE_TURN_FUNCTION_COUNT - 1,
+            "0059": CLIENT_WITHDRAWAL_FUNCTION_COUNT - 1,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1324,6 +1348,7 @@ def compare_embedded_profile(expected):
             "0056": 125 + len(OPS_RECOVERY_TABLES),
             "0057": 125 + len(OPS_RECOVERY_TABLES),
             "0058": 125 + len(OPS_RECOVERY_TABLES),
+            "0059": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1469,6 +1494,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0056",
             "0057",
             "0058",
+            "0059",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1518,6 +1544,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0056": TURN_VISION_NONFUNCTION_SHA256,
                 "0057": TURN_VISION_NONFUNCTION_SHA256,
                 "0058": ACCEPTED_QUOTE_TURN_NONFUNCTION_SHA256,
+                "0059": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3634,7 +3661,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0058"),
+            source_catalog(ROOT, "0059"),
         )
 
     def persist_partition(self, work):
@@ -3818,7 +3845,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0058"
+            and source["expected_revision"] == "0059"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

@@ -86,7 +86,7 @@ async def test_populated_upgrade_preserves_acceptance_and_replays_the_winning_cl
         agreement = (await read(h, auth, url))["agreement"]
         source = await consumer(h, await turn_id(h, inbound.message_id))
     finally:
-        await _migrate("upgrade", "0058")
+        await _migrate("upgrade", "0059")
     async with h.migrator.connect() as connection:
         await assert_current_schema(connection)
     assert (await read(h, auth, url))["agreement"] == agreement
