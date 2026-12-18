@@ -16,6 +16,9 @@ import uvicorn
 from asm.ai.contracts import AdapterResponse, validate_conversation_result
 from asm.messaging.database import MessagingDatabase
 from asm.messaging.errors import Code, MessagingError
+from asm.service_requests.approvals import OpenApproval
+from asm.service_requests.repository import ServiceRequestRepository
+from asm.telegram.database import TelegramIngress
 from generic_pg_schema import assert_current_schema, assert_schema
 from m5_knowledge_search_fixtures import owner_unit
 from m11_1b import configured_terms, pending_decision
@@ -49,9 +52,9 @@ from test_m6_owner_decisions_postgres import (
     owner_open,
     owner_post,
 )
-from test_m6_pricing_postgres import MANUAL, draft_for_size, publish, sign_in
+from test_m6_pricing_postgres import FIXED, MANUAL, draft_for_size, price, publish, sign_in
 from test_m6_quote_acceptance_postgres import new_reply, process, telegram_inbox, tg_reply
-from test_m6_service_assessments_api_postgres import create_draft
+from test_m6_service_assessments_api_postgres import create_draft, request_assessment
 from test_m6_service_requests_api_postgres import route as request_route
 from test_m6_service_requests_postgres import revise_body
 from test_m9_owner_decision_wait_postgres import at, ready, restarted, sql, wait
@@ -92,6 +95,18 @@ async def withdrawal_fact(h, approval):
             AND a.client_withdrawn_at IS NOT NULL)""",
         w=A,
         id=approval,
+    )
+
+
+async def request_withdrawals(h, request_id):
+    return await scalar(
+        h,
+        """SELECT coalesce(jsonb_agg(jsonb_build_object('inbox',id,'message',message_id,
+          'revision',client_withdrawal_request_revision,'version',client_withdrawal_source_version,
+          'size_mm',client_withdrawal_size_mm) ORDER BY completed_at,id),'[]')
+          FROM platform.inbox_events WHERE (workspace_id,client_withdrawal_request_id)=(:w,:r)""",
+        w=A,
+        r=UUID(str(request_id)),
     )
 
 
@@ -244,6 +259,207 @@ async def wait_for_blocked_transaction(h):
             WHERE NOT granted AND locktype IN ('advisory','transactionid','tuple'))""",
         ):
             await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("when", ["none", "before-save", "before-open", "after-open"])
+async def test_second_withdrawal_controls_the_new_approval(scheduling_pg, auth, when):
+    h = scheduling_pg
+    url, original, token, worker, model = await pending(h, auth)
+    request = original["request_id"]
+    original_fact = await withdraw_before_revision(h, auth, url, original, token)
+    source, claim = await new_revision_input(h, REPRICE)
+    model.values = {"approximate_size": "2,8 см"}
+    model.correction = True
+    await run_turn(h, worker, claim)
+
+    async def cancel_again():
+        message, claim = await new_revision_input(h, "Отзываю заявку.")
+        assert await h.kernel.enqueue_ai(claim) is None
+        return str(message)
+
+    second = await cancel_again() if when == "before-save" else None
+    assert await save_revision_source(h, auth, original, token, source) == "2"
+    if when == "before-open":
+        second = await cancel_again()
+    if when in {"before-save", "before-open"}:
+        for _ in range(2):
+            await assert_denial(auth, url, token, {"expected_revision": "2"}, 409, "STALE_STATE")
+        assert (
+            await scalar(h, "SELECT count(*) FROM app.approval_requests WHERE workspace_id=:w", w=A)
+            == 1
+        )
+    else:
+        opened = await owner_open(auth, url, token, "2")
+        assert opened["status"] == "PENDING" and opened["can_resolve"]
+        target = url + "/" + opened["approval_id"]
+        if when == "after-open":
+            second = await cancel_again()
+            closed = await owner_get(auth, target)
+            assert (closed["status"], closed["can_resolve"], closed["decision"]) == (
+                "STALE",
+                False,
+                None,
+            )
+            await assert_denial(auth, target, token, CONFIRM, 409, "STALE_STATE")
+        else:
+            # A delayed message predating the saved client source cannot close r2.
+            earlier = await scalar(
+                h,
+                "SELECT extract(epoch FROM occurred_at)::bigint FROM app.messages WHERE id=:m",
+                m=source,
+            )
+            assert (await new_reply(h, WITHDRAW, old_date=earlier - 1)).code == "PROCESSED"
+            assert (await owner_post(auth, target, token, CONFIRM))["status"] == "APPROVED"
+            assert await scalar(
+                h,
+                """SELECT jsonb_build_array(
+                 (SELECT count(*) FROM app.owner_decisions WHERE workspace_id=:w),
+                 (SELECT count(*) FROM app.quotes WHERE (workspace_id,request_id,request_revision)=(:w,:r,2)),
+                 (SELECT count(*) FROM app.outbox_events WHERE workspace_id=:w
+                   AND kind='SEND_QUOTE_TEXT' AND status='PENDING'))""",
+                w=A,
+                r=UUID(request),
+            ) == [1, 1, 1]
+
+    assert await withdrawal_fact(h, original["approval_id"]) == original_fact
+    await assert_denial(
+        auth, url + "/" + original["approval_id"], token, CONFIRM, 409, "STALE_STATE"
+    )
+    recorded = await request_withdrawals(h, request)
+    assert recorded[0]["message"] == original_fact["message"] and recorded[0]["size_mm"] == 20
+    if when == "none":
+        assert len(recorded) == 1
+        return
+    revision, size = (1, 20) if when == "before-save" else (2, 28)
+    assert [(row["message"], row["revision"], row["size_mm"]) for row in recorded] == [
+        (original_fact["message"], 1, 20),
+        (second, revision, size),
+    ]
+    await no_commercial_effect(h)
+    if when == "before-open":
+        later, claim = await new_revision_input(h, "Пересчитайте цену. Новый размер 32 мм.")
+        model.values = {"approximate_size": "32 мм"}
+        await run_turn(h, worker, claim)
+        assert await save_revision_source(h, auth, original, token, later) == "3"
+        opened = await owner_open(auth, url, token, "3")
+        assert opened["can_resolve"] and opened == await owner_open(auth, url, token, "3")
+        assert await request_withdrawals(h, request) == recorded
+        await no_commercial_effect(h)
+
+
+@pytest.mark.parametrize("withdrawal_first", [True, False], ids=["withdrawal-first", "open-first"])
+async def test_first_withdrawal_serializes_with_open_and_replays(
+    scheduling_pg, auth, withdrawal_first
+):
+    h = scheduling_pg
+    await publish(h, contract())
+    token = await sign_in(auth)
+    cid, worker, model, _, request = await draft_for_size(h, auth, token, "20 mm", telegram=True)
+    url = endpoint(cid, request)
+    await asyncio.sleep(1.05)
+    event = tg_reply(h, "Отзываю заявку.")
+    receipt = await telegram_inbox(h, event)
+    claim = await claim_job(h, receipt.job_id)
+    command = {"expected_revision": "1"}
+
+    if withdrawal_first:
+        written, release = asyncio.Event(), asyncio.Event()
+
+        async def hold_commit(point):
+            if point == "process_before_commit":
+                written.set()
+                await release.wait()
+
+        database = MessagingDatabase(h.runtime.engine, barrier=hold_commit)
+        async with asyncio.TaskGroup() as tasks:
+            inbox = tasks.create_task(database.process_inbox(claim))
+            try:
+                await asyncio.wait_for(written.wait(), 5)
+                owner = tasks.create_task(auth.client.post(url, headers=token, json=command))
+                await wait_for_blocked_transaction(h)
+                assert not owner.done()
+            finally:
+                release.set()
+        assert (
+            owner.result().status_code == 409
+            and owner.result().json()["error"]["code"] == "STALE_STATE"
+        )
+        assert (
+            await scalar(h, "SELECT count(*) FROM app.approval_requests WHERE workspace_id=:w", w=A)
+            == 0
+        )
+    else:
+        opened_first = asyncio.Event()
+
+        async def process_after_open():
+            await opened_first.wait()
+            return await h.kernel.process_inbox(claim)
+
+        async with asyncio.TaskGroup() as tasks:
+            inbox = tasks.create_task(process_after_open())
+            async with owner_unit(h) as unit:
+                opened = await ServiceRequestRepository(unit).approval_open(
+                    BA, cid, UUID(request), OpenApproval(**command)
+                )
+                assert opened is not None and opened.can_resolve
+                opened_first.set()
+                await wait_for_blocked_transaction(h)
+                assert not inbox.done()
+        target = url + "/" + opened.approval_id
+        closed = await owner_get(auth, target)
+        assert (closed["status"], closed["can_resolve"], closed["decision"]) == (
+            "STALE",
+            False,
+            None,
+        )
+        await assert_denial(auth, target, token, CONFIRM, 409, "STALE_STATE")
+
+    result = inbox.result()
+    assert result.code == "PROCESSED"
+    recorded = await request_withdrawals(h, request)
+    assert [
+        (row["inbox"], row["message"], row["revision"], row["size_mm"]) for row in recorded
+    ] == [(str(receipt.inbox_id), str(result.message_id), 1, 20)]
+    source = await consumer(h, await turn_id(h, result.message_id))
+    assert await h.kernel.enqueue_ai(source) is None
+    async with restarted(h.adapter) as fresh:
+        replay = await TelegramIngress(fresh.database, BOT).ingest_update(event, uuid4())
+        assert replay.code == "DUPLICATE" and replay.inbox_id == receipt.inbox_id
+        assert await fresh.database.enqueue_ai(source) is None
+    assert await request_withdrawals(h, request) == recorded
+    assert len(model.requests) == 1
+    await assert_denial(auth, url, token, command, 409, "STALE_STATE")
+    await no_commercial_effect(h)
+
+    if withdrawal_first:
+        message, new_claim = await new_revision_input(h, REPRICE)
+        model.values = {"approximate_size": "2,8 см"}
+        model.correction = True
+        await run_turn(h, worker, new_claim)
+        card = {"conversation_id": str(cid), "request_id": request}
+        assert await save_revision_source(h, auth, card, token, message) == "2"
+        assert (await owner_open(auth, url, token, "2"))["can_resolve"]
+        await no_commercial_effect(h)
+
+
+async def test_withdrawal_blocks_automatic_quote_from_fixed_terms(scheduling_pg, auth):
+    h = scheduling_pg
+    await publish(
+        h, contract(price=FIXED, duration={"mode": "FIXED", "minutes": 90, "rule_note": None})
+    )
+    token = await sign_in(auth)
+    cid, _, _, _, request = await draft_for_size(h, auth, token, "20 mm", telegram=True)
+    url = f"{request_route(cid)}/{request}"
+    _, claim = await new_revision_input(h, WITHDRAW)
+    assert await h.kernel.enqueue_ai(claim) is None
+    assessment = await request_assessment(auth, url + "/assessment", token)
+    calculation = await price(auth, url + "/pricing", token)
+    assert (
+        assessment["occupied_minutes"] == 90
+        and calculation["amount_minor"] == FIXED["amount_minor"]
+    )
+    assert (await owner_get(auth, url + "/quote"))["quote"] is None
+    await no_commercial_effect(h)
 
 
 async def show_withdrawn_approval(app, auth, card):
@@ -435,6 +651,7 @@ async def test_owner_decision_wins_on_a_separate_connection(scheduling_pg, auth)
             go.set()
     assert client.result().code == "PROCESSED" and decision["status"] == "APPROVED"
     assert await withdrawal_fact(h, card["approval_id"]) is None
+    assert await request_withdrawals(h, card["request_id"]) == []
     view = await owner_get(auth, url + "/" + card["approval_id"])
     assert view["status"] == "APPROVED" and view["decision"] == decision["decision"]
     print("M11.1B-R1 owner committed first; original decision remains APPROVED")

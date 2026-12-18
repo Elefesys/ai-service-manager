@@ -1911,6 +1911,7 @@ async def test_runtime_roles_policies_functions_and_platform_surface(db):
             native_profiles["platform.client_request_withdrawal_schema_profile()"] = (True, False)
             for signature in (
                 "platform.client_withdrawal_form(text)",
+                "platform.client_request_last_withdrawal(app.service_requests)",
                 "platform.client_reprice_size_mm(text)",
                 "platform.client_reprice_source(app.service_requests,jsonb,boolean)",
                 "platform.record_client_request_withdrawal(platform.messaging_jobs)",
