@@ -40,6 +40,7 @@ from test_m8_payment_reconciliation_r1_postgres import effects
 from test_m8_refund_postgres import (
     activity,
     balance,
+    finish_acceptance_turn,
     refund_status,
     refund_worker,
     request_refund,
@@ -163,6 +164,7 @@ async def test_manual_receipts_recover_and_preserve_money_and_visit(
     hold = await hold_at_four(h, auth, token, work, day)
     assert (await receipt_view(auth, work, hold))["items"] == []
 
+    await finish_acceptance_turn(h, work)
     payment = await cash(auth, token, work, hold, "p7-first-cash")
     assert await cash(auth, token, work, hold, "p7-first-cash") == payment
     assert (await receipt_view(auth, work, hold))["items"] == []

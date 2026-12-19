@@ -22,8 +22,8 @@ function fixtureOwner() {
   const file = process.env.ASM_BROWSER_FIXTURE_FILE;
   const password = process.env.ASM_BROWSER_PASSWORD_FILE;
   if (!file || !password) throw new Error('E2E_FISCAL_PRIVATE_FIXTURES_REQUIRED');
-  const fixture = JSON.parse(readFileSync(file, 'utf8')) as {messaging_fixtures: {knowledge: Owner}};
-  return {owner: fixture.messaging_fixtures.knowledge, password: readFileSync(password, 'utf8')};
+  const fixture = JSON.parse(readFileSync(file, 'utf8')) as {calendar_base: string; messaging_fixtures: {knowledge: Owner}};
+  return {owner: fixture.messaging_fixtures.knowledge, password: readFileSync(password, 'utf8'), calendarBase: fixture.calendar_base};
 }
 
 async function fixture<T>(role: 'browser-provision' | 'browser-runtime', action: string, args: string[] = []): Promise<T> {
@@ -76,7 +76,7 @@ async function publishService(page: Page, name: string, deposit: 'NONE' | 'FIXED
   await expect(settings.getByRole('heading', {name: `${name} · Активна`, exact: true})).toBeVisible();
 }
 
-async function prepareVisit(page: Page, owner: Owner, variant: string, ahead: number, holdMinutes = 5) {
+async function prepareVisit(page: Page, owner: Owner, calendarBase: string, variant: string, ahead: number, holdMinutes = 5) {
   const scope = [owner.workspace_id, owner.business_id, owner.user_account_id];
   async function intake<T>(phase: FixturePhase, args: string[] = []) {
     return fixture<T>('browser-runtime', 'fiscal-intake', ['--fiscal-variant', variant,
@@ -135,7 +135,7 @@ async function prepareVisit(page: Page, owner: Owner, variant: string, ahead: nu
     timezone: 'Asia/Novosibirsk', week: Array.from({length: 7}, (_, weekday) => ({weekday, start_minute: 570, end_minute: 1080}))}) : initial;
   const policy = await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
     buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60, horizon_days: 31, offer_ttl_minutes: 10, hold_ttl_minutes: holdMinutes});
-  const target = new Date(`${schedule.date}T00:00:00Z`);
+  const target = new Date(`${calendarBase}T00:00:00Z`);
   target.setUTCDate(target.getUTCDate() + ahead);
   const day = target.toISOString().slice(0, 10);
   await configure({action: 'exception', expected_version: policy.schedule_version, date: day, windows: [{start_minute: 945, end_minute: 1080}]});
@@ -155,14 +155,14 @@ test('@narrow M8.3 shows linked test receipt duties and keeps the original payme
   page.setDefaultTimeout(12000);
   const narrow = info.project.name === 'chromium-narrow';
   const variant = narrow ? 'fiscal-narrow' : 'fiscal-desktop';
-  const {owner, password} = fixtureOwner();
+  const {owner, password, calendarBase} = fixtureOwner();
   await page.goto('/');
   await page.getByLabel('Логин', {exact: true}).fill(owner.login);
   await page.getByLabel('Пароль', {exact: true}).fill(password);
   await page.getByRole('button', {name: 'Войти', exact: true}).click();
   await chooseBusiness(page, owner);
   await publishService(page, `Synthetic intake consultation ${variant} ${randomUUID()}`);
-  const {session, refs, day, scope, choose} = await prepareVisit(page, owner, variant, narrow ? 27 : 26);
+  const {session, refs, day, scope, choose} = await prepareVisit(page, owner, calendarBase, variant, narrow ? 27 : 26);
   const {choice: hold} = await choose();
   if (hold.outcome !== 'HELD') throw new Error('E2E_FISCAL_HOLD_REQUIRED');
   await fixture('browser-provision', 'fiscal-profile', []);
@@ -315,7 +315,7 @@ test('@narrow M8.4A opens the original late-payment work from Action Center', as
   const narrow = info.project.name === 'chromium-narrow';
   const variant = narrow ? 'late-narrow' : 'late-desktop';
   const ahead = narrow ? 29 : 28;
-  const {owner, password} = fixtureOwner();
+  const {owner, password, calendarBase} = fixtureOwner();
   const root = `/api/v1/workspaces/${owner.workspace_id}/businesses/${owner.business_id}`;
 
   await page.goto('/');
@@ -324,7 +324,7 @@ test('@narrow M8.4A opens the original late-payment work from Action Center', as
   await page.getByRole('button', {name: 'Войти', exact: true}).click();
   await chooseBusiness(page, owner);
   await publishService(page, `Synthetic intake consultation ${variant}-a ${randomUUID()}`);
-  const a = await prepareVisit(page, owner, `${variant}-a`, ahead, 1);
+  const a = await prepareVisit(page, owner, calendarBase, `${variant}-a`, ahead, 1);
   await fixture('browser-runtime', 'checkout-register', ['--checkout-scope', ...a.scope]);
   const {choice: hold, since} = await a.choose();
   if (hold.outcome !== 'HELD') throw new Error('Expected the original prepayment hold');
@@ -335,7 +335,7 @@ test('@narrow M8.4A opens the original late-payment work from Action Center', as
   expect(checkout).toMatchObject({provider_post: 1, delivered: 1});
 
   await publishService(page, `Synthetic intake consultation ${variant}-b ${randomUUID()}`, 'NONE');
-  const b = await prepareVisit(page, owner, `${variant}-b`, ahead);
+  const b = await prepareVisit(page, owner, calendarBase, `${variant}-b`, ahead);
   expect(b.day).toBe(a.day);
   expect(b.refs.get('client_id')).not.toBe(a.refs.get('client_id'));
 
@@ -449,7 +449,7 @@ test('@narrow M8.4A-R1 opens the overpayment and the uncertain refund in one cli
   page.setDefaultTimeout(12000);
   const narrow = info.project.name === 'chromium-narrow';
   const variant = narrow ? 'narrow' : 'desktop';
-  const {owner, password} = fixtureOwner();
+  const {owner, password, calendarBase} = fixtureOwner();
   const root = `/api/v1/workspaces/${owner.workspace_id}/businesses/${owner.business_id}`;
 
   await page.goto('/');
@@ -477,7 +477,7 @@ test('@narrow M8.4A-R1 opens the overpayment and the uncertain refund in one cli
 
   async function paidWork(kind: string, ahead: number) {
     await publishService(page, `Synthetic intake consultation ${kind}-${variant} ${randomUUID()}`);
-    const work = await prepareVisit(page, owner, `${kind}-${variant}`, ahead);
+    const work = await prepareVisit(page, owner, calendarBase, `${kind}-${variant}`, ahead);
     const shop = ['--checkout-scope', ...work.scope];
     await fixture('browser-runtime', 'checkout-register', shop);
     const {choice: hold, since} = await work.choose();
