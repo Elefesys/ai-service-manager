@@ -237,6 +237,29 @@ class WorkerUnitOfWork:
         observation: dict[str, object],
         result: dict[str, object],
     ) -> Any:
+        return await self._commit_telegram_intake(
+            "TELEGRAM_PREPARE_SERVICE_REQUEST", run, probe, observation, result
+        )
+
+    async def commit_telegram_cover_up_handoff(
+        self,
+        run: UUID,
+        probe: "TelegramProbe",
+        observation: dict[str, object],
+        result: dict[str, object],
+    ) -> Any:
+        return await self._commit_telegram_intake(
+            "TELEGRAM_COVER_UP_HANDOFF", run, probe, observation, result
+        )
+
+    async def _commit_telegram_intake(
+        self,
+        operation: str,
+        run: UUID,
+        probe: "TelegramProbe",
+        observation: dict[str, object],
+        result: dict[str, object],
+    ) -> Any:
         require_uuid(run)
         payload = {
             "run_id": str(run),
@@ -246,8 +269,8 @@ class WorkerUnitOfWork:
             "result": result,
         }
         return await self._execute(
-            "SELECT platform.ai_delivery_command(:job,:token,'TELEGRAM_PREPARE_SERVICE_REQUEST',CAST(:payload AS jsonb))",
-            {"payload": json.dumps(payload, allow_nan=False)},
+            "SELECT platform.ai_delivery_command(:job,:token,:operation,CAST(:payload AS jsonb))",
+            {"operation": operation, "payload": json.dumps(payload, allow_nan=False)},
         )
 
     async def scheduling_intent(self, run: UUID, stage: str, payload: dict[str, object]) -> Any:

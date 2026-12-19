@@ -33,6 +33,7 @@ from asm.ai.contracts import (
     AnyGatewayConfig,
     Budget,
     IntakeGatewayConfig,
+    IntakeHandoff,
     IntakeReply,
     PortfolioDeliveryGatewayConfig,
     PortfolioGatewayConfig,
@@ -85,7 +86,7 @@ from asm.ai.runtime_contracts import (
     ServiceIntentRuntimeReceipt,
 )
 from asm.intake.models import CandidateSet
-from asm.intake.projection import AMBIGUOUS_QUESTION
+from asm.intake.projection import AMBIGUOUS_QUESTION, OWNER_QUESTION
 from asm.knowledge.embeddings import EmbeddingClient, EmbeddingFailure, unavailable
 from asm.knowledge.errors import KnowledgeError
 from asm.messaging.database import MessagingDatabase
@@ -338,6 +339,14 @@ class AIDatabase:
                 return await self._commit_scheduling_intent(claim, run, result, telegram)
             if isinstance(result, ServiceIntentResult):
                 return await self._commit_service_intents(claim, run, result, telegram)
+            if (
+                telegram is not None
+                and isinstance(run, PreparedIntakeRun)
+                and isinstance(run.config, SchedulingIntentGatewayConfig)
+                and isinstance(result, IntakeHandoff)
+                and result.intake.category == "COVER_UP"
+            ):
+                return await self._commit_cover_up_handoff(claim, run, result, telegram)
             return self.receipt(
                 run.config,
                 await self._command(
@@ -441,6 +450,63 @@ class AIDatabase:
                 receipt = decoded(ServiceIntentRuntimeReceipt, raw | {"service_intents": effects})
                 await self.messaging.checkpoint("service_intents_before_commit")
             await self.messaging.checkpoint("service_intents_after_commit")
+            return receipt
+
+    async def _commit_cover_up_handoff(
+        self,
+        claim: JobClaim,
+        run: PreparedIntakeRun,
+        result: IntakeHandoff,
+        telegram: "TelegramClient",
+    ) -> AnyRuntimeReceipt | RuntimeStop:
+        candidate = result.model_dump(mode="json")
+        while True:
+            async with asyncio.timeout((run.deadline - datetime.now(UTC)).total_seconds()):
+                probe = await self.messaging.ai_reply_probe(claim, run.run_id)
+                if probe is None:
+                    raw = await self._command(
+                        claim, "COMMIT", run_id=str(run.run_id), result=candidate
+                    )
+                    return self.receipt(run.config, raw)
+                route = run.config.route
+                if (
+                    (route.execution, route.adapter, route.eligibility)
+                    != ("FAKE", "fake", "EVAL_ONLY")
+                    or result.text is not None
+                    or result.reason != OWNER_QUESTION
+                ):
+                    raise MessagingError(Code.NOT_ALLOWED)
+                visible = {
+                    member["message_id"]: member["current"]["text"]
+                    for member in run.snapshot["members"]
+                    if member["current"]["state"] == "VISIBLE"
+                }
+                if run.media_pin.availability != "READY" or not any(
+                    fact.status == "client-stated"
+                    and fact.source.message_id == source.message_id == str(run.media_pin.message_id)
+                    and fact.source.source_version == source.source_version
+                    and visible.get(source.message_id) == source.text
+                    and fact.source.quote
+                    and fact.source.quote in source.text
+                    and fact.value in fact.source.quote
+                    for source in run.intake.sources
+                    for fact in result.intake.facts
+                ):
+                    raise MessagingError(Code.AI_STALE)
+                observation = await telegram.observe(
+                    probe.bot_identity, probe.external_connection_id, probe.owner_user_id
+                )
+            async with self.messaging.admit_job(claim.job_id, claim.claim_token) as unit:
+                raw = await unit.commit_telegram_cover_up_handoff(
+                    run.run_id, probe, observation, candidate
+                )
+                if raw == {"code": "RIGHTS_REFRESH_REQUIRED"}:
+                    continue
+                if raw == {"code": "RIGHTS_REJECTED"}:
+                    return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
+                receipt = self.receipt(run.config, raw)
+                await self.messaging.checkpoint("cover_up_handoff_before_commit")
+            await self.messaging.checkpoint("cover_up_handoff_after_commit")
             return receipt
 
     async def execute(
@@ -580,16 +646,8 @@ class AIDatabase:
             return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
         if self.delivery and isinstance(outcome.candidate, (Reply, PortfolioPhoto)):
             return await self._commit_reply(claim, run, outcome.candidate, telegram)
-        if isinstance(outcome.candidate, SchedulingIntentResult) and telegram is not None:
-            return await self.commit(claim, run, outcome.candidate, telegram=telegram)
         try:
-            if (
-                isinstance(outcome.candidate, ServiceIntentResult)
-                and isinstance(config, SchedulingIntentGatewayConfig)
-                and telegram is not None
-            ):
-                return await self.commit(claim, run, outcome.candidate, telegram=telegram)
-            return await self.commit(claim, run, outcome.candidate)
+            return await self.commit(claim, run, outcome.candidate, telegram=telegram)
         except MessagingError as intent_error:
             if intent_error.code != Code.AI_INTENT_AMBIGUOUS or not isinstance(
                 outcome.candidate, ServiceIntentResult

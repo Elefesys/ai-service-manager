@@ -328,7 +328,9 @@ async def policy(
     binding["owner_user_id"] = state[0]["owner_user_id"] if state else None
     revision = getattr(h, "schema_revision", "0013")
     capability = (
-        "client_request_withdrawal_schema_profile"
+        "telegram_cover_up_handoff_schema_profile"
+        if revision == "0060"
+        else "client_request_withdrawal_schema_profile"
         if revision == "0059"
         else "telegram_service_request_schema_profile"
         if revision == "0057"
