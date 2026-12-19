@@ -98,6 +98,26 @@ async def due(h, intent, *, aged=False):
         )
 
 
+async def finish_acceptance_turn(h, work):
+    # Finish the client's quote-acceptance turn before measuring any payment effects.
+    acceptance_turn = await scalar(
+        h,
+        """SELECT turn_id FROM app.conversation_turn_messages
+           WHERE workspace_id=:workspace AND message_id=:message""",
+        workspace=work.selection.workspace_id,
+        message=work.agreement["source"]["message_id"],
+    )
+    await wait_due(h, acceptance_turn)
+    await drain_dialogue(h)
+    assert await scalar(
+        h,
+        """SELECT bool_and(status='SUCCEEDED') FROM platform.messaging_jobs
+           WHERE workspace_id=:workspace AND turn_id=:turn AND kind='PROCESS_TURN'""",
+        workspace=work.selection.workspace_id,
+        turn=acceptance_turn,
+    )
+
+
 @pytest.fixture
 async def paid_checkout(scheduling_pg, auth, payment_webhook):
     h = scheduling_pg
@@ -105,16 +125,7 @@ async def paid_checkout(scheduling_pg, auth, payment_webhook):
     provider = RefundWire()
     token, work, hold, day, _, adapter = await start_checkout(h, auth, provider)
     try:
-        # Finish the client's quote-acceptance turn before measuring any payment effects.
-        acceptance_turn = await scalar(
-            h,
-            """SELECT turn_id FROM app.conversation_turn_messages
-               WHERE workspace_id=:workspace AND message_id=:message""",
-            workspace=work.selection.workspace_id,
-            message=work.agreement["source"]["message_id"],
-        )
-        await wait_due(h, acceptance_turn)
-        await drain_dialogue(h)
+        await finish_acceptance_turn(h, work)
         payment = provider.paid()["id"]
         assert await notify(webhook, payment) == 200
         worker = refund_worker(h, adapter)
@@ -192,11 +203,11 @@ async def test_payment_review_upgrade_preserves_existing_operations(paid_checkou
         before_movements = await movements(p.h)
         assert await reviews(p.auth, p.work) == {"items": [], "next_cursor": None}
     finally:
-        await _migrate("upgrade", "0059")
+        await _migrate("upgrade", "0060")
 
     await p.h.runtime.check()
     async with p.h.migrator.connect() as conn:
-        await assert_schema(conn, "0059", "client_request_withdrawal_schema_profile")
+        await assert_schema(conn, "0060", "telegram_cover_up_handoff_schema_profile")
     assert await activity(p.auth, p.work, p.hold) == before_activity
     assert await movements(p.h) == before_movements
     item = {

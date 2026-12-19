@@ -31,9 +31,18 @@ async def setup(url: str, password: str):
                 ),
                 {"workspace": result["workspace_id"], "business": result["business_id"]},
             )
+            # All browser processes share one resource. Keep their dates disjoint across midnight.
+            calendar_base = await connection.scalar(
+                text("SELECT (clock_timestamp() AT TIME ZONE 'Asia/Novosibirsk')::date + 1")
+            )
         fixtures = await setup_billing(result, password)
         messaging = await setup_messaging(password)
-        return {**result, "billing_fixtures": fixtures, "messaging_fixtures": messaging}
+        return {
+            **result,
+            "billing_fixtures": fixtures,
+            "messaging_fixtures": messaging,
+            "calendar_base": calendar_base.isoformat(),
+        }
     finally:
         await engine.dispose()
 
