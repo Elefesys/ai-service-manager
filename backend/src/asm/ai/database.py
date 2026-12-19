@@ -642,15 +642,28 @@ class AIDatabase:
             # boundary cancellation must still unwind the parent TaskGroup (or
             # asyncio.timeout); otherwise the AI lane starts another iteration.
             raise asyncio.CancelledError
-        if outcome.candidate is None:
+        candidate = outcome.candidate
+        if candidate is None:
             return RuntimeStop(run_id=run.run_id, reason="AGENT_STOP")
-        if self.delivery and isinstance(outcome.candidate, (Reply, PortfolioPhoto)):
-            return await self._commit_reply(claim, run, outcome.candidate, telegram)
+        if self.delivery and isinstance(candidate, (Reply, PortfolioPhoto)):
+            return await self._commit_reply(claim, run, candidate, telegram)
+        if isinstance(candidate, SchedulingIntentResult) and telegram is not None:
+            return await self.commit(claim, run, candidate, telegram=telegram)
         try:
-            return await self.commit(claim, run, outcome.candidate, telegram=telegram)
+            if (
+                telegram is not None
+                and isinstance(config, SchedulingIntentGatewayConfig)
+                and (
+                    isinstance(candidate, ServiceIntentResult)
+                    or isinstance(candidate, IntakeHandoff)
+                    and candidate.intake.category == "COVER_UP"
+                )
+            ):
+                return await self.commit(claim, run, candidate, telegram=telegram)
+            return await self.commit(claim, run, candidate)
         except MessagingError as intent_error:
             if intent_error.code != Code.AI_INTENT_AMBIGUOUS or not isinstance(
-                outcome.candidate, ServiceIntentResult
+                candidate, ServiceIntentResult
             ):
                 raise
             return await self._commit_reply(
