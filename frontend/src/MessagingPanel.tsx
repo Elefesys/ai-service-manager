@@ -2,6 +2,7 @@ import { HumanContextPanel, type HumanContextIntent } from './HumanContextPanel'
 import { FormEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Session } from './api';
 import { EscalationContext } from './escalation-api';
+import type { EscalationSource } from './EscalationsPanel';
 import { ConversationControl, ControlIntent } from './ConversationControl';
 import { Connection, Conversation, Message, MessagingError, PortfolioMessage, ReadGrant, SendBody, SendReceipt, exactManualText, messagingApi, currentImageEligible, currentPortfolioEligible, connectionState } from './messaging-api';
 import { PortfolioError, portfolioApi } from './portfolio-api';
@@ -12,7 +13,7 @@ type Intent = { readonly actor: string; readonly workspace: string; readonly con
 type Collection<T> = { items: T[] | null; cursor: string | null; busy: boolean; error: string };
 export type OpenMessage = (messageId: string, signal: AbortSignal) => void;
 type MessageTarget = { messageId: string; conversation: string; epoch: number; signal: AbortSignal };
-type ImageView = { message: string; version: string; busy: boolean; grant: ReadGrant | null; error: string };
+type ImageView = { message: string; version: string; busy: boolean; grant: ReadGrant | null; error: string; source?: AbortSignal };
 type PortfolioImageView = { message: string; source: string; busy: boolean; url: string | null; error: string };
 type View = { generation: number; connections: Collection<Connection>; conversations: Collection<Conversation>; messages: Collection<Message>; selected: string; draft: string; notice: string; denied: boolean; image: ImageView | null; portfolioImage: PortfolioImageView | null; receipt: SendReceipt | null };
 const empty = <T,>(): Collection<T> => ({ items: null, cursor: null, busy: false, error: '' });
@@ -20,10 +21,42 @@ const blank = (generation: number): View => ({ generation, connections: empty(),
 const portfolioSource = (m: PortfolioMessage) => [m.version,m.portfolio.item_id,m.portfolio.revision_id,m.portfolio.asset_id,m.portfolio.asset_version_id,m.portfolio.source_sha256].join(':');
 const deliveryState: Record<NonNullable<Message['delivery']>['status'], string> = { PENDING: 'В очереди', DISPATCHING: 'Отправка начата', SENT: 'Канал принял', FAILED: 'Отправка отклонена', UNKNOWN: 'Результат неизвестен — повтора нет' };
 const failure = (e: unknown) => e instanceof MessagingError && e.code === 'BILLING_STATE_UNAVAILABLE' ? `Состояние подписки недоступно: ${e.stateReason}.` : e instanceof MessagingError && e.code === 'RATE_LIMITED' ? 'Слишком много запросов. Повторите позже.' : e instanceof MessagingError && e.code === 'INVALID_REQUEST' ? 'Страница недоступна. Обновите список с начала.' : 'Не удалось получить данные. Повторите чтение.';
+const unavailableSource = 'Исходное сообщение изменилось или недоступно. Обновите запрос.';
 function merge<T extends { created_at: string }>(old: T[], next: T[], id: (v: T) => string): T[] {
   // Later projections replace delivery/file state. Compare exact wire timestamps,
   // not Date milliseconds or provider occurred_at.
   return [...new Map([...old, ...next].map(v => [id(v), v])).values()].sort((a, b) => a.created_at === b.created_at ? (id(a) < id(b) ? 1 : id(a) > id(b) ? -1 : 0) : a.created_at < b.created_at ? 1 : -1);
+}
+
+async function readMessages(workspace: string, conversation: string, cursor: string | null, signal: AbortSignal, messageId?: string) {
+  const items: Message[] = [], visited = new Set<string | null>();
+  let nextCursor = cursor, found: boolean;
+  do {
+    if (visited.has(nextCursor)) throw new MessagingError(422, 'INVALID_REQUEST');
+    visited.add(nextCursor);
+    const page = await messagingApi.messages(workspace, conversation, nextCursor, signal);
+    signal.throwIfAborted();
+    items.push(...page.items);
+    nextCursor = page.next_cursor;
+    found = !messageId || page.items.some(item => item.message_id === messageId);
+  } while (!found && nextCursor !== null);
+  return { items, nextCursor, found };
+}
+
+async function readSourceConversation(target: EscalationSource, signal: AbortSignal) {
+  const { workspace, conversation, client } = target.context;
+  const visited = new Set<string | null>();
+  let cursor: string | null = null;
+  do {
+    if (visited.has(cursor)) throw new MessagingError(422, 'INVALID_REQUEST');
+    visited.add(cursor);
+    const page = await messagingApi.conversations(workspace, cursor, signal);
+    signal.throwIfAborted();
+    const row = page.items.find(item => item.conversation_id === conversation);
+    if (row) return row.business_id === target.business && row.client_id === client ? row : null;
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  return null;
 }
 
 // Page lifetime includes login/recovery. No storage, polling, or write on mount.
@@ -31,20 +64,23 @@ type Props = {
   session: Session | null; workspace: string; business?: string;
   recover: () => void; expired: () => void; accessDenied?: () => void;
   ownerDecision?: EscalationContext | null; reminderTarget?: ReminderTarget | null; closeReminder?: () => void;
+  escalationSource?: EscalationSource | null;
   workspaceDialogOpened?: () => void; openBusinessInbox?: () => void;
   portfolio?: (context: Pick<Conversation, 'business_id'|'client_id'|'conversation_id'> | null,
     canAnalyse: boolean, refresh: number, openMessage: OpenMessage) => ReactNode;
 };
 
 export function MessagingPanel({ session, workspace, business, recover, expired, accessDenied, ownerDecision,
-  reminderTarget, closeReminder, workspaceDialogOpened, openBusinessInbox, portfolio }: Props) {
+  reminderTarget, closeReminder, escalationSource, workspaceDialogOpened, openBusinessInbox, portfolio }: Props) {
   const owner = !!session && !!workspace && session.memberships.some(m => m.workspace_id === workspace && m.role === 'OWNER');
   const scope = useRef({ session, workspace, business, owner, generation: 0 });
   const selection = useRef({ id: '', epoch: 0 });
+  const drafts = useRef(new Map<string, string>());
   const openedReminder = useRef<ReminderTarget | null>(null);
   if (scope.current.session !== session || scope.current.workspace !== workspace || scope.current.business !== business || scope.current.owner !== owner) {
     scope.current = { session, workspace, business, owner, generation: scope.current.generation + 1 };
     selection.current = { id: '', epoch: selection.current.epoch + 1 };
+    drafts.current.clear();
   }
   const generation = scope.current.generation;
   const [stored, setView] = useState<View>(() => blank(generation));
@@ -55,6 +91,7 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
   messagesState.current = view.messages.items;
   const messageList = useRef<HTMLOListElement>(null);
   const [messageTarget, setMessageTarget] = useState<MessageTarget | null>(null);
+  const [openedSource, setOpenedSource] = useState<{ target: EscalationSource; conversation: Conversation; epoch: number } | null>(null);
   const intent = useRef<Intent | null>(null);
   const humanIntent=useRef<HumanContextIntent|null>(null);
   const [nativeRefresh,setNativeRefresh]=useState(0);
@@ -64,12 +101,20 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
   const [, redraw] = useState(0);
   const alive = useRef(true), denied = useRef(-1);
   const controllers = useRef(new Set<AbortController>());
+  const historyRequest = useRef<AbortController | null>(null);
   const portfolioObjectUrl = useRef<string | null>(null), portfolioRequest = useRef<AbortController | null>(null);
   const sequence = useRef({ connections: 0, conversations: 0, messages: 0, image: 0, portfolioImage: 0 });
   const reading = useRef({ connections: false, conversations: false, messages: false });
   const current = () => alive.current && scope.current.generation === generation && scope.current.owner && denied.current !== generation;
   const inConversation = (id: string, epoch: number) => current() && selection.current.id === id && selection.current.epoch === epoch;
-  const update = (patch: Partial<View>) => { if (current()) setView(v => ({ ...(v.generation === generation ? v : blank(generation)), ...patch })); };
+  const update = (patch: Partial<View>) => {
+    if (!current()) return;
+    if (patch.draft !== undefined) {
+      if (patch.draft) drafts.current.set(selection.current.id, patch.draft);
+      else drafts.current.delete(selection.current.id);
+    }
+    setView(v => ({ ...(v.generation === generation ? v : blank(generation)), ...patch }));
+  };
   const changed = () => redraw(n => n + 1);
   const controller = () => { const c = new AbortController(); controllers.current.add(c); return c; };
   const sameActor = (p: Pick<Intent, 'actor' | 'workspace'>) => p.actor === session?.user_account_id && p.workspace === workspace;
@@ -129,6 +174,7 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
     // Only a read begun after acceptance may finish receipt recovery.
     const confirmed = intent.current?.phase === 'confirmed' ? intent.current : null;
     const epoch = selection.current.epoch, seq = ++sequence.current.messages, c = controller();
+    historyRequest.current = c;
     const isCurrentRead = () => inConversation(id, epoch) && seq === sequence.current.messages;
     const abort = () => {
       c.abort();
@@ -142,17 +188,8 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
     if (cursor === null) { sequence.current.image++; clearPortfolioImage(); update({ image: null }); }
     setView(v => ({ ...v, messages: { ...(cursor === null ? empty<Message>() : v.messages), busy: true, error: '' } }));
     try {
-      const items: Message[] = [], visited = new Set<string | null>();
-      let nextCursor = cursor, found: boolean;
-      do {
-        if (visited.has(nextCursor)) throw new MessagingError(422, 'INVALID_REQUEST');
-        visited.add(nextCursor);
-        const page = await messagingApi.messages(workspace, id, nextCursor, c.signal);
-        if (!isCurrentRead() || c.signal.aborted) return;
-        items.push(...page.items);
-        nextCursor = page.next_cursor;
-        found = !target || page.items.some(item => item.message_id === target.messageId);
-      } while (!found && nextCursor !== null);
+      const {items, nextCursor, found} = await readMessages(workspace, id, cursor, c.signal, target?.messageId);
+      if (!isCurrentRead() || c.signal.aborted) return;
       const error = found ? '' : 'Сообщение не найдено в истории.';
       setView(v => ({ ...v, messages: { items: merge(cursor === null ? [] : v.messages.items ?? [], items, x => x.message_id), cursor: nextCursor, busy: false, error } }));
       if (target) {
@@ -172,6 +209,7 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
     } finally {
       target?.signal.removeEventListener('abort', abort);
       controllers.current.delete(c);
+      if (historyRequest.current === c) historyRequest.current = null;
       if (isCurrentRead()) reading.current.messages = false;
     }
   }
@@ -200,14 +238,15 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
       }
     }
   }, [messageTarget, generation, view.selected, view.messages, sendPhase]);
-  function choose(id: string) {
-    if (!current() || selection.current.id === id) return;
+  function choose(id: string, loadHistory = true) {
+    if (!current() || (loadHistory && selection.current.id === id)) return;
     interruptSend();
     clearPortfolioImage();
+    historyRequest.current?.abort();
     selection.current = { id, epoch: selection.current.epoch + 1 };
     sequence.current.messages++; sequence.current.image++; reading.current.messages = false;
-    update({ selected: id, messages: empty(), image: null, draft: '', notice: '', receipt: null });
-    void history(id);
+    update({ selected: id, messages: empty(), image: null, draft: drafts.current.get(id) ?? '', notice: '', receipt: null });
+    if (loadHistory) void history(id);
   }
   useEffect(() => {
     alive.current = true; interruptSend();
@@ -218,12 +257,68 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
   }, [generation]);
 
   useEffect(() => {
+    const target = escalationSource;
+    if (!target || target.signal.aborted || !current() || target.actor !== session?.user_account_id) return;
+    if (target.context.workspace !== workspace || (business && target.business !== business)) {
+      target.finish(unavailableSource);
+      return;
+    }
+    const c = new AbortController();
+    const active = () => current() && !c.signal.aborted;
+    const abort = () => {
+      c.abort();
+      if (!current()) return;
+      setOpenedSource(value => value?.target === target ? null : value);
+      setView(v => v.image?.source === target.signal ? {...v, image:null} : v);
+    };
+    target.signal.addEventListener('abort', abort, {once:true});
+    async function open(source: EscalationSource) {
+      try {
+        const conversation = await readSourceConversation(source, c.signal);
+        if (!active()) return;
+        if (!conversation) { source.finish(unavailableSource); return; }
+        const id = conversation.conversation_id;
+        const {items, nextCursor} = await readMessages(workspace, id, null, c.signal, source.messageId);
+        if (!active()) return;
+        const message = items.find(row => row.message_id === source.messageId);
+        const verified = await source.verify(message, c.signal);
+        if (!active()) return;
+        if (!verified || !message) { source.finish(unavailableSource); return; }
+        if (message.current.content_type === 'PHOTO' && !currentImageEligible(message)) {
+          source.finish('Исходное изображение недоступно. Обновите запрос.');
+          return;
+        }
+        if (intent.current?.phase === 'sending') {
+          source.finish('Дождитесь результата отправки и откройте исходное сообщение снова.');
+          return;
+        }
+        choose(id, false);
+        setView(v => ({...v,
+          conversations: {...v.conversations, items:merge(v.conversations.items ?? [], [conversation], row => row.conversation_id)},
+          messages: {items:merge([], items, row => row.message_id), cursor:nextCursor, busy:false, error:''},
+        }));
+        setOpenedSource({target:source, conversation, epoch:selection.current.epoch});
+        openMessage(source.messageId, c.signal);
+        refreshPortfolio(n => n + 1);
+        source.finish();
+      } catch (e) {
+        if (active() && !authorization(e)) source.finish(unavailableSource);
+      }
+    }
+    void open(target);
+    return () => { c.abort(); target.signal.removeEventListener('abort', abort); };
+  }, [escalationSource, generation]);
+
+  const activeSource = openedSource && openedSource.target === escalationSource && !openedSource.target.signal.aborted
+    && inConversation(openedSource.conversation.conversation_id, openedSource.epoch) ? openedSource : null;
+
+  useEffect(() => {
     if (reminderTarget) choose(reminderTarget.conversation);
   }, [reminderTarget, generation]);
   useLayoutEffect(() => {
     const previous = openedReminder.current;
     openedReminder.current = reminderTarget ?? null;
-    if (!reminderTarget && previous?.conversation === selection.current.id) choose('');
+    if (!reminderTarget && !escalationSource && previous?.conversation === selection.current.id) choose('');
   }, [reminderTarget]);
   const activeReminder = reminderTarget?.conversation === view.selected ? reminderTarget : null;
   useLayoutEffect(() => {
@@ -287,21 +382,39 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
     intent.current = p; void send(p);
   }
   function discard() {
-    if (intent.current?.phase === 'sending' && matching) return;
+    const discarded = intent.current;
+    if (discarded?.phase === 'sending' && matching) return;
+    if (discarded && sameActor(discarded)) drafts.current.delete(discarded.conversation);
     intent.current = null; changed();
-    update({ draft: '', notice: 'Намерение завершено без повтора. Это не отменяет возможную серверную команду.' });
+    update({ ...(matching ? {draft:''} : {}), notice: 'Намерение завершено без повтора. Это не отменяет возможную серверную команду.' });
   }
   async function openImage(message: Message) {
     if (!session || !current() || !currentImageEligible(message) || !message.file) return;
     const id = selection.current.id, epoch = selection.current.epoch, seq = ++sequence.current.image, c = controller();
-    update({ image: { message: message.message_id, version: message.version, busy: true, grant: null, error: '' } });
+    const source = activeSource?.target.messageId === message.message_id ? activeSource.target : null;
+    const signal = source ? AbortSignal.any([c.signal, source.signal]) : c.signal;
+    const file = message.file.file_id;
+    const image = { message: message.message_id, version: message.version, source: source?.signal };
+    const eligible = () => !signal.aborted && inConversation(id, epoch) && seq === sequence.current.image
+      && messagesState.current?.some(m => m.conversation_id === id && m.message_id === message.message_id
+        && m.version === message.version && m.file?.file_id === file && currentImageEligible(m));
+    update({ image: { ...image, busy: true, grant: null, error: '' } });
     try {
-      const grant = await messagingApi.grant(workspace, id, message.message_id, message.file.file_id, session.csrf_token, c.signal);
-      if (!inConversation(id, epoch) || seq !== sequence.current.image || !messagesState.current?.some(m => m.message_id === message.message_id && m.version === message.version && currentImageEligible(m))) return;
-      update({ image: { message: message.message_id, version: message.version, busy: false, grant: Date.parse(grant.expires_at) > Date.now() ? grant : null, error: Date.parse(grant.expires_at) > Date.now() ? '' : 'Ссылка истекла. Запросите доступ снова.' } });
+      if (source) {
+        const verified = await source.verify(message, signal);
+        if (!eligible()) return;
+        if (!verified) {
+          update({ image: { ...image, busy: false, grant: null, error: unavailableSource } });
+          return;
+        }
+      }
+      const grant = await messagingApi.grant(workspace, id, message.message_id, file, session.csrf_token, signal);
+      if (!eligible()) return;
+      const fresh = Date.parse(grant.expires_at) > Date.now();
+      update({ image: { ...image, busy: false, grant: fresh ? grant : null, error: fresh ? '' : 'Ссылка истекла. Запросите доступ снова.' } });
     } catch (e) {
-      if (!inConversation(id, epoch) || seq !== sequence.current.image || !messagesState.current?.some(m => m.message_id === message.message_id && m.version === message.version && currentImageEligible(m))) return;
-      if (!authorization(e)) update({ image: { message: message.message_id, version: message.version, busy: false, grant: null, error: 'Изображение недоступно. Можно запросить доступ снова.' } });
+      if (!eligible()) return;
+      if (!authorization(e)) update({ image: { ...image, busy: false, grant: null, error: 'Изображение недоступно. Можно запросить доступ снова.' } });
     } finally { controllers.current.delete(c); }
   }
   async function openPortfolioImage(message: PortfolioMessage) {
@@ -340,7 +453,7 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
   }, [grant, generation]);
 
   const p = intent.current, detached = p && (!matching || !owner || view.denied);
-  const selected = view.conversations.items?.find(c => c.conversation_id === view.selected);
+  const selected = view.conversations.items?.find(c => c.conversation_id === view.selected) ?? activeSource?.conversation;
   return <HumanContextPanel session={owner && !view.denied ? session : null} context={selected ? {workspace,conversation:selected.conversation_id,client:selected.client_id}:null}
     intent={humanIntent} blocked={()=>!!intent.current||!!controlIntent.current} refresh={nativeRefresh} accepted={()=>{refreshControl(n=>n+1);void history();}}
     recover={()=>{clearPortfolioImage();interruptSend();recover();}} expired={()=>{clearPortfolioImage();interruptSend();expired();}} accessDenied={()=>{authorization(new MessagingError(403,'ACCESS_DENIED'));}}>
@@ -351,7 +464,10 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
     {detached && <section className="panel alert" aria-label="Незавершённый ответ"><p role="status">В прежнем контексте осталось намерение ответа. Оно не переносится и не отправляется в этом контексте.</p><button onClick={discard}>Завершить ответ без повтора</button></section>}
     {owner && (view.denied ? <section className="panel alert" role="alert"><h2>Нет доступа к переписке</h2><p>История и изображения скрыты.</p><button onClick={recover}>Проверить доступ к переписке</button></section> : <section className="panel messaging" aria-label="Переписка">
       <div className="billing-heading"><div><span className="kicker">OWNER</span><h2>Переписка</h2></div>
-        {openBusinessInbox&&<button type="button" className="secondary" onClick={openBusinessInbox}>Диалоги выбранного бизнеса</button>}
+        {openBusinessInbox&&<button type="button" className="secondary" onClick={() => {
+          escalationSource?.close();
+          openBusinessInbox();
+        }}>Диалоги выбранного бизнеса</button>}
       </div>
       <section aria-label="Подключения"><div className="billing-heading"><h3>Подключения</h3><button className="secondary" disabled={view.connections.busy} onClick={() => void list('connections')}>Обновить подключения</button></div>
         <p className="muted">Это наблюдение. Права, окно ответа и разрешение на отправку проверяются сервером заново.</p>
@@ -364,6 +480,7 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
         {view.conversations.busy && <p role="status">Загружаем диалоги…</p>}{view.conversations.error && <p role="alert">{view.conversations.error}</p>}
         {view.conversations.items?.length === 0 && <p>{view.conversations.cursor ? 'На этой странице нет диалогов выбранного бизнеса.' : 'Диалогов пока нет.'}</p>}
         <ul className="conversation-list">{view.conversations.items?.map(c => <li key={c.conversation_id}><button className="secondary" aria-pressed={view.selected === c.conversation_id} data-testid={`conversation-${c.conversation_id}`} onClick={() => {
+          escalationSource?.close();
           if (!business) workspaceDialogOpened?.();
           choose(c.conversation_id);
         }}>{clientLabel(c.client_id)}<small>Диалог от <time dateTime={c.created_at}>{new Date(c.created_at).toLocaleString('ru-RU')}</time></small></button></li>)}</ul>
@@ -406,8 +523,19 @@ export function MessagingPanel({ session, workspace, business, recover, expired,
             {m.file.status === 'PENDING' && <p>Изображение загружается.</p>}
             {m.file.status === 'FAILED' && <p>Изображение недоступно · {m.file.error_code}</p>}
             {currentImageEligible(m) && <><p>{m.file.manifest!.mime_type} · {m.file.manifest!.width} × {m.file.manifest!.height} · {m.file.manifest!.size_bytes} байт</p><button className="secondary" disabled={view.image?.message === m.message_id && view.image.busy} onClick={() => void openImage(m)}>Открыть изображение</button></>}
-            {view.image?.message === m.message_id && view.image.version === m.version && currentImageEligible(m) && <>{view.image.busy && <p role="status">Проверяем доступ к изображению…</p>}{view.image.error && <p role="alert">{view.image.error}</p>}{view.image.grant && <img key={view.image.grant.url} alt="Изображение из диалога" src={view.image.grant.url} crossOrigin="anonymous" referrerPolicy="no-referrer" onError={() => { if (current() && imageState.current === view.image) update({ image: { message: m.message_id, version: m.version, busy: false, grant: null, error: 'Изображение не загрузилось. Запросите доступ снова.' } }); }} />}</>}
+            {view.image?.message === m.message_id && view.image.version === m.version && !view.image.source?.aborted && currentImageEligible(m) && <>
+              {view.image.busy && <p role="status">Проверяем доступ к изображению…</p>}
+              {view.image.error && <p role="alert">{view.image.error}</p>}
+              {view.image.grant && <img key={view.image.grant.url} alt="Изображение из диалога" src={view.image.grant.url}
+                crossOrigin="anonymous" referrerPolicy="no-referrer" onError={() => {
+                  if (view.image && current() && imageState.current === view.image) {
+                    update({ image: {...view.image, busy:false, grant:null, error:'Изображение не загрузилось. Запросите доступ снова.'} });
+                  }
+                }} />}
+            </>}
           </div>}
+          {activeSource?.target.messageId === m.message_id && <button type="button" className="secondary"
+            onClick={() => activeSource.target.close(true)}>Вернуться к запросу</button>}
         </article></li>)}</ol>
         {view.messages.cursor && <button disabled={view.messages.busy || p?.phase === 'sending'} onClick={() => void history(view.selected, view.messages.cursor)}>Ещё сообщения</button>}
         {view.messages.items !== null && view.messages.cursor === null && !view.messages.busy && <p className="muted">Начало истории.</p>}

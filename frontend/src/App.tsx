@@ -8,7 +8,7 @@ import { ReferencePortfolio } from './PortfolioPanel';
 import { MessagingPanel } from './MessagingPanel';
 import { OwnerCalendar } from './OwnerCalendar';
 import { OwnerSettingsOverview } from './OwnerSettingsOverview';
-import { EscalationsPanel } from './EscalationsPanel';
+import { EscalationsPanel, type EscalationSource } from './EscalationsPanel';
 import { PaymentReconciliationReview } from './PaymentReconciliationReview';
 import { FiscalReceiptTasks } from './FiscalReceiptTasks';
 import { ReminderTasks } from './ReminderTasks';
@@ -42,6 +42,7 @@ function Console() {
   const selectedId = selected?.id;
   const businessScope = useMemo(() => selectedId ? {workspace, business: selectedId} : null, [workspace, selectedId]);
   const [reminderTarget, setReminderTarget] = useState<ReminderTarget | null>(null);
+  const [escalationSource, setEscalationSource] = useState<EscalationSource | null>(null);
   const attentionHeading = useRef<HTMLHeadingElement>(null);
   const [recheckingBusiness, setRecheckingBusiness] = useState(false);
   const [ownerDecision, setOwnerDecision] = useState<EscalationContext | null>(null);
@@ -49,6 +50,7 @@ function Console() {
   const [commercialDecision,setCommercialDecision] = useState<ApprovalSelection|null>(null);
   const clearNavigation = useCallback(() => {
     setReminderTarget(null);
+    setEscalationSource(null);
     setOwnerDecision(null);
     setCommercialApproval(null);
     setCommercialDecision(null);
@@ -278,7 +280,12 @@ function Console() {
           <h2 id="owner-attention" ref={attentionHeading} tabIndex={-1}>Требует внимания</h2>
           <div role="list" aria-labelledby="owner-attention">
             <ReminderTasks scope={businessScope} actor={navigationSession.user_account_id} expired={expireAttention}
-              accessDenied={denyAttention} open={target=>{setWorkspaceDialogSelected(false);setReminderTarget(target);}}/>
+              accessDenied={denyAttention} open={target=>{
+                escalationSource?.close();
+                setEscalationSource(null);
+                setWorkspaceDialogSelected(false);
+                setReminderTarget(target);
+              }}/>
             <PaymentReconciliationReview scope={businessScope} expired={expireAttention}
               accessDenied={denyAttention} csrf={navigationSession.csrf_token}/>
           </div>
@@ -286,7 +293,16 @@ function Console() {
       </Fragment>}
       <EscalationsPanel session={navigationSession} workspace={workspace} business={selectedId}
         recover={() => void checkSession(true)} expired={expireAttention} accessDenied={denyAttention}
-        accepted={setOwnerDecision} approval={commercialApproval} approvalChanged={setCommercialDecision}/>
+        accepted={setOwnerDecision} approval={commercialApproval} approvalChanged={setCommercialDecision}
+        openSource={source => {
+          if (source.actor !== navigationSession?.user_account_id || source.context.workspace !== workspace
+            || (selectedId && source.business !== selectedId)) {
+            source.close();
+            return;
+          }
+          setReminderTarget(null);
+          setEscalationSource(source);
+        }}/>
     </section>
     {attention && businessScope && navigationSession && <OwnerCalendar key={`${workspace}/${selectedId}`}
       scope={businessScope} csrf={navigationSession.csrf_token} expired={expireAttention} accessDenied={denyAttention}/>}
@@ -297,6 +313,7 @@ function Console() {
     <BillingPanel session={ownerSession} workspace={workspace} recover={() => void checkSession(true)} expired={() => invalidateAuth('Сессия завершена. Войдите снова.')} accessDenied={denyOwner} />
     <DurationCasesPanel session={ownerSession} scope={selected?{workspace,business:selected.id}:null} expired={()=>invalidateAuth('Сессия завершена. Войдите снова.')} />
     <MessagingPanel reminderTarget={reminderTarget} closeReminder={returnToAttention}
+      escalationSource={escalationSource}
       business={workspaceDialogSelected ? undefined : selectedId}
       workspaceDialogOpened={() => setWorkspaceDialogSelected(true)}
       openBusinessInbox={workspaceDialogSelected && businessScope ? () => setWorkspaceDialogSelected(false) : undefined}

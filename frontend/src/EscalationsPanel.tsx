@@ -1,22 +1,40 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Session } from './api';
 import { OwnerApprovals } from './OwnerApprovals';
-import type { ApprovalSelection } from './escalation-api';
+import type { ApprovalSelection, SourceBinding } from './escalation-api';
 import { EscalationBody, EscalationContext, EscalationError, EscalationOperation, EscalationPage, EscalationView, StatusFilter, escalationApi, exactAnswer } from './escalation-api';
-import { MessagingError, messagingApi } from './messaging-api';
+import { type Message, MessagingError, messagingApi } from './messaging-api';
 import { clientLabel } from './owner-calendar-api';
 
 type Intent = {
   readonly actor: string; readonly business?: string; readonly context: EscalationContext; readonly operation: EscalationOperation; readonly body: EscalationBody; readonly key: string;
   phase: 'sending' | 'uncertain' | 'confirmed' | 'blocked'; ambiguous: boolean; failedSession: Session;
 };
-type View = { generation: number; filter: StatusFilter; pages: EscalationPage[]; listed: boolean; listBusy: boolean; listError: string; selected: EscalationContext|null; detail: EscalationView|null; detailBusy: boolean; detailError: string; answer: string; notice: string; denied: boolean };
-const blank = (generation: number): View => ({generation,filter:'PENDING',pages:[],listed:false,listBusy:false,listError:'',selected:null,detail:null,detailBusy:false,detailError:'',answer:'',notice:'',denied:false});
+export type EscalationSource = {
+  context: EscalationContext;
+  actor: string;
+  business: string;
+  messageId: string;
+  signal: AbortSignal;
+  verify: (message: Message | undefined, signal: AbortSignal) => Promise<boolean>;
+  finish: (error?: string) => void;
+  close: (focusCard?: boolean) => void;
+};
+type View = { generation: number; filter: StatusFilter; pages: EscalationPage[]; listed: boolean; listBusy: boolean; listError: string; selected: EscalationContext|null; detail: EscalationView|null; detailBusy: boolean; detailError: string; sourceBusy: boolean; sourceError: string; answer: string; notice: string; denied: boolean };
+const blank = (generation: number): View => ({generation,filter:'PENDING',pages:[],listed:false,listBusy:false,listError:'',selected:null,detail:null,detailBusy:false,detailError:'',sourceBusy:false,sourceError:'',answer:'',notice:'',denied:false});
 const statusLabel: Record<StatusFilter,string> = {PENDING:'Открытые',RESOLVED:'С ответом',CANCELLED:'Отменённые',EXPIRED:'Истёкшие',ALL:'Все'};
 const validityLabel: Record<EscalationView['validity'],string> = {APPROVAL_LINKED:'Решение по заявке',SOURCE_CHANGED:'Источники изменились',CURRENT:'Запрос актуален',CONTROL_CHANGED:'Управление изменилось',CONTEXT_CHANGED:'Контекст диалога изменился',ASSIGNEE_REVOKED:'Ответственный потерял доступ владельца',EXPIRED:'Срок истёк',TERMINAL:'Запрос завершён'};
 const closureLabel: Record<NonNullable<EscalationView['closure']>['reason'],string> = {OWNER_CANCELLED:'Отменён владельцем',CONTROL_CHANGED:'Изменилось управление',CONTEXT_CHANGED:'Изменился контекст',ASSIGNEE_REVOKED:'Ответственный потерял доступ',DEADLINE_ELAPSED:'Истёк срок'};
 const contextOf = (v: EscalationView): EscalationContext => ({workspace:v.workspace_id,escalation:v.escalation_id,conversation:v.conversation_id,client:v.client_id});
 const failure = (e: unknown) => e instanceof EscalationError&&e.code==='RATE_LIMITED'?'Слишком много запросов. Повторите позже.':e instanceof EscalationError&&e.code==='NOT_FOUND'?'Запрос не найден или недоступен.':e instanceof EscalationError&&e.code==='INVALID_REQUEST'?'Страница недоступна. Обновите очередь с начала.':'Не удалось прочитать запросы. Повторите чтение.';
+
+function coverUpSummary(detail: EscalationView | null, business: string | undefined) {
+  if (detail?.policy !== 'PRELIMINARY_INTAKE_OWNER_V1' || !detail.summary_current
+    || detail.status !== 'PENDING' || detail.validity !== 'CURRENT') return null;
+  const summary = detail.summary;
+  return summary?.category === 'COVER_UP' && (!business || summary.business_id === business)
+    && summary.status === 'OWNER_HANDOFF' ? summary : null;
+}
 
 async function businessQuestions(workspace: string, business: string, page: EscalationPage, signal: AbortSignal) {
   // The escalation page is scoped by Workspace. Verify its conversation and
@@ -42,9 +60,10 @@ async function businessQuestions(workspace: string, business: string, page: Esca
 
 // Mounted for the page lifetime, including auth recovery. No storage or effects
 // that POST. The ref synchronously freezes one intention before double submit.
-export function EscalationsPanel({session,workspace,business,recover,expired,accessDenied,accepted,approval,approvalChanged}: {
+export function EscalationsPanel({session,workspace,business,recover,expired,accessDenied,accepted,approval,approvalChanged,openSource}: {
   session: Session|null; workspace: string; business?: string; recover: ()=>void; expired: ()=>void; accessDenied: ()=>void; accepted?: (context: EscalationContext)=>void; approval?:ApprovalSelection|null;
   approvalChanged?:(selection:ApprovalSelection)=>void;
+  openSource?: (source: EscalationSource) => void;
 }) {
   const owner=!!session&&session.memberships.some(m=>m.workspace_id===workspace&&m.role==='OWNER');
   const scope=useRef({session,workspace,business,owner,generation:0});
@@ -62,6 +81,7 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
   const controllers=useRef(new Set<AbortController>());
   const detailRegion=useRef<HTMLElement|null>(null);
   const detailOpener=useRef<HTMLButtonElement|null>(null);
+  const sourceRequest=useRef<AbortController|null>(null);
   const [,redraw]=useState(0);
   const current=()=>alive.current&&scope.current.generation===generation&&scope.current.owner&&denied.current!==generation;
   const sameActor=(p:Intent)=>p.actor===session?.user_account_id&&p.context.workspace===workspace&&p.business===business;
@@ -75,7 +95,7 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
     if(!(e instanceof EscalationError||e instanceof MessagingError))return false;
     if(e.status===401&&e.code==='SESSION_REQUIRED'){interrupt();expired();return true;}
     if(e.status===403&&e.code==='CSRF_REJECTED'){interrupt();recover();return true;}
-    if(e.status===403){interrupt();denied.current=generation;controllers.current.forEach(c=>c.abort());setView({...blank(generation),denied:true});accessDenied();return true;}
+    if(e.status===403){interrupt();sourceRequest.current?.abort();denied.current=generation;controllers.current.forEach(c=>c.abort());setView({...blank(generation),denied:true});accessDenied();return true;}
     return false;
   }
   async function list(cursor:string|null=null, supersede=false){
@@ -94,9 +114,10 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
   }
   async function read(context=selection.current.context){
     if(!context||!current()||reading.current.detail||intent.current?.phase==='sending')return;
+    sourceRequest.current?.abort();
     const epoch=selection.current.epoch,seq=++sequence.current.detail,c=controller();
     const confirmed=intent.current?.phase==='confirmed'&&matching(intent.current)?intent.current:null;
-    reading.current.detail=true;update({detail:null,detailBusy:true,detailError:''});
+    reading.current.detail=true;update({detail:null,detailBusy:true,detailError:'',sourceBusy:false,sourceError:''});
     try {
       const detail=await escalationApi.read(context,c.signal);
       if(!inDetail(context,epoch)||seq!==sequence.current.detail)return;
@@ -107,19 +128,21 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
   }
   function choose(context:EscalationContext|null){
     if(!current())return;
+    sourceRequest.current?.abort();
     interrupt();selection.current={context,epoch:selection.current.epoch+1};sequence.current.detail++;reading.current.detail=false;
-    update({selected:context,detail:null,detailBusy:false,detailError:'',answer:'',notice:''});
+    update({selected:context,detail:null,detailBusy:false,detailError:'',sourceBusy:false,sourceError:'',answer:'',notice:''});
     if(context)void read(context);
   }
   useEffect(()=>{
     alive.current=true;interrupt();filter.current='PENDING';reading.current={list:false,detail:false};sequence.current.list++;sequence.current.detail++;setView(blank(generation));
     if(owner){void list();const p=intent.current;if(p&&sameActor(p))choose(p.context);}
-    return ()=>{alive.current=false;interrupt();controllers.current.forEach(c=>c.abort());controllers.current.clear();};
+    return ()=>{alive.current=false;interrupt();sourceRequest.current?.abort();controllers.current.forEach(c=>c.abort());controllers.current.clear();};
   },[generation]);
   function selectFilter(value:StatusFilter){filter.current=value;choose(null);update({filter:value});void list(null,true);}
   async function send(p:Intent){
     if(!session||!current()||intent.current!==p||!matching(p)||reading.current.detail||p.phase!=='uncertain')return;
-    const epoch=selection.current.epoch,c=controller();p.phase='sending';p.failedSession=session;changed();update({detail:null,notice:'',detailError:'',answer:''});
+    sourceRequest.current?.abort();
+    const epoch=selection.current.epoch,c=controller();p.phase='sending';p.failedSession=session;changed();update({detail:null,notice:'',detailError:'',sourceBusy:false,sourceError:'',answer:''});
     try {
       await escalationApi.command(p.context,p.operation,p.body,p.key,session.csrf_token,c.signal);
       if(!inDetail(p.context,epoch)||intent.current!==p)return;
@@ -146,12 +169,63 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
     const p:Intent={actor:session.user_account_id,business,context:Object.freeze(contextOf(d)),operation,body,key:crypto.randomUUID(),phase:'uncertain',ambiguous:false,failedSession:session};
     intent.current=p;void send(p);
   }
+  function showSource(binding: SourceBinding) {
+    const detail = view.detail, context = selection.current.context;
+    const summary = coverUpSummary(detail, business);
+    if (!current() || !session || !context || !summary || !openSource || intent.current) return;
+    const { message_id: messageId, source_version: version } = binding;
+    const sameSource = (source: SourceBinding) => source.message_id === messageId && source.source_version === version;
+    if (!summary.facts.some(fact => sameSource(fact.source))) return;
+
+    sourceRequest.current?.abort();
+    const c = new AbortController(), epoch = selection.current.epoch;
+    sourceRequest.current = c;
+    const active = () => inDetail(context, epoch) && !c.signal.aborted;
+    update({sourceBusy:true,sourceError:''});
+    openSource({
+      context, actor:session.user_account_id, business:summary.business_id, messageId, signal:c.signal,
+      async verify(message, signal) {
+        if (!active() || signal.aborted) return false;
+        try {
+          // Recheck the server's source binding after reading history.
+          const latest = await escalationApi.read(context, signal);
+          if (!active() || signal.aborted) return false;
+          const fact = coverUpSummary(latest, summary.business_id)?.facts.find(item => sameSource(item.source));
+          if (!fact) {
+            update({detail:latest});
+            return false;
+          }
+          return !!message && message.conversation_id === context.conversation && message.message_id === messageId
+            && message.direction === 'INBOUND' && message.current.state === 'VISIBLE'
+            && (message.current.text ?? '').includes(fact.source.quote);
+        } catch (e) {
+          if (active() && !signal.aborted && !authorization(e)) {
+            // A missing card cannot continue to vouch for a source.
+            if (e instanceof EscalationError && e.status === 404) update({detail:null,detailError:failure(e)});
+            throw e;
+          }
+          return false;
+        }
+      },
+      finish(error = '') {
+        if (active()) update({sourceBusy:false,sourceError:error});
+      },
+      close(focusCard = false) {
+        if (active()) {
+          update({sourceBusy:false});
+          if (focusCard) detailRegion.current?.focus();
+        }
+        c.abort();
+      },
+    });
+  }
   function discard(){
     if(intent.current?.phase==='sending'&&matching(intent.current))return;
     intent.current=null;changed();update({answer:'',notice:'Локальное ожидание завершено. Возможная серверная операция не отменена.'});void read();void list(null,true);
   }
   const p=intent.current,attached=!!p&&owner&&!view.denied&&matching(p);
   const last=view.pages.at(-1),d=view.detail;
+  const coverUp = coverUpSummary(d, business);
   const Heading=business?'h3':'h2';
   useEffect(()=>{if(business&&d)detailRegion.current?.focus();},[business,d?.escalation_id]);
   function refreshAfterApproval(changed: ApprovalSelection) {
@@ -182,7 +256,26 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
         {business&&<button type="button" className="secondary" disabled={p?.phase==='sending'} onClick={()=>{choose(null);detailOpener.current?.focus();}}>К списку запросов</button>}
         <div className="billing-heading"><h3>Решение владельца</h3><button className="secondary" disabled={view.detailBusy||p?.phase==='sending'} onClick={()=>void read()}>Обновить запрос</button></div>
         {view.detailBusy&&<p role="status">Читаем актуальный запрос…</p>}{view.detailError&&<p role="alert">{view.detailError}</p>}
-        {d&&<><p>{d.question}</p>{d.policy==='PRELIMINARY_INTAKE_OWNER_V1'&&<div aria-label="Сводка запроса для решения"><h4>Предварительные сведения</h4>{d.summary_current&&d.summary?<ul>{d.summary.facts.map(f=><li key={f.field}>{f.field}: {f.value} · {f.status} · источник {f.source.message_id}</li>)}</ul>:<p>Источники изменились. Прежняя сводка скрыта; требуется актуальный вопрос.</p>}{d.validity!=='APPROVAL_LINKED'&&<p>Ответ на вопрос сохраняет решение. Подтверждение отдельных полей выполняется в Inbox.</p>}</div>}{d.context_hold&&<p role="status">{d.context_hold.reason==='CONTEXT_POLICY_PAUSED'?'Сверка приостановлена оператором.':d.context_hold.reason==='CONTEXT_INPUT_PENDING'?'Входящий контекст ещё обрабатывается.':d.context_hold.reason==='CONTEXT_UNRESOLVED'?'Контекст оставлен неразрешённым.':d.context_hold.reason==='CONTEXT_COVERAGE_REQUIRED'?'Доступной истории недостаточно.':d.context_hold.reason==='NEW_OBSERVATION'?'Есть новые наблюдения канала.':'Контекст требует сверки владельцем.'} Сохранение ответа сейчас недоступно. Отмена определяется текущими правами сервера.</p>}<dl><dt>Сохранённый статус</dt><dd>{statusLabel[d.status]}</dd><dt>Текущая применимость</dt><dd>{validityLabel[d.validity]}</dd><dt>Ожидание</dt><dd>{d.waiting==='WAITING_FOR_HUMAN'?'Ожидается решение владельца':'Актуального ожидания нет'}</dd><dt>Ответственный</dt><dd>{d.assignee_user_account_id===session?.user_account_id?'Вы':d.assignee_user_account_id}</dd><dt>Создан</dt><dd>{d.created_at}</dd><dt>Срок запроса</dt><dd>{d.expires_at}</dd><dt>Состояние прочитано</dt><dd>{d.observed_at}</dd><dt>Режим при чтении</dt><dd>{d.current_context.control_mode==='HUMAN'?'Управление у мастера':'Сохранён режим AI'}</dd></dl>
+        {d&&<><p>{d.question}</p>
+          {d.policy==='PRELIMINARY_INTAKE_OWNER_V1'&&<div aria-label="Сводка запроса для решения">
+            <h4>Предварительные сведения</h4>
+            {coverUp && <p>Перекрытие старой татуировки</p>}
+            {d.summary_current && d.summary && (!business || d.summary.business_id === business)
+              ? <ul>{d.summary.facts.map((fact, index, facts) => {
+                const { source } = fact;
+                const first = facts.findIndex(item => item.source.message_id === source.message_id
+                  && item.source.source_version === source.source_version) === index;
+                return <li key={fact.field}>
+                  <span>{fact.field}: {fact.value} · {fact.status} · источник {source.message_id}</span>
+                  {coverUp && openSource && first && <button type="button" className="secondary"
+                    disabled={view.sourceBusy || !!p} onClick={() => showSource(source)}>Открыть исходное сообщение</button>}
+                </li>;
+              })}</ul>
+              : <p>Источники изменились. Прежняя сводка скрыта; требуется актуальный вопрос.</p>}
+            {view.sourceBusy && <p role="status">Проверяем исходное сообщение…</p>}
+            {d.validity!=='APPROVAL_LINKED'&&<p>Ответ на вопрос сохраняет решение. Подтверждение отдельных полей выполняется в Inbox.</p>}
+          </div>}
+          {d.context_hold&&<p role="status">{d.context_hold.reason==='CONTEXT_POLICY_PAUSED'?'Сверка приостановлена оператором.':d.context_hold.reason==='CONTEXT_INPUT_PENDING'?'Входящий контекст ещё обрабатывается.':d.context_hold.reason==='CONTEXT_UNRESOLVED'?'Контекст оставлен неразрешённым.':d.context_hold.reason==='CONTEXT_COVERAGE_REQUIRED'?'Доступной истории недостаточно.':d.context_hold.reason==='NEW_OBSERVATION'?'Есть новые наблюдения канала.':'Контекст требует сверки владельцем.'} Сохранение ответа сейчас недоступно. Отмена определяется текущими правами сервера.</p>}<dl><dt>Сохранённый статус</dt><dd>{statusLabel[d.status]}</dd><dt>Текущая применимость</dt><dd>{validityLabel[d.validity]}</dd><dt>Ожидание</dt><dd>{d.waiting==='WAITING_FOR_HUMAN'?'Ожидается решение владельца':'Актуального ожидания нет'}</dd><dt>Ответственный</dt><dd>{d.assignee_user_account_id===session?.user_account_id?'Вы':d.assignee_user_account_id}</dd><dt>Создан</dt><dd>{d.created_at}</dd><dt>Срок запроса</dt><dd>{d.expires_at}</dd><dt>Состояние прочитано</dt><dd>{d.observed_at}</dd><dt>Режим при чтении</dt><dd>{d.current_context.control_mode==='HUMAN'?'Управление у мастера':'Сохранён режим AI'}</dd></dl>
           <p className="muted">Срок определяет сервер; это не обещание времени ответа клиенту.</p>
           <details><summary>Связанный диалог и клиент</summary><dl><dt>Запрос</dt><dd>{d.escalation_id}</dd><dt>Диалог</dt><dd>{d.conversation_id}</dd><dt>Клиент</dt><dd>{d.client_id}</dd></dl></details>
           <h4>Внутренние напоминания</h4><ul>{d.reminders.map(r=><li key={r.ordinal}>Напоминание {r.ordinal}: срок {r.due_at}; {r.recorded_at?`записано ${r.recorded_at}`:'запись отсутствует'}</li>)}</ul>
@@ -192,6 +285,7 @@ export function EscalationsPanel({session,workspace,business,recover,expired,acc
           {d.closure&&<p>{closureLabel[d.closure.reason]} · {d.closure.completed_at}{d.closure.actor_user_account_id?` · Владелец: ${d.closure.actor_user_account_id}`:''}</p>}
           {d.validity!=='APPROVAL_LINKED'&&<form onSubmit={e=>start('RESOLVE',e)}><label htmlFor="escalation-answer">Внутренний ответ владельца</label><textarea id="escalation-answer" value={view.answer} disabled={!!p||!d.can_resolve||d.assignee_user_account_id!==session?.user_account_id} onChange={e=>update({answer:e.target.value})} rows={3}/><div className="control-actions"><button type="submit" disabled={!!p||!d.can_resolve||d.assignee_user_account_id!==session?.user_account_id}>Сохранить внутренний ответ</button><button type="button" className="secondary" disabled={!!p||!d.can_cancel} onClick={()=>start('CANCEL')}>Отменить запрос</button></div></form>}
         </>}
+        {view.sourceError&&<p role="alert">{view.sourceError}</p>}
         {view.notice&&<p role="status">{view.notice}</p>}
         {attached&&p&&<div className="notice" aria-live="polite">
           {p.phase==='sending'&&<p>Сохраняем решение… Повторный submit заблокирован.</p>}

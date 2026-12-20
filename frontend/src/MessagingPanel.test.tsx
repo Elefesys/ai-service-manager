@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { escalationApi, EscalationError } from './escalation-api';
+import type { EscalationSource } from './EscalationsPanel';
 import { api } from './api';
 import { controlApi, ControlReceipt } from './conversation-control-api';
 import { HumanContextError, HumanContextState, ReconcileReceipt, humanContextApi } from './human-context-api';
@@ -44,6 +45,128 @@ async function submit(text='  Оригинал\ne\u0301🙂  ') {
   await act(async()=>fireEvent.submit(screen.getByRole('button',{name:'Проверить и отправить'}).closest('form')!));
 }
 const newSession = (v: ReturnType<typeof setup>, token='recovered') => v.rerender(<MessagingPanel {...v.props} session={session(token)}/>);
+
+describe('navigation from an owner request to its source', () => {
+  const sourceConversation = conversation();
+  const other = conversation(25);
+  const caption = 'Можно перекрыть её розой?';
+  const original = {...photo('READY', 35), current:{...photo().current, text:caption}};
+  const otherMessage = {...message(36, 'Диалог другого клиента'), conversation_id:other.conversation_id};
+  const otherButton = () => screen.getByTestId(`conversation-${other.conversation_id}`);
+
+  function mountSource() {
+    const request = new AbortController();
+    const target = {
+      actor:session().user_account_id,
+      business:sourceConversation.business_id,
+      context:{workspace:ws, conversation:conversationId, client:sourceConversation.client_id, escalation:id(26)},
+      messageId:original.message_id,
+      signal:request.signal,
+      verify:vi.fn<EscalationSource['verify']>().mockResolvedValue(true),
+      finish:vi.fn<EscalationSource['finish']>(),
+      close:vi.fn<EscalationSource['close']>(() => request.abort()),
+    } satisfies EscalationSource;
+    vi.mocked(messagingApi.conversations).mockResolvedValue(page(other, sourceConversation));
+    vi.mocked(messagingApi.messages).mockImplementation(async (_, id) => id === other.conversation_id
+      ? page(otherMessage) : page(photo(), original));
+    const props = {session:session(), workspace:ws, business:sourceConversation.business_id, recover:vi.fn(), expired:vi.fn()};
+    const view = render(<MessagingPanel {...props}/>);
+    return {target, navigate: () => view.rerender(<MessagingPanel {...props} escalationSource={target}/>),
+      changeScope: (patch: Partial<typeof props>) => view.rerender(<MessagingPanel {...props} {...patch} escalationSource={target}/>)};
+  }
+  it('focuses the exact photo through pagination and keeps a separate draft for each client', async () => {
+    const resolve = vi.spyOn(escalationApi, 'command');
+    const {target, navigate} = mountSource();
+    await screen.findByText(otherMessage.text!);
+    vi.mocked(messagingApi.conversations).mockResolvedValueOnce({items:[other],next_cursor:'target-dialog'})
+      .mockResolvedValueOnce(page(sourceConversation));
+    vi.mocked(messagingApi.messages).mockResolvedValueOnce({items:[photo()],next_cursor:'target-message'})
+      .mockResolvedValueOnce(page(original));
+    const draft = screen.getByLabelText('Ручной текстовый ответ');
+    fireEvent.change(draft, {target:{value:'Ответ другому клиенту'}});
+    navigate();
+    const row = await screen.findByTestId(`message-${original.message_id}`);
+    expect(row).toHaveFocus();
+    expect(row).toHaveTextContent(caption);
+    expect(draft).toHaveValue('');
+    expect(messagingApi.grant).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByRole('button', {name:'Открыть изображение'}));
+    expect(await within(row).findByRole('img')).toBeVisible();
+    expect(messagingApi.grant).toHaveBeenCalledExactlyOnceWith(ws, conversationId, original.message_id,
+      original.file!.file_id, session().csrf_token, expect.any(AbortSignal));
+    fireEvent.click(within(row).getByRole('button', {name:'Вернуться к запросу'}));
+    expect(target.close).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(within(row).queryByRole('img')).toBeNull());
+    await act(async () => fireEvent.click(otherButton()));
+    expect(draft).toHaveValue('Ответ другому клиенту');
+    expect(messagingApi.send).not.toHaveBeenCalled();
+    expect(controlApi.command).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+  it.each(['client', 'business'] as const)('rejects a mismatch in the linked %s before reading the history', async mismatch => {
+    const {target, navigate} = mountSource();
+    await screen.findByText(otherMessage.text!);
+    const foreign = {...sourceConversation, [mismatch === 'client' ? 'client_id' : 'business_id']:id(80)};
+    vi.mocked(messagingApi.conversations).mockResolvedValueOnce(page(other, foreign));
+    navigate();
+    await waitFor(() => expect(target.finish).toHaveBeenCalledWith(expect.stringContaining('недоступно')));
+    expect(messagingApi.messages).toHaveBeenCalledTimes(1);
+    expect(otherButton()).toHaveAttribute('aria-pressed', 'true');
+    expect(messagingApi.grant).not.toHaveBeenCalled();
+  });
+  it('keeps the existing selection when the exact original photo is unavailable', async () => {
+    const {target, navigate} = mountSource();
+    await screen.findByText(otherMessage.text!);
+    vi.mocked(messagingApi.messages).mockResolvedValueOnce(page(photo(), photo('FAILED', 35)));
+    navigate();
+    await waitFor(() => expect(target.finish).toHaveBeenCalledWith(expect.stringContaining('изображение недоступно')));
+    expect(otherButton()).toHaveAttribute('aria-pressed', 'true');
+    expect(messagingApi.grant).not.toHaveBeenCalled();
+  });
+  it('revalidates the source before opening the photo and skips a grant for an outdated source', async () => {
+    const {target, navigate} = mountSource();
+    await screen.findByText(otherMessage.text!);
+    navigate();
+    const row = await screen.findByTestId(`message-${original.message_id}`);
+    target.verify.mockResolvedValueOnce(false);
+    fireEvent.click(within(row).getByRole('button', {name:'Открыть изображение'}));
+    expect(await within(row).findByRole('alert')).toHaveTextContent('Исходное сообщение изменилось');
+    expect(messagingApi.grant).not.toHaveBeenCalled();
+  });
+  it.each(['dialog', 'request', 'business', 'actor'] as const)('drops late source history after a change of %s', async change => {
+    const {target, navigate, changeScope} = mountSource();
+    await screen.findByText(otherMessage.text!);
+    const late = deferred<ReturnType<typeof page<Message>>>();
+    const history = vi.mocked(messagingApi.messages).mockReturnValueOnce(late.promise);
+    navigate();
+    await waitFor(() => expect(history).toHaveBeenLastCalledWith(ws, conversationId, null, expect.any(AbortSignal)));
+    const signal = history.mock.calls.at(-1)![3];
+    if (change === 'dialog') fireEvent.click(otherButton());
+    if (change === 'request') act(() => target.close());
+    if (change === 'business') changeScope({business:id(81)});
+    if (change === 'actor') changeScope({session:{...session(),user_account_id:id(82)}});
+    await act(async () => late.resolve(page(original)));
+    expect(signal?.aborted).toBe(true);
+    expect(target.verify).not.toHaveBeenCalled();
+    expect(screen.queryByTestId(`message-${original.message_id}`)).toBeNull();
+    expect(messagingApi.grant).not.toHaveBeenCalled();
+  });
+  it('drops a late image grant when the originating request is closed', async () => {
+    const {target, navigate} = mountSource();
+    await screen.findByText(otherMessage.text!);
+    navigate();
+    const row = await screen.findByTestId(`message-${original.message_id}`);
+    const late = deferred<ReadGrant>();
+    const grant = vi.mocked(messagingApi.grant).mockReturnValueOnce(late.promise);
+    fireEvent.click(within(row).getByRole('button', {name:'Открыть изображение'}));
+    await waitFor(() => expect(grant).toHaveBeenCalledTimes(1));
+    const signal = grant.mock.calls[0][5];
+    fireEvent.click(within(row).getByRole('button', {name:'Вернуться к запросу'}));
+    await act(async () => late.resolve({url:'https://files.example/private', expires_at:when}));
+    expect(signal?.aborted).toBe(true);
+    expect(within(row).queryByRole('img')).toBeNull();
+  });
+});
 
 describe('manual/control intent coordination',()=>{
   it('accepted native save and failed current GET stay in read-only recovery without self-refreshing or CONTROL/send POST',async()=>{
