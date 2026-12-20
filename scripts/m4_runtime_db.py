@@ -2933,7 +2933,18 @@ M11_COVER_UP_HANDOFF_DOCS = {
     "tests/test_m8_fiscal_postgres.py",
     "tests/test_m8_refund_postgres.py",
 }
+M11_COVER_UP_HANDOFF_R4 = "4a20a6fa91c680cbb6873efe6144f67a5a17f2ef"
+M11_COVER_UP_HANDOFF_R4_TREE = "59cf227da3fcb35b45c31dd0ef1c810e843dc4fb"
+M11_COVER_UP_HANDOFF_UI = {
+    "frontend/src/App.tsx",
+    "frontend/src/App.test.tsx",
+    "frontend/src/EscalationsPanel.tsx",
+    "frontend/src/EscalationsPanel.test.tsx",
+    "frontend/src/MessagingPanel.tsx",
+    "frontend/src/MessagingPanel.test.tsx",
+}
 M11_COVER_UP_HANDOFF_PATHS = {
+    *M11_COVER_UP_HANDOFF_UI,
     "backend/src/asm/ai/database.py",
     "backend/src/asm/foundation.py",
     "backend/src/asm/messaging/database.py",
@@ -5394,6 +5405,20 @@ def admit_m6_slice_source(
         f"{prefix.upper()}_WRITE_SET",
     )
     if prefix == "m11_cover_up_handoff":
+        if implementation & M11_COVER_UP_HANDOFF_UI:
+            # The owner UI follows the reviewed R4 product. Keep its non-UI changes intact.
+            r4 = M11_COVER_UP_HANDOFF_R4
+            require(
+                capture(["git", "rev-parse", r4 + "^{tree}"]) == M11_COVER_UP_HANDOFF_R4_TREE
+                and capture(["git", "merge-base", r4, candidate["sha"]]) == r4,
+                "M11_COVER_UP_HANDOFF_R4_IDENTITY",
+            )
+            after_r4 = set(capture([*diff, r4, candidate["sha"]]).splitlines())
+            allowed_r5 = M11_COVER_UP_HANDOFF_UI | {
+                "scripts/m4_runtime_db.py",
+                "tests/test_m4_runtime_db_runner.py",
+            }
+            require(after_r4 <= allowed_r5, "M11_COVER_UP_HANDOFF_R5_WRITE_SET")
         # The pinned assignment tree includes the original C8 scenario and reports.
         require(
             not (implementation & (docs - M11_COVER_UP_HANDOFF_M8)),

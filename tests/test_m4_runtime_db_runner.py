@@ -4690,6 +4690,81 @@ def test_m11_cover_up_handoff_refuses_unassigned_source(
 
 
 @pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", None, None),
+        ("main-push", None, None),
+        ("same-repository-pr-merge", "r4_tree", "R4_IDENTITY"),
+        ("main-push", "r4_sibling", "R4_IDENTITY"),
+        ("same-repository-pr-merge", "other_ui", "WRITE_SET"),
+        ("same-repository-pr-merge", "backend", "R5_WRITE_SET"),
+        ("main-push", "migration", "R5_WRITE_SET"),
+    ],
+)
+def test_m11_cover_up_handoff_owner_source(aggregate_driver, monkeypatch, route, damage, reason):
+    r = aggregate_driver["r"]
+    f = r["f"]
+    r4, _ = prepare_slice_event(r, monkeypatch, route, "cover_up_handoff", "0060")
+    tree = f.git("rev-parse", r4 + "^{tree}")
+    pinned = r4
+    if damage == "r4_sibling":
+        pinned = f.git(
+            "commit-tree", tree, "-p", carrier.M11_COVER_UP_HANDOFF_ASSIGNMENT, "-m", "sibling"
+        )
+    monkeypatch.setattr(carrier, "M11_COVER_UP_HANDOFF_R4", pinned)
+    monkeypatch.setattr(
+        carrier,
+        "M11_COVER_UP_HANDOFF_R4_TREE",
+        "f" * 40 if damage == "r4_tree" else tree,
+    )
+    f.git("checkout", "--detach", r4)
+    ui = {
+        f"frontend/src/{panel}{suffix}.tsx"
+        for panel in ("App", "EscalationsPanel", "MessagingPanel")
+        for suffix in ("", ".test")
+    }
+    extra = {
+        "other_ui": "frontend/src/QuotePanel.tsx",
+        "backend": "backend/src/asm/ai/database.py",
+        "migration": carrier.M11_COVER_UP_HANDOFF_MIGRATION,
+    }
+    edits = ui | {"scripts/m4_runtime_db.py", "tests/test_m4_runtime_db_runner.py"}
+    if damage in extra:
+        edits.add(extra[damage])
+    for path in sorted(edits):
+        file = f.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with file.open("a") as out:
+            out.write("\n# R5 fixture\n")
+    f.git("add", ".")
+    f.git("commit", "-qm", "open source from owner question")
+    head = f.git("rev-parse", "HEAD")
+    merged = capability_checkout(
+        r, monkeypatch, route, head, branch=carrier.M11_COVER_UP_HANDOFF_BRANCH
+    )
+    if route == "same-repository-pr-merge":
+        number = carrier.M11_COVER_UP_HANDOFF_PR
+        r["payload"]["number"] = r["payload"]["pull_request"]["number"] = number
+        monkeypatch.setenv("GITHUB_REF", f"refs/pull/{number}/merge")
+    evidence = r["root"] / "evidence"
+    if reason:
+        with pytest.raises(carrier.Refusal, match=f"^M11_COVER_UP_HANDOFF_{reason}$"):
+            r["run"]()
+        assert not aggregate_driver["calls"]
+        assert not (evidence / "source-admission.json").exists()
+        return
+    r["run"]()
+    source = json.loads((evidence / "source.json").read_text())
+    assert edits <= set(source["paths"])
+    expected = f.git("rev-parse", head + "^{tree}")
+    monkeypatch.setenv("ASM_M4_SOURCE_SHA", merged)
+    monkeypatch.setenv("ASM_M4_SOURCE_TREE", expected)
+    monkeypatch.setenv("ASM_M4_RUN_ID", "123")
+    monkeypatch.setenv("ASM_M4_RUN_ATTEMPT", "1")
+    assert carrier.source_tree_from_evidence(evidence / "source.json") == expected
+
+
+@pytest.mark.parametrize(
     ("feature", "revision"),
     [
         ("request", "0025"),
