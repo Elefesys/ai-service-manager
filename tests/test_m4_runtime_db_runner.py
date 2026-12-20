@@ -826,6 +826,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0057", "telegram_service_request_schema_profile"),
         ("0058", "accepted_quote_turn_schema_profile"),
         ("0059", "client_request_withdrawal_schema_profile"),
+        ("0060", "telegram_cover_up_handoff_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -927,6 +928,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.CLIENT_WITHDRAWAL_FUNCTION_COUNT,
             catalog.CLIENT_WITHDRAWAL_FUNCTION_COUNT - 1,
         ),
+        (
+            "0060",
+            "telegram_cover_up_handoff_schema_profile",
+            catalog.TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT,
+            catalog.TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -961,7 +968,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.client_request_withdrawal_schema_profile()"
+    profile_name = "platform.telegram_cover_up_handoff_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -4017,6 +4024,7 @@ def slice_prefix(feature):
         "foundation_budget",
         "accepted_quote_turn",
         "client_withdrawal",
+        "cover_up_handoff",
     }:
         return "M11_" + feature.upper()
     if feature in {
@@ -4070,6 +4078,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "telegram_service_request",
         "accepted_quote_turn",
         "client_withdrawal",
+        "cover_up_handoff",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
@@ -4083,6 +4092,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "foundation_budget": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
             "accepted_quote_turn": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
             "client_withdrawal": carrier.M11_ACCEPTED_QUOTE_TURN_MIGRATION,
+            "cover_up_handoff": carrier.M11_CLIENT_WITHDRAWAL_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4096,6 +4106,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "telegram_service_request": "0056",
             "accepted_quote_turn": "0057",
             "client_withdrawal": "0058",
+            "cover_up_handoff": "0059",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4109,6 +4120,14 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             fixture.parent.mkdir(parents=True, exist_ok=True)
             fixture.write_bytes(carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN)
             f.git("add", str(fixture))
+        if feature == "cover_up_handoff":
+            for name in carrier.M11_COVER_UP_HANDOFF_SCHEMA_FIXTURES:
+                fixture = f.root / name
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.write_bytes(
+                    carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0059")
+                )
+                f.git("add", name)
         f.git("commit", "-qm", "accepted scheduling schema")
         r["source"] = f.git("rev-parse", "HEAD")
         if feature == "telegram_service_request":
@@ -4131,6 +4150,8 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             path.write_bytes(b"# C0 test\n" + carrier.M11_ACCEPTED_QUOTE_TURN_SCHEMA_PIN)
         if feature == "client_withdrawal" and document == "tests/m11_1b_fixtures.py":
             path.write_bytes(b"# C0 fixture\n" + carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN)
+        if feature == "cover_up_handoff" and document in carrier.M11_COVER_UP_HANDOFF_M8:
+            path.write_text('await _migrate("upgrade", "0059")\n')
     if damage == "assignment_paths":
         (f.root / "docs/unassigned.md").write_text("unassigned documentation\n")
     f.git("add", ".")
@@ -4200,6 +4221,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "foundation_budget",
             "accepted_quote_turn",
             "client_withdrawal",
+            "cover_up_handoff",
         }
         and damage == "ancestor"
     ):
@@ -4219,6 +4241,22 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if damage == "fixture":
             path = f.root / "tests/m11_1b_fixtures.py"
             path.write_bytes(path.read_bytes() + b"# changed C0 fixture\n")
+    if feature == "cover_up_handoff" and damage != "ancestor":
+        for name in {
+            *carrier.M11_COVER_UP_HANDOFF_SCHEMA_FIXTURES,
+            *carrier.M11_COVER_UP_HANDOFF_M8,
+        }:
+            path = f.root / name
+            path.write_bytes(path.read_bytes().replace(b"0059", b"0060"))
+        changed = {
+            "reproducer": "tests/m11_1b_c1.py",
+            "report": "docs/tasks/M11_1B_C1_ACCEPTANCE.md",
+            "m8": "tests/test_m8_refund_postgres.py",
+            "fixture": "tests/m11_a1.py",
+        }.get(damage)
+        if changed:
+            path = f.root / changed
+            path.write_bytes(path.read_bytes() + b"# unassigned change\n")
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
     elif migration_path is not None:
@@ -4228,6 +4266,9 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if feature == "client_withdrawal":
             predecessor = "0057" if damage == "predecessor" else "0058"
             migration.write_text(f'revision = "0059"\ndown_revision = "{predecessor}"\n')
+        if feature == "cover_up_handoff":
+            predecessor = "0058" if damage == "predecessor" else "0059"
+            migration.write_text(f'revision = "0060"\ndown_revision = "{predecessor}"\n')
     if protected:
         handoff = prefix.split("_", 1)[0]
         (f.root / f"docs/tasks/{handoff}_HANDOFF.md").write_text("changed assignment\n")
@@ -4305,6 +4346,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "foundation_budget",
             "accepted_quote_turn",
             "client_withdrawal",
+            "cover_up_handoff",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4369,6 +4411,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("foundation_budget", "0057"),
         ("accepted_quote_turn", "0058"),
         ("client_withdrawal", "0059"),
+        ("cover_up_handoff", "0060"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4394,6 +4437,8 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
     expected_paths = getattr(carrier, prefix + "_DOCS") | SCHEDULING_PROOF_PATHS.get(feature, set())
     if feature == "client_withdrawal":
         expected_paths.update(carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES)
+    if feature == "cover_up_handoff":
+        expected_paths.update(carrier.M11_COVER_UP_HANDOFF_SCHEMA_FIXTURES)
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is not None:
         expected_paths.add(migration_path)
@@ -4411,7 +4456,7 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         assert carrier.source_tree_from_evidence(evidence / "source.json") == tree
     phases = {label for _, label, _ in aggregate_driver["calls"]}
     assert {"schema-" + revision, "catalog-" + revision, "readiness"} <= phases
-    if feature in SCHEDULING_PROOF_PATHS or feature == "client_withdrawal":
+    if feature in SCHEDULING_PROOF_PATHS or feature in {"client_withdrawal", "cover_up_handoff"}:
         assert source["branch"] == getattr(carrier, prefix + "_BRANCH")
         source["paths"].append("tests/test_unassigned.py")
         carrier.write(evidence / "source.json", source)
@@ -4615,6 +4660,108 @@ def test_m11_client_withdrawal_refuses_unassigned_source(
         r11_event["run"]()
     assert not list((r11_event["root"] / "private").iterdir())
     assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M11_COVER_UP_HANDOFF_EVENT"),
+        ("same-repository-pr-merge", "pr_number", "M11_COVER_UP_HANDOFF_PR_NUMBER"),
+        ("same-repository-pr-merge", "extra_file", "M11_COVER_UP_HANDOFF_WRITE_SET"),
+        ("same-repository-pr-merge", "reproducer", "M11_COVER_UP_HANDOFF_WRITE_SET"),
+        ("same-repository-pr-merge", "report", "M11_COVER_UP_HANDOFF_WRITE_SET"),
+        ("same-repository-pr-merge", "fixture", "M11_COVER_UP_HANDOFF_FIXTURE_SCHEMA_PIN"),
+        ("same-repository-pr-merge", "m8", "M11_COVER_UP_HANDOFF_FIXTURE_SCHEMA_PIN"),
+        ("same-repository-pr-merge", "predecessor", "M11_COVER_UP_HANDOFF_MIGRATION"),
+        ("main-push", "ancestor", "M11_COVER_UP_HANDOFF_ASSIGNMENT_ANCESTRY"),
+        ("main-push", "merge_tree", "M11_COVER_UP_HANDOFF_MERGE_TREE"),
+        ("main-push", "single_parent", "M11_COVER_UP_HANDOFF_MERGE_PARENTS"),
+    ],
+)
+def test_m11_cover_up_handoff_refuses_unassigned_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(r11_event, monkeypatch, route, "cover_up_handoff", "0060", damage=damage)
+    with pytest.raises(carrier.Refusal, match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", None, None),
+        ("main-push", None, None),
+        ("same-repository-pr-merge", "r4_tree", "R4_IDENTITY"),
+        ("main-push", "r4_sibling", "R4_IDENTITY"),
+        ("same-repository-pr-merge", "other_ui", "WRITE_SET"),
+        ("same-repository-pr-merge", "backend", "R5_WRITE_SET"),
+        ("main-push", "migration", "R5_WRITE_SET"),
+    ],
+)
+def test_m11_cover_up_handoff_owner_source(aggregate_driver, monkeypatch, route, damage, reason):
+    r = aggregate_driver["r"]
+    f = r["f"]
+    r4, _ = prepare_slice_event(r, monkeypatch, route, "cover_up_handoff", "0060")
+    tree = f.git("rev-parse", r4 + "^{tree}")
+    pinned = r4
+    if damage == "r4_sibling":
+        pinned = f.git(
+            "commit-tree", tree, "-p", carrier.M11_COVER_UP_HANDOFF_ASSIGNMENT, "-m", "sibling"
+        )
+    monkeypatch.setattr(carrier, "M11_COVER_UP_HANDOFF_R4", pinned)
+    monkeypatch.setattr(
+        carrier,
+        "M11_COVER_UP_HANDOFF_R4_TREE",
+        "f" * 40 if damage == "r4_tree" else tree,
+    )
+    f.git("checkout", "--detach", r4)
+    ui = {
+        f"frontend/src/{panel}{suffix}.tsx"
+        for panel in ("App", "EscalationsPanel", "MessagingPanel")
+        for suffix in ("", ".test")
+    }
+    extra = {
+        "other_ui": "frontend/src/QuotePanel.tsx",
+        "backend": "backend/src/asm/ai/database.py",
+        "migration": carrier.M11_COVER_UP_HANDOFF_MIGRATION,
+    }
+    edits = ui | {"scripts/m4_runtime_db.py", "tests/test_m4_runtime_db_runner.py"}
+    if damage in extra:
+        edits.add(extra[damage])
+    for path in sorted(edits):
+        file = f.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with file.open("a") as out:
+            out.write("\n# R5 fixture\n")
+    f.git("add", ".")
+    f.git("commit", "-qm", "open source from owner question")
+    head = f.git("rev-parse", "HEAD")
+    merged = capability_checkout(
+        r, monkeypatch, route, head, branch=carrier.M11_COVER_UP_HANDOFF_BRANCH
+    )
+    if route == "same-repository-pr-merge":
+        number = carrier.M11_COVER_UP_HANDOFF_PR
+        r["payload"]["number"] = r["payload"]["pull_request"]["number"] = number
+        monkeypatch.setenv("GITHUB_REF", f"refs/pull/{number}/merge")
+    evidence = r["root"] / "evidence"
+    if reason:
+        with pytest.raises(carrier.Refusal, match=f"^M11_COVER_UP_HANDOFF_{reason}$"):
+            r["run"]()
+        assert not aggregate_driver["calls"]
+        assert not (evidence / "source-admission.json").exists()
+        return
+    r["run"]()
+    source = json.loads((evidence / "source.json").read_text())
+    assert edits <= set(source["paths"])
+    expected = f.git("rev-parse", head + "^{tree}")
+    monkeypatch.setenv("ASM_M4_SOURCE_SHA", merged)
+    monkeypatch.setenv("ASM_M4_SOURCE_TREE", expected)
+    monkeypatch.setenv("ASM_M4_RUN_ID", "123")
+    monkeypatch.setenv("ASM_M4_RUN_ATTEMPT", "1")
+    assert carrier.source_tree_from_evidence(evidence / "source.json") == expected
 
 
 @pytest.mark.parametrize(

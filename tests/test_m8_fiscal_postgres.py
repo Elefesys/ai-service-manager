@@ -40,6 +40,7 @@ from test_m8_payment_reconciliation_r1_postgres import effects
 from test_m8_refund_postgres import (
     activity,
     balance,
+    finish_acceptance_turn,
     refund_status,
     refund_worker,
     request_refund,
@@ -163,6 +164,7 @@ async def test_manual_receipts_recover_and_preserve_money_and_visit(
     hold = await hold_at_four(h, auth, token, work, day)
     assert (await receipt_view(auth, work, hold))["items"] == []
 
+    await finish_acceptance_turn(h, work)
     payment = await cash(auth, token, work, hold, "p7-first-cash")
     assert await cash(auth, token, work, hold, "p7-first-cash") == payment
     assert (await receipt_view(auth, work, hold))["items"] == []
@@ -580,7 +582,7 @@ async def test_receipt_uses_verified_capture_time(scheduling_pg, auth, payment_w
                 assert await notify(webhook, payment["id"]) == 200
                 assert await worker.run_once()
             finally:
-                await _migrate("upgrade", "0059")
+                await _migrate("upgrade", "0060")
             profile_a = await seed_fiscal_profile(
                 h, effective_from=effective_a, prepayment_minutes=1
             )
@@ -745,7 +747,7 @@ async def test_upgrade_0042_retains_money_and_requires_historical_review(schedul
         refund = await offline_refund(auth, token, work, hold, payment, "p7-old-refund")
         before = await activity(auth, work, hold)
     finally:
-        await _migrate("upgrade", "0059")
+        await _migrate("upgrade", "0060")
     await h.runtime.check()
     await seed_fiscal_profile(h)
     assert any(await restart_workers(h))

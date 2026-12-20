@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EscalationsPanel } from './EscalationsPanel';
-import { EscalationError, EscalationPage, EscalationReceipt, EscalationView, escalationApi } from './escalation-api';
+import { EscalationsPanel, type EscalationSource } from './EscalationsPanel';
+import { EscalationError, EscalationPage, EscalationReceipt, EscalationView, type IntakeEscalationView, escalationApi } from './escalation-api';
 import { actor, body, context, deferred, escalation, id, observed, page, receipt, session, terminal, workspace } from './escalation-fixtures.test-helper';
 import { messagingApi, type Conversation, type Page } from './messaging-api';
+import { message } from './messaging-fixtures.test-helper';
 
 beforeEach(()=>{
   vi.spyOn(escalationApi,'list').mockResolvedValue(page(escalation()));
@@ -16,6 +17,70 @@ async function open(n=10){fireEvent.click(await screen.findByTestId(`escalation-
 const detail=()=>within(screen.getByRole('region',{name:'Карточка запроса'}));
 async function submit(answer=body().answer_text!){await open();await act(async()=>{fireEvent.change(screen.getByLabelText('Внутренний ответ владельца'),{target:{value:answer}});const form=screen.getByLabelText('Внутренний ответ владельца').closest('form')!;fireEvent.submit(form);fireEvent.submit(form);});}
 const settled=async()=>{await waitFor(()=>expect(screen.queryByText('Читаем актуальный запрос…')).not.toBeInTheDocument());};
+
+describe('cover-up source in the owner request', () => {
+  const business = id(27);
+  const caption = 'Можно перекрыть её розой?';
+  const source = {message_id:id(55), source_version:'a'.repeat(64), quote:'розой', analysis_id:null, analysis_sha256:null};
+  const base = escalation();
+  const coverUp: IntakeEscalationView = {
+    ...base, policy:'PRELIMINARY_INTAKE_OWNER_V1', question:'Можно продолжить консультацию?', summary_current:true,
+    summary: {
+      revision:'preliminary_intake_v1', workspace_id:workspace, business_id:business,
+      conversation_id:base.conversation_id, client_id:base.client_id, service_id:null, release_id:null,
+      activation_version:'1', template_revision:'tattoo_intake_v1', control_generation:'1',
+      context_version:'1', version:'1', category:'COVER_UP', status:'OWNER_HANDOFF', question:null,
+      facts:[{field:'idea',value:'розой',status:'client-stated',source,conflict:false,confirmed_by:null}],
+      missing:[], conflicts:[], sources:[], fingerprint:'a'.repeat(64), preliminary:true,
+    },
+  };
+  async function showRequest() {
+    vi.spyOn(messagingApi, 'conversations').mockResolvedValue({
+      items:[{conversation_id:coverUp.conversation_id, client_id:coverUp.client_id, business_id:business,
+        connection_id:id(28), created_at:observed, reply_window_expires_at:null, version:'1'}], next_cursor:null,
+    });
+    const openSource = vi.fn<(target: EscalationSource) => void>();
+    render(<EscalationsPanel session={session()} workspace={workspace} business={business}
+      recover={vi.fn()} expired={vi.fn()} accessDenied={vi.fn()} openSource={openSource}/>);
+    fireEvent.click(await screen.findByTestId(`escalation-${coverUp.escalation_id}`));
+    await screen.findByText(coverUp.question);
+    return openSource;
+  }
+  it('uses the current structured reason and rejects a stale source after the click', async () => {
+    const get = vi.mocked(escalationApi.read).mockResolvedValue(coverUp);
+    const openSource = await showRequest();
+    expect(detail().getByText('Перекрытие старой татуировки')).toBeVisible();
+    const answer = screen.getByLabelText('Внутренний ответ владельца');
+    fireEvent.change(answer, {target:{value:'Черновик решения'}});
+    fireEvent.click(detail().getByRole('button', {name:'Открыть исходное сообщение'}));
+    const [[target]] = openSource.mock.calls;
+    expect(target.context).toEqual(context(coverUp));
+    expect(target.messageId).toBe(source.message_id);
+    const original = {...message(55, caption), conversation_id:coverUp.conversation_id};
+    expect(await target.verify(original, target.signal)).toBe(true);
+
+    get.mockResolvedValue({...coverUp, summary:null, summary_current:false, validity:'SOURCE_CHANGED',
+      can_resolve:false, waiting:null});
+    await act(async () => expect(await target.verify(original, target.signal)).toBe(false));
+    expect(detail().queryByText('Перекрытие старой татуировки')).toBeNull();
+    expect(detail().queryByRole('button', {name:'Открыть исходное сообщение'})).toBeNull();
+    expect(answer).toHaveValue('Черновик решения');
+    expect(escalationApi.command).not.toHaveBeenCalled();
+  });
+  it('gives a generic owner question no cover-up action and cancels source reads when leaving a cover-up card', async () => {
+    const get = vi.mocked(escalationApi.read).mockResolvedValue({...coverUp, summary:{...coverUp.summary!,category:'OTHER_COMPLEX'}});
+    const openSource = await showRequest();
+    expect(detail().queryByText('Перекрытие старой татуировки')).toBeNull();
+    expect(detail().queryByRole('button', {name:'Открыть исходное сообщение'})).toBeNull();
+    get.mockResolvedValue(coverUp);
+    fireEvent.click(detail().getByRole('button', {name:'Обновить запрос'}));
+    fireEvent.click(await detail().findByRole('button', {name:'Открыть исходное сообщение'}));
+    const [[target]] = openSource.mock.calls;
+    fireEvent.click(detail().getByRole('button', {name:'К списку запросов'}));
+    expect(target.signal.aborted).toBe(true);
+    expect(escalationApi.command).not.toHaveBeenCalled();
+  });
+});
 
 describe('owner queue and current projection',()=>{
   it('native context hold blocks resolve while retaining PENDING/current/wait and server-authorized cancel',async()=>{

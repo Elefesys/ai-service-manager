@@ -14,7 +14,7 @@ import type {DraftCommand,DraftListItem,DraftRevisionCommand,Intake,PriceCalcula
 
 const fixtureFile=process.env.ASM_BROWSER_FIXTURE_FILE,passwordFile=process.env.ASM_BROWSER_PASSWORD_FILE;
 if(!fixtureFile||!passwordFile)throw new Error('E2E_INTAKE_PRIVATE_FIXTURES_REQUIRED');
-const fixture=JSON.parse(readFileSync(fixtureFile,'utf8')) as {messaging_fixtures:{knowledge:{login:string;workspace_id:string;business_id:string;user_account_id:string}}};
+const fixture=JSON.parse(readFileSync(fixtureFile,'utf8')) as {calendar_base:string;messaging_fixtures:{knowledge:{login:string;workspace_id:string;business_id:string;user_account_id:string}}};
 const password=readFileSync(passwordFile,'utf8'),owner=fixture.messaging_fixtures.knowledge;
 
 type Viewport='desktop'|'narrow';
@@ -2933,7 +2933,7 @@ test('@narrow M7.3A-R1 closes an empty day and identifies the clients in single 
     horizon_days: 20, offer_ttl_minutes: 10, hold_ttl_minutes: 2});
 
   function offset(days: number) {
-    const stamp = new Date(`${hours.date}T00:00:00Z`);
+    const stamp = new Date(`${fixture.calendar_base}T00:00:00Z`);
     stamp.setUTCDate(stamp.getUTCDate() + days);
     return stamp.toISOString().slice(0, 10);
   }
@@ -3126,7 +3126,7 @@ test('@narrow M8.2B shows one confirmed paid visit on the original allocation af
   const policy = await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
     buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60,
     horizon_days: 21, offer_ttl_minutes: 10, hold_ttl_minutes: 5});
-  const target = new Date(`${schedule.date}T00:00:00Z`);
+  const target = new Date(`${fixture.calendar_base}T00:00:00Z`);
   target.setUTCDate(target.getUTCDate() + (variant === 'narrow' ? 19 : 18));
   const day = target.toISOString().slice(0, 10);
   const override = await configure({action: 'exception', expected_version: policy.schedule_version,
@@ -3221,7 +3221,7 @@ test('@narrow M8.2C records cash, correction, transfer and refunds in the same v
   const policy = await configure({action: 'policy', expected_version: schedule.schedule_version, step_minutes: 15,
     buffer_before_minutes: 10, buffer_after_minutes: 5, minimum_notice_minutes: 60,
     horizon_days: 28, offer_ttl_minutes: 10, hold_ttl_minutes: 5});
-  const target = new Date(`${schedule.date}T00:00:00Z`);
+  const target = new Date(`${fixture.calendar_base}T00:00:00Z`);
   target.setUTCDate(target.getUTCDate() + (variant === 'narrow' ? 25 : 24));
   const day = target.toISOString().slice(0, 10);
   await configure({action: 'exception', expected_version: policy.schedule_version, date: day,
