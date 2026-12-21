@@ -402,4 +402,4 @@ async def test_upgrade_populated_0055_preserves_reference_and_owner_analysis(flo
             id=before[0]["id"],
         )
     finally:
-        await _migrate("upgrade", "0060")
+        await _migrate("upgrade", "0061")

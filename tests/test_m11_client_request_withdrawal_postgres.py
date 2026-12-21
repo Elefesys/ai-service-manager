@@ -528,7 +528,7 @@ async def test_populated_upgrade_preserves_the_pending_card(scheduling_pg, auth)
                 await assert_schema(connection, "0059", "client_request_withdrawal_schema_profile")
             assert await owner_get(auth, target) == card
         finally:
-            await _migrate("upgrade", "0060")
+            await _migrate("upgrade", "0061")
     async with h.migrator.connect() as connection:
         await assert_current_schema(connection)
     await h.runtime.check()

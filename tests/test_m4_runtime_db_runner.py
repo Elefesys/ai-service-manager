@@ -827,6 +827,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0058", "accepted_quote_turn_schema_profile"),
         ("0059", "client_request_withdrawal_schema_profile"),
         ("0060", "telegram_cover_up_handoff_schema_profile"),
+        ("0061", "paid_confirmation_context_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -934,6 +935,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT,
             catalog.TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT - 1,
         ),
+        (
+            "0061",
+            "paid_confirmation_context_schema_profile",
+            catalog.PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT,
+            catalog.PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -968,7 +975,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.telegram_cover_up_handoff_schema_profile()"
+    profile_name = "platform.paid_confirmation_context_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -4025,6 +4032,7 @@ def slice_prefix(feature):
         "accepted_quote_turn",
         "client_withdrawal",
         "cover_up_handoff",
+        "paid_confirmation_context",
     }:
         return "M11_" + feature.upper()
     if feature in {
@@ -4079,6 +4087,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "accepted_quote_turn",
         "client_withdrawal",
         "cover_up_handoff",
+        "paid_confirmation_context",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
@@ -4093,6 +4102,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "accepted_quote_turn": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
             "client_withdrawal": carrier.M11_ACCEPTED_QUOTE_TURN_MIGRATION,
             "cover_up_handoff": carrier.M11_CLIENT_WITHDRAWAL_MIGRATION,
+            "paid_confirmation_context": carrier.M11_COVER_UP_HANDOFF_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4107,6 +4117,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "accepted_quote_turn": "0057",
             "client_withdrawal": "0058",
             "cover_up_handoff": "0059",
+            "paid_confirmation_context": "0060",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4126,6 +4137,14 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
                 fixture.parent.mkdir(parents=True, exist_ok=True)
                 fixture.write_bytes(
                     carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0059")
+                )
+                f.git("add", name)
+        if feature == "paid_confirmation_context":
+            for name in carrier.M11_PAID_CONFIRMATION_CONTEXT_SCHEMA_FIXTURES:
+                fixture = f.root / name
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.write_bytes(
+                    carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0060")
                 )
                 f.git("add", name)
         f.git("commit", "-qm", "accepted scheduling schema")
@@ -4222,6 +4241,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "accepted_quote_turn",
             "client_withdrawal",
             "cover_up_handoff",
+            "paid_confirmation_context",
         }
         and damage == "ancestor"
     ):
@@ -4257,6 +4277,15 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if changed:
             path = f.root / changed
             path.write_bytes(path.read_bytes() + b"# unassigned change\n")
+    if feature == "paid_confirmation_context" and damage != "ancestor":
+        for name in carrier.M11_PAID_CONFIRMATION_CONTEXT_SCHEMA_FIXTURES:
+            path = f.root / name
+            path.write_bytes(path.read_bytes().replace(b"0060", b"0061"))
+        if damage == "fixture":
+            path = f.root / "tests/m11_a1.py"
+            path.write_bytes(path.read_bytes() + b"# changed D2 dependency\n")
+        if damage == "evidence":
+            (f.root / "tests/m11_2b_d2.py").write_text("# changed D2 evidence\n")
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
     elif migration_path is not None:
@@ -4269,6 +4298,12 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if feature == "cover_up_handoff":
             predecessor = "0058" if damage == "predecessor" else "0059"
             migration.write_text(f'revision = "0060"\ndown_revision = "{predecessor}"\n')
+        if feature == "paid_confirmation_context":
+            predecessor = "0059" if damage == "predecessor" else "0060"
+            candidate_revision = "0062" if damage == "revision" else "0061"
+            migration.write_text(
+                f'revision = "{candidate_revision}"\ndown_revision = "{predecessor}"\n'
+            )
     if protected:
         handoff = prefix.split("_", 1)[0]
         (f.root / f"docs/tasks/{handoff}_HANDOFF.md").write_text("changed assignment\n")
@@ -4347,6 +4382,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "accepted_quote_turn",
             "client_withdrawal",
             "cover_up_handoff",
+            "paid_confirmation_context",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4412,6 +4448,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("accepted_quote_turn", "0058"),
         ("client_withdrawal", "0059"),
         ("cover_up_handoff", "0060"),
+        ("paid_confirmation_context", "0061"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4439,6 +4476,8 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         expected_paths.update(carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_FIXTURES)
     if feature == "cover_up_handoff":
         expected_paths.update(carrier.M11_COVER_UP_HANDOFF_SCHEMA_FIXTURES)
+    if feature == "paid_confirmation_context":
+        expected_paths.update(carrier.M11_PAID_CONFIRMATION_CONTEXT_SCHEMA_FIXTURES)
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is not None:
         expected_paths.add(migration_path)
@@ -4456,7 +4495,11 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         assert carrier.source_tree_from_evidence(evidence / "source.json") == tree
     phases = {label for _, label, _ in aggregate_driver["calls"]}
     assert {"schema-" + revision, "catalog-" + revision, "readiness"} <= phases
-    if feature in SCHEDULING_PROOF_PATHS or feature in {"client_withdrawal", "cover_up_handoff"}:
+    if feature in SCHEDULING_PROOF_PATHS or feature in {
+        "client_withdrawal",
+        "cover_up_handoff",
+        "paid_confirmation_context",
+    }:
         assert source["branch"] == getattr(carrier, prefix + "_BRANCH")
         source["paths"].append("tests/test_unassigned.py")
         carrier.write(evidence / "source.json", source)
@@ -4683,6 +4726,43 @@ def test_m11_cover_up_handoff_refuses_unassigned_source(
     r11_event, monkeypatch, route, damage, reason
 ):
     prepare_slice_event(r11_event, monkeypatch, route, "cover_up_handoff", "0060", damage=damage)
+    with pytest.raises(carrier.Refusal, match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M11_PAID_CONFIRMATION_CONTEXT_EVENT"),
+        ("same-repository-pr-merge", "pr_number", "M11_PAID_CONFIRMATION_CONTEXT_PR_NUMBER"),
+        ("same-repository-pr-merge", "extra_file", "M11_PAID_CONFIRMATION_CONTEXT_WRITE_SET"),
+        (
+            "same-repository-pr-merge",
+            "evidence",
+            "M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT_EVIDENCE",
+        ),
+        ("same-repository-pr-merge", "fixture", "M11_PAID_CONFIRMATION_CONTEXT_FIXTURE_SCHEMA_PIN"),
+        ("same-repository-pr-merge", "predecessor", "M11_PAID_CONFIRMATION_CONTEXT_MIGRATION"),
+        ("same-repository-pr-merge", "revision", "M11_PAID_CONFIRMATION_CONTEXT_MIGRATION"),
+        (
+            "same-repository-pr-merge",
+            "assignment_tree",
+            "M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT_IDENTITY",
+        ),
+        ("main-push", "ancestor", "M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT_ANCESTRY"),
+        ("main-push", "merge_tree", "M11_PAID_CONFIRMATION_CONTEXT_MERGE_TREE"),
+        ("main-push", "single_parent", "M11_PAID_CONFIRMATION_CONTEXT_MERGE_PARENTS"),
+    ],
+)
+def test_m11_paid_confirmation_context_refuses_unassigned_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event, monkeypatch, route, "paid_confirmation_context", "0061", damage=damage
+    )
     with pytest.raises(carrier.Refusal, match=f"^{reason}$"):
         r11_event["run"]()
     assert not list((r11_event["root"] / "private").iterdir())
