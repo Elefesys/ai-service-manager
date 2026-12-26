@@ -114,7 +114,7 @@ async def setup(h, embeddings, bundle, *, paid):
 
 @asynccontextmanager
 async def journey(h, auth, monkeypatch, bundle, *, paid):
-    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0061"
+    assert await scalar(h, "SELECT version_num FROM platform.alembic_version") == "0062"
     assert await scalar(h, "SELECT current_setting('server_version_num')") == "180006"
     embeddings = ControlledEmbeddings()
     wire = Wire()

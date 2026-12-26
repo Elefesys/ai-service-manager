@@ -100,8 +100,8 @@ async def current_knowledge_pg(knowledge_pg):
     """Only the current-application case advances the historical knowledge fixture."""
     h = knowledge_pg
     assert h.schema_revision == "0020"
-    await migrate("upgrade", "0061")
-    h.schema_revision = "0061"
+    await migrate("upgrade", "0062")
+    h.schema_revision = "0062"
     try:
         yield h
     finally:

@@ -367,7 +367,7 @@ async def test_populated_upgrade_preserves_handoff_and_keeps_private_execute(han
             await assert_schema(connection, "0059", "client_request_withdrawal_schema_profile")
         assert await state(case) == before
     finally:
-        await _migrate("upgrade", "0061")
+        await _migrate("upgrade", "0062")
     await case.h.runtime.check()
     async with case.h.migrator.connect() as connection:
         assert await current_snapshot(connection) == snapshot
