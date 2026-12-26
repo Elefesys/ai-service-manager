@@ -47,8 +47,8 @@ async def delivery(pg):
         yield pg
     finally:
         await current.close()
-        await migrate("upgrade", "0060")
-        pg.schema_revision = "0060"
+        await migrate("upgrade", "0061")
+        pg.schema_revision = "0061"
 
 
 async def source_turn(h, *, native=False, workspace=A, telegram=False, message_text=None):
@@ -157,6 +157,7 @@ def application(h, script=("reply",), *, adapter=None, telegram=None, fake=None,
             "0051",
             "0055",
             "0060",
+            "0061",
         }
         and cfg.prompt_revision == "conversation_v2"
     ):

@@ -192,6 +192,7 @@ ACCEPTED_QUOTE_TURN_NONFUNCTION_SHA256 = (
 )
 CLIENT_WITHDRAWAL_FUNCTION_COUNT = 609
 TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT = 611
+PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT = 612
 CLIENT_WITHDRAWAL_COLUMN_COUNT = 1783
 CLIENT_WITHDRAWAL_NONFUNCTION_SHA256 = (
     "a7d5a42f6e1eac8ce21e64dfd585180997e615a2b4f691e734d7ff788e4fb20b"
@@ -420,6 +421,7 @@ def capture_source(root, revision="0013"):
             "0058",
             "0059",
             "0060",
+            "0061",
         },
         "Unsupported catalog revision",
     )
@@ -721,6 +723,7 @@ def source_catalog(root, revision="0013"):
             "0058": ACCEPTED_QUOTE_TURN_FUNCTION_COUNT,
             "0059": CLIENT_WITHDRAWAL_FUNCTION_COUNT,
             "0060": TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT,
+            "0061": PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -805,6 +808,7 @@ def source_catalog(root, revision="0013"):
             "0058": 125 + len(OPS_RECOVERY_TABLES),
             "0059": 125 + len(OPS_RECOVERY_TABLES),
             "0060": 125 + len(OPS_RECOVERY_TABLES),
+            "0061": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -1117,11 +1121,14 @@ def compare_embedded_profile(expected):
             "0058",
             "0059",
             "0060",
+            "0061",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.telegram_cover_up_handoff_schema_profile()"
+        "platform.paid_confirmation_context_schema_profile()"
+        if revision == "0061"
+        else "platform.telegram_cover_up_handoff_schema_profile()"
         if revision == "0060"
         else "platform.client_request_withdrawal_schema_profile()"
         if revision == "0059"
@@ -1280,6 +1287,7 @@ def compare_embedded_profile(expected):
             "0058": ACCEPTED_QUOTE_TURN_FUNCTION_COUNT - 1,
             "0059": CLIENT_WITHDRAWAL_FUNCTION_COUNT - 1,
             "0060": TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT - 1,
+            "0061": PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT - 1,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1358,6 +1366,7 @@ def compare_embedded_profile(expected):
             "0058": 125 + len(OPS_RECOVERY_TABLES),
             "0059": 125 + len(OPS_RECOVERY_TABLES),
             "0060": 125 + len(OPS_RECOVERY_TABLES),
+            "0061": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1505,6 +1514,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0058",
             "0059",
             "0060",
+            "0061",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1556,6 +1566,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0058": ACCEPTED_QUOTE_TURN_NONFUNCTION_SHA256,
                 "0059": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
                 "0060": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
+                "0061": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3672,7 +3683,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0060"),
+            source_catalog(ROOT, "0061"),
         )
 
     def persist_partition(self, work):
@@ -3856,7 +3867,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0060"
+            and source["expected_revision"] == "0061"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

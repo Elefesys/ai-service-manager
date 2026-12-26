@@ -3021,6 +3021,103 @@ M11_COVER_UP_HANDOFF_PATHS = {
 }
 
 
+M11_PAID_CONFIRMATION_CONTEXT_PR = 104
+M11_PAID_CONFIRMATION_CONTEXT_BASE = "09e7e2c8dacc5300a30ca321f4a9faef640d52d5"
+M11_PAID_CONFIRMATION_CONTEXT_TREE = "c5b6aaa9c62bee4a1a6387605dcb4cb76e1e1d83"
+M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT = "0ac880c3ad2b4423b26cc8b18f594cfe1bbf21b4"
+M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT_TREE = "87e27d2c2dbb3dc27385fcea70a14de3eeece394"
+M11_PAID_CONFIRMATION_CONTEXT_BRANCH = "c2/m11-2b-r1-paid-confirmation-context"
+M11_PAID_CONFIRMATION_CONTEXT_MIGRATION = "migrations/versions/0061_paid_confirmation_context.py"
+M11_PAID_CONFIRMATION_CONTEXT_SCHEMA_FIXTURES = ("tests/m11_a1.py", "tests/m11_1b_fixtures.py")
+M11_PAID_CONFIRMATION_CONTEXT_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-011-m11-integration-freeze.md",
+    "docs/tasks/M11_2A_D1_ACCEPTANCE.md",
+    "docs/tasks/M11_2B_D2_ACCEPTANCE.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "frontend/e2e/m11-2a-d1.mjs",
+    "frontend/e2e/m11-2b-d2.mjs",
+    "tests/m11_2a_d1.py",
+    "tests/m11_2a_d1_fixtures.py",
+    "tests/m11_2b_d2.py",
+    "tests/m11_2b_d2_fixtures.py",
+}
+M11_PAID_CONFIRMATION_CONTEXT_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "migrations/versions/0061_paid_confirmation_context.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m11_1b_fixtures.py",
+    "tests/m11_a1.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m11_accepted_quote_turn_postgres.py",
+    "tests/test_m11_client_request_withdrawal_postgres.py",
+    "tests/test_m11_cover_up_handoff_postgres.py",
+    "tests/test_m11_paid_confirmation_context.py",
+    "tests/test_m11_paid_confirmation_context_postgres.py",
+    "tests/test_m11_telegram_service_request_postgres.py",
+    "tests/test_m11_turn_vision_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -3127,6 +3224,7 @@ class SchedulingSource(NamedTuple):
             "0058": M11_ACCEPTED_QUOTE_TURN_PR,
             "0059": M11_CLIENT_WITHDRAWAL_PR,
             "0060": M11_COVER_UP_HANDOFF_PR,
+            "0061": M11_PAID_CONFIRMATION_CONTEXT_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5398,12 +5496,40 @@ def admit_m6_slice_source(
             f"{prefix.upper()}_REPRODUCER_BASE",
         )
     implementation = set(capture([*diff, implementation_base, candidate["sha"]]).splitlines())
+    if prefix == "m11_paid_confirmation_context":
+        require(
+            implementation.isdisjoint(docs),
+            "M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT_EVIDENCE",
+        )
     require(
         bool(implementation)
         and (migration is None or migration in implementation)
         and (scheduling.permits(implementation) if scheduling else implementation <= allowed),
         f"{prefix.upper()}_WRITE_SET",
     )
+    if prefix == "m11_paid_confirmation_context":
+        pin = M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0060")
+        for path in M11_PAID_CONFIRMATION_CONTEXT_SCHEMA_FIXTURES:
+            revisions = (assignment_sha, candidate["sha"])
+            before, after = (
+                subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
+                for rev in revisions
+            )
+            require(
+                before.count(pin) == 1
+                and after == before.replace(pin, pin.replace(b"0060", b"0061"), 1)
+                and all(
+                    capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
+                    for rev in revisions
+                ),
+                "M11_PAID_CONFIRMATION_CONTEXT_FIXTURE_SCHEMA_PIN",
+            )
+        schema = capture(["git", "show", f"{candidate['sha']}:{migration}"]).splitlines()
+        pins = [line for line in schema if re.match(r"(?:down_)?revision\s*=", line)]
+        require(
+            pins == ['revision = "0061"', 'down_revision = "0060"'],
+            "M11_PAID_CONFIRMATION_CONTEXT_MIGRATION",
+        )
     if prefix == "m11_cover_up_handoff":
         if implementation & M11_COVER_UP_HANDOFF_UI:
             # The owner UI follows the reviewed R4 product. Keep its non-UI changes intact.
@@ -5915,6 +6041,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_COVER_UP_HANDOFF_MIGRATION,
             M11_COVER_UP_HANDOFF_PATHS,
             "0060",
+        ),
+        SchedulingSource(
+            "m11_paid_confirmation_context",
+            M11_PAID_CONFIRMATION_CONTEXT_BASE,
+            M11_PAID_CONFIRMATION_CONTEXT_TREE,
+            M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT,
+            M11_PAID_CONFIRMATION_CONTEXT_ASSIGNMENT_TREE,
+            M11_PAID_CONFIRMATION_CONTEXT_BRANCH,
+            M11_PAID_CONFIRMATION_CONTEXT_DOCS,
+            M11_PAID_CONFIRMATION_CONTEXT_MIGRATION,
+            M11_PAID_CONFIRMATION_CONTEXT_PATHS,
+            "0061",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -6854,7 +6992,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.telegram_cover_up_handoff_schema_profile()"
+        "platform.paid_confirmation_context_schema_profile()"
+        if revision == "0061"
+        else "platform.telegram_cover_up_handoff_schema_profile()"
         if revision == "0060"
         else "platform.client_request_withdrawal_schema_profile()"
         if revision == "0059"
@@ -6950,6 +7090,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0060":
+        profile_pin = "9a743a5bb0ad6bd0d0465732c8cd05b6b0c582eb4611c3061f4761f3d261490a"
+        body_pin = "55865dc07d7acb527e6ab85e1ca6b7ff6907ee07b5e2a0831de57fc778dc447f"
     if revision == "0059":
         profile_pin = "1807f114431f53627589ddad330753385bd5de56e376187388fc07c0523fc3e0"
         body_pin = "588c12d3949622647d0b4d0c596c1f7acc47c64de7803f781e929d782aaa8f9b"
@@ -7146,6 +7289,7 @@ def stock_catalog():
                 "0058",
                 "0059",
                 "0060",
+                "0061",
             },
             "CATALOG_REVISION",
         )
@@ -7198,6 +7342,7 @@ def stock_catalog():
             "0058",
             "0059",
             "0060",
+            "0061",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -7245,7 +7390,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.telegram_cover_up_handoff_schema_profile()"
+            "platform.paid_confirmation_context_schema_profile()"
+            if revision == "0061"
+            else "platform.telegram_cover_up_handoff_schema_profile()"
             if revision == "0060"
             else "platform.client_request_withdrawal_schema_profile()"
             if revision == "0059"

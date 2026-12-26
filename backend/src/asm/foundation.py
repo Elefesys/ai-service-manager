@@ -56,9 +56,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0060"
-NATIVE_CONTEXT_PROFILE_SHA256 = "9a743a5bb0ad6bd0d0465732c8cd05b6b0c582eb4611c3061f4761f3d261490a"
-NATIVE_PROFILE_BODY_SHA256 = "55865dc07d7acb527e6ab85e1ca6b7ff6907ee07b5e2a0831de57fc778dc447f"
+DATABASE_SCHEMA_REVISION = "0061"
+NATIVE_CONTEXT_PROFILE_SHA256 = "21e104fb79af27acc5535156fe07fd304b497d2e0ae97a94dad788ecb15917e4"
+NATIVE_PROFILE_BODY_SHA256 = "cbcfa61c0ea7b1ee81f06346c36336097b71adb364d00e62947a57fcf65f8112"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -95,7 +95,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.telegram_cover_up_handoff_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.paid_confirmation_context_schema_profile()')
             """)
             )
         )
