@@ -505,7 +505,7 @@ def native_host_source(approval: NativeHostApproval) -> tuple[ModuleType, dict[s
     try:
         expected = runner.source_catalog(root, "0062")
         if (
-            len(expected["functions"]) != runner.PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT
+            len(expected["functions"]) != runner.CANCELLED_APPOINTMENT_REMINDER_FUNCTION_COUNT
             or len(expected["columns"]) != 128
             or sum(map(len, expected["columns"].values())) != runner.CLIENT_WITHDRAWAL_COLUMN_COUNT
         ):
