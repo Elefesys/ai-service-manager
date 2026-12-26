@@ -387,7 +387,7 @@ async def test_populated_0060_upgrade_preserves_paid_confirmation(
                 await assert_schema(connection, "0060", "telegram_cover_up_handoff_schema_profile")
             assert await snapshot() == before
         finally:
-            await _migrate("upgrade", "0061")
+            await _migrate("upgrade", "0062")
         assert await snapshot() == before
         await h.runtime.check()
         async with h.migrator.connect() as connection:

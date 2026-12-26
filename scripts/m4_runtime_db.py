@@ -3118,6 +3118,102 @@ M11_PAID_CONFIRMATION_CONTEXT_PATHS = {
 }
 
 
+M11_CANCELLED_APPOINTMENT_REMINDER_PR = 105
+M11_CANCELLED_APPOINTMENT_REMINDER_BASE = "f1e18fd877406f07f3c1fe0ed9880d6d5591da86"
+M11_CANCELLED_APPOINTMENT_REMINDER_TREE = "cc55d002dda4466ddb3a43b4172a97de540dc807"
+M11_CANCELLED_APPOINTMENT_REMINDER_ASSIGNMENT = "54221dda8654a580fe9437b76060908dc5569715"
+M11_CANCELLED_APPOINTMENT_REMINDER_ASSIGNMENT_TREE = "f8fe844de5c42d61eb9590050306257e232f1114"
+M11_CANCELLED_APPOINTMENT_REMINDER_BRANCH = "c2/m11-2e-r1-cancelled-reminder"
+M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION = (
+    "migrations/versions/0062_cancelled_appointment_reminder.py"
+)
+M11_CANCELLED_APPOINTMENT_REMINDER_SCHEMA_FIXTURES = ("tests/m11_a1.py", "tests/m11_1b_fixtures.py")
+M11_CANCELLED_APPOINTMENT_REMINDER_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-011-m11-integration-freeze.md",
+    "docs/tasks/M11_2E_F1_ACCEPTANCE.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "frontend/e2e/m11-2e-f1.mjs",
+    "tests/m11_2e_f1.py",
+    "tests/m11_2e_f1_fixtures.py",
+}
+M11_CANCELLED_APPOINTMENT_REMINDER_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "migrations/versions/0062_cancelled_appointment_reminder.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m11_1b_fixtures.py",
+    "tests/m11_a1.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m11_accepted_quote_turn_postgres.py",
+    "tests/test_m11_cancelled_appointment_reminder.py",
+    "tests/test_m11_cancelled_appointment_reminder_postgres.py",
+    "tests/test_m11_client_request_withdrawal_postgres.py",
+    "tests/test_m11_cover_up_handoff_postgres.py",
+    "tests/test_m11_paid_confirmation_context_postgres.py",
+    "tests/test_m11_telegram_service_request_postgres.py",
+    "tests/test_m11_turn_vision_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -3225,6 +3321,7 @@ class SchedulingSource(NamedTuple):
             "0059": M11_CLIENT_WITHDRAWAL_PR,
             "0060": M11_COVER_UP_HANDOFF_PR,
             "0061": M11_PAID_CONFIRMATION_CONTEXT_PR,
+            "0062": M11_CANCELLED_APPOINTMENT_REMINDER_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5496,6 +5593,11 @@ def admit_m6_slice_source(
             f"{prefix.upper()}_REPRODUCER_BASE",
         )
     implementation = set(capture([*diff, implementation_base, candidate["sha"]]).splitlines())
+    if prefix == "m11_cancelled_appointment_reminder":
+        require(
+            implementation.isdisjoint(docs),
+            "M11_CANCELLED_APPOINTMENT_REMINDER_ASSIGNMENT_EVIDENCE",
+        )
     if prefix == "m11_paid_confirmation_context":
         require(
             implementation.isdisjoint(docs),
@@ -5529,6 +5631,29 @@ def admit_m6_slice_source(
         require(
             pins == ['revision = "0061"', 'down_revision = "0060"'],
             "M11_PAID_CONFIRMATION_CONTEXT_MIGRATION",
+        )
+    if prefix == "m11_cancelled_appointment_reminder":
+        pin = M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0061")
+        for path in M11_CANCELLED_APPOINTMENT_REMINDER_SCHEMA_FIXTURES:
+            revisions = (assignment_sha, candidate["sha"])
+            before, after = (
+                subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
+                for rev in revisions
+            )
+            require(
+                before.count(pin) == 1
+                and after == before.replace(pin, pin.replace(b"0061", b"0062"), 1)
+                and all(
+                    capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
+                    for rev in revisions
+                ),
+                "M11_CANCELLED_APPOINTMENT_REMINDER_FIXTURE_SCHEMA_PIN",
+            )
+        schema = capture(["git", "show", f"{candidate['sha']}:{migration}"]).splitlines()
+        pins = [line for line in schema if re.match(r"(?:down_)?revision\s*=", line)]
+        require(
+            pins == ['revision = "0062"', 'down_revision = "0061"'],
+            "M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION",
         )
     if prefix == "m11_cover_up_handoff":
         if implementation & M11_COVER_UP_HANDOFF_UI:
@@ -6053,6 +6178,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_PAID_CONFIRMATION_CONTEXT_MIGRATION,
             M11_PAID_CONFIRMATION_CONTEXT_PATHS,
             "0061",
+        ),
+        SchedulingSource(
+            "m11_cancelled_appointment_reminder",
+            M11_CANCELLED_APPOINTMENT_REMINDER_BASE,
+            M11_CANCELLED_APPOINTMENT_REMINDER_TREE,
+            M11_CANCELLED_APPOINTMENT_REMINDER_ASSIGNMENT,
+            M11_CANCELLED_APPOINTMENT_REMINDER_ASSIGNMENT_TREE,
+            M11_CANCELLED_APPOINTMENT_REMINDER_BRANCH,
+            M11_CANCELLED_APPOINTMENT_REMINDER_DOCS,
+            M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION,
+            M11_CANCELLED_APPOINTMENT_REMINDER_PATHS,
+            "0062",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -6992,7 +7129,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.paid_confirmation_context_schema_profile()"
+        "platform.cancelled_appointment_reminder_schema_profile()"
+        if revision == "0062"
+        else "platform.paid_confirmation_context_schema_profile()"
         if revision == "0061"
         else "platform.telegram_cover_up_handoff_schema_profile()"
         if revision == "0060"
@@ -7090,6 +7229,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0061":
+        profile_pin = "21e104fb79af27acc5535156fe07fd304b497d2e0ae97a94dad788ecb15917e4"
+        body_pin = "cbcfa61c0ea7b1ee81f06346c36336097b71adb364d00e62947a57fcf65f8112"
     if revision == "0060":
         profile_pin = "9a743a5bb0ad6bd0d0465732c8cd05b6b0c582eb4611c3061f4761f3d261490a"
         body_pin = "55865dc07d7acb527e6ab85e1ca6b7ff6907ee07b5e2a0831de57fc778dc447f"
@@ -7290,6 +7432,7 @@ def stock_catalog():
                 "0059",
                 "0060",
                 "0061",
+                "0062",
             },
             "CATALOG_REVISION",
         )
@@ -7343,6 +7486,7 @@ def stock_catalog():
             "0059",
             "0060",
             "0061",
+            "0062",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -7390,7 +7534,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.paid_confirmation_context_schema_profile()"
+            "platform.cancelled_appointment_reminder_schema_profile()"
+            if revision == "0062"
+            else "platform.paid_confirmation_context_schema_profile()"
             if revision == "0061"
             else "platform.telegram_cover_up_handoff_schema_profile()"
             if revision == "0060"
