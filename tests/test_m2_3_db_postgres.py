@@ -222,6 +222,7 @@ async def ingress_projection(h, p, bot):
             "0058",
             "0060",
             "0061",
+            "0062",
         }
         and "codec" not in p
     ):

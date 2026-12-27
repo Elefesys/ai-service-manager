@@ -372,7 +372,7 @@ async def fresh_worker(wire, provider, *, barrier=None, via_factory=False):
         adapter = ControlledAdapter(environment="TEST", barrier=barrier)
         if via_factory:
             worker, _ = application(
-                SimpleNamespace(kernel=database, schema_revision="0061"),
+                SimpleNamespace(kernel=database, schema_revision="0062"),
                 adapter=adapter,
                 telegram=transport,
             )
@@ -645,7 +645,7 @@ async def test_m9_appointment_reminder(scheduling_pg, auth, case):
         if expected_reason:
             assert sends_before_restart == 0
             assert result["message_id"] is result["outbox_id"] is None
-            assert result["job_status"] == "DEAD"
+            assert result["job_status"] == ("SUCCEEDED" if case == "cancelled" else "DEAD")
         else:
             assert sends_before_restart == 1
             assert result["delivery"] == ("SENT" if case == "sent" else "UNKNOWN")
@@ -727,7 +727,7 @@ async def test_m9_upgrade_preserves_existing_appointment_with_reminders_off(sche
             before = await facts(h, appt)
         finally:
             await _migrate("upgrade", "0046")
-            await _migrate("upgrade", "0061")
+            await _migrate("upgrade", "0062")
         assert (await telegram_inbox(h, inbound)).code == "DUPLICATE"
         assert await facts(h, appt) == before
         assert await scalar(h, "SELECT count(*) FROM platform.appointment_reminders") == 0

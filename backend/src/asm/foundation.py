@@ -56,9 +56,9 @@ tracer = trace.get_tracer("ai-service-manager.foundation")
 
 # Runtime readiness tracks the exact accepted Alembic head independently from the
 # frozen historical revision embedded in the tenancy.v1 semantic contract.
-DATABASE_SCHEMA_REVISION = "0061"
-NATIVE_CONTEXT_PROFILE_SHA256 = "21e104fb79af27acc5535156fe07fd304b497d2e0ae97a94dad788ecb15917e4"
-NATIVE_PROFILE_BODY_SHA256 = "cbcfa61c0ea7b1ee81f06346c36336097b71adb364d00e62947a57fcf65f8112"
+DATABASE_SCHEMA_REVISION = "0062"
+NATIVE_CONTEXT_PROFILE_SHA256 = "f19e441826c524c7b647ea8ecb6d9baa989152d7a5a5dd5daa05b32954ff1b4a"
+NATIVE_PROFILE_BODY_SHA256 = "dfd107c4332f5420e26610bd049a5724c493a8ea12e84e1cde95673770af00b9"
 
 
 def schema_failure(stage: str, error: Exception) -> None:
@@ -95,7 +95,7 @@ async def native_schema_readiness(connection: AsyncConnection) -> None:
                     EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
                         WHERE grantee=0) AS public
                 FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
-                WHERE p.oid=to_regprocedure('platform.paid_confirmation_context_schema_profile()')
+                WHERE p.oid=to_regprocedure('platform.cancelled_appointment_reminder_schema_profile()')
             """)
             )
         )
