@@ -17,6 +17,7 @@ from asm.messaging.models import OutcomeKind, SendOutcome
 from asm.messaging.results import (
     AIJobClaim,
     ContextWorkResultBase,
+    HumanTurnJobClaim,
     JobClaim,
     QuoteSendJobClaim,
     SendPermit,
@@ -205,6 +206,7 @@ class Worker:
         if (
             self.ai is not None
             and isinstance(claim, TurnJobClaim)
+            and not isinstance(claim, HumanTurnJobClaim)
             and claim.step in ("TEST_CONSUME", "GUARDED_TEXT", "ESCALATE_OWNER")
         ):
             await self.ai.enqueue(claim)

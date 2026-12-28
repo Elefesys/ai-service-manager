@@ -1,10 +1,19 @@
 """Private typed kernel results, not new messaging HTTP DTOs."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from asm.billing.validation import MAX_BIGINT, Timestamp
 
@@ -156,6 +165,12 @@ class TurnJobClaim(JobClaim):
     step: Literal["GROUP", "MEDIA", "TEST_CONSUME", "GUARDED_TEXT", "ESCALATE_OWNER"]
 
 
+class HumanTurnJobClaim(TurnJobClaim):
+    """Internal routing for TEST_CONSUME of a Turn captured in HUMAN."""
+
+    step: Literal["TEST_CONSUME"]
+
+
 class AIJobClaim(JobClaim):
     """Explicit DB-only AI work; never a CONTROLLED turn consumer."""
 
@@ -205,6 +220,21 @@ class ScanStep(Result):
     at: datetime | None = None
     id: UUID | None = None
     claim: dict[str, object] | None = Field(default=None, repr=False)
+    human_ingress: StrictBool = False
+
+    @model_validator(mode="after")
+    def validate_route(self) -> Self:
+        if self.human_ingress and self.step != "CLAIMED":
+            raise ValueError("HUMAN routing requires a claimed job")
+        return self
+
+    def claimed_job(self) -> JobClaim:
+        if not self.human_ingress:
+            return parse_claim(self.claim)
+        claim = HumanTurnJobClaim.model_validate(self.claim)
+        if claim.job_id != self.id:
+            raise ValueError("HUMAN routing does not match the scan position")
+        return claim
 
 
 QuoteReplyOutcome = Literal[

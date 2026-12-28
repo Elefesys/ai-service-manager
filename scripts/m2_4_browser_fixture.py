@@ -388,14 +388,12 @@ async def native_policy(connection, params, preset, operation, source_tree):
         .one()
     )
     installed = (
-        await connection.execute(
-            text("SELECT platform.cancelled_appointment_reminder_schema_profile()")
-        )
+        await connection.execute(text("SELECT platform.human_turn_routing_schema_profile()"))
     ).scalar_one()
     if (
         not isinstance(installed, dict)
         or set(installed) != {"schema_revision", "valid", "profile_sha256"}
-        or installed["schema_revision"] != "0062"
+        or installed["schema_revision"] != "0063"
         or installed["valid"] is not True
         or not isinstance(installed["profile_sha256"], str)
         or re.fullmatch("[0-9a-f]{64}", installed["profile_sha256"]) is None

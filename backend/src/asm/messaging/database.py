@@ -508,6 +508,7 @@ class MessagingDatabase:
                         {"worker": worker_id, **self._scan_parameters(scan)},
                     )
                 )
+                claim = result.claimed_job() if result.step == "CLAIMED" else None
             # Only advance after a confirmed commit. A failed commit is not idle success.
             if result.step == "END":
                 self._claim_scan.pop(worker_id, None)
@@ -517,11 +518,11 @@ class MessagingDatabase:
             self._claim_scan[worker_id] = scan
             if len(self._claim_scan) > 128:
                 self._claim_scan.pop(next(iter(self._claim_scan)))
-            if result.step == "CLAIMED":
+            if claim is not None:
                 # A successful public call starts a fresh page next time. Only
                 # the bounded BUSY/terminal prefix needs continuation between calls.
                 self._claim_scan.pop(worker_id, None)
-                return parse_claim(result.claim)
+                return claim
         return None
 
     @staticmethod

@@ -3214,6 +3214,103 @@ M11_CANCELLED_APPOINTMENT_REMINDER_PATHS = {
 }
 
 
+M11_HUMAN_TURN_ROUTING_PR = 106
+M11_HUMAN_TURN_ROUTING_BASE = "0dbb5d2f08bda936bede87c2fd25dadbc39fae95"
+M11_HUMAN_TURN_ROUTING_TREE = "f8a138f61134fb3ce54c5667b8a4e0b481f52ea2"
+M11_HUMAN_TURN_ROUTING_ASSIGNMENT = "28ce2d27334b12c61a269af9e82597e74d0ef75e"
+M11_HUMAN_TURN_ROUTING_ASSIGNMENT_TREE = "9423d4bfafce3f1e065265c7c7526d2ac4bd01a0"
+M11_HUMAN_TURN_ROUTING_BRANCH = "c3/m11-3a-r1-human-turn-routing"
+M11_HUMAN_TURN_ROUTING_MIGRATION = "migrations/versions/0063_human_turn_routing.py"
+M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES = ("tests/m11_a1.py", "tests/m11_1b_fixtures.py")
+M11_HUMAN_TURN_ROUTING_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/tasks/M11_3A_G1_ACCEPTANCE.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "frontend/e2e/m11-3a-g1.mjs",
+    "tests/m11_3a_g1.py",
+    "tests/m11_3a_g1_fixtures.py",
+}
+M11_HUMAN_TURN_ROUTING_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/messaging/database.py",
+    "backend/src/asm/messaging/results.py",
+    "backend/src/asm/messaging/worker.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "migrations/versions/0063_human_turn_routing.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m11_1b_fixtures.py",
+    "tests/m11_a1.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m11_accepted_quote_turn_postgres.py",
+    "tests/test_m11_cancelled_appointment_reminder_postgres.py",
+    "tests/test_m11_client_request_withdrawal_postgres.py",
+    "tests/test_m11_cover_up_handoff_postgres.py",
+    "tests/test_m11_human_turn_routing.py",
+    "tests/test_m11_human_turn_routing_postgres.py",
+    "tests/test_m11_paid_confirmation_context_postgres.py",
+    "tests/test_m11_telegram_service_request_postgres.py",
+    "tests/test_m11_turn_vision_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -3252,7 +3349,7 @@ class SchedulingSource(NamedTuple):
         return assignment
 
     def permits(self, paths: set[str]) -> bool:
-        if self.prefix == "m11_foundation_budget":
+        if self.prefix in {"m11_foundation_budget", "m11_human_turn_routing"}:
             return paths == self.paths
         if self.migration is None:
             return paths <= self.paths
@@ -3322,6 +3419,7 @@ class SchedulingSource(NamedTuple):
             "0060": M11_COVER_UP_HANDOFF_PR,
             "0061": M11_PAID_CONFIRMATION_CONTEXT_PR,
             "0062": M11_CANCELLED_APPOINTMENT_REMINDER_PR,
+            "0063": M11_HUMAN_TURN_ROUTING_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5593,6 +5691,8 @@ def admit_m6_slice_source(
             f"{prefix.upper()}_REPRODUCER_BASE",
         )
     implementation = set(capture([*diff, implementation_base, candidate["sha"]]).splitlines())
+    if prefix == "m11_human_turn_routing":
+        require(implementation.isdisjoint(docs), "M11_HUMAN_TURN_ROUTING_ASSIGNMENT_EVIDENCE")
     if prefix == "m11_cancelled_appointment_reminder":
         require(
             implementation.isdisjoint(docs),
@@ -5654,6 +5754,29 @@ def admit_m6_slice_source(
         require(
             pins == ['revision = "0062"', 'down_revision = "0061"'],
             "M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION",
+        )
+    if prefix == "m11_human_turn_routing":
+        pin = M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0062")
+        for path in M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES:
+            revisions = (assignment_sha, candidate["sha"])
+            before, after = (
+                subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
+                for rev in revisions
+            )
+            require(
+                before.count(pin) == 1
+                and after == before.replace(pin, pin.replace(b"0062", b"0063"), 1)
+                and all(
+                    capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
+                    for rev in revisions
+                ),
+                "M11_HUMAN_TURN_ROUTING_FIXTURE_SCHEMA_PIN",
+            )
+        schema = capture(["git", "show", f"{candidate['sha']}:{migration}"]).splitlines()
+        pins = [line for line in schema if re.match(r"(?:down_)?revision\s*=", line)]
+        require(
+            pins == ['revision = "0063"', 'down_revision = "0062"'],
+            "M11_HUMAN_TURN_ROUTING_MIGRATION",
         )
     if prefix == "m11_cover_up_handoff":
         if implementation & M11_COVER_UP_HANDOFF_UI:
@@ -6190,6 +6313,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION,
             M11_CANCELLED_APPOINTMENT_REMINDER_PATHS,
             "0062",
+        ),
+        SchedulingSource(
+            "m11_human_turn_routing",
+            M11_HUMAN_TURN_ROUTING_BASE,
+            M11_HUMAN_TURN_ROUTING_TREE,
+            M11_HUMAN_TURN_ROUTING_ASSIGNMENT,
+            M11_HUMAN_TURN_ROUTING_ASSIGNMENT_TREE,
+            M11_HUMAN_TURN_ROUTING_BRANCH,
+            M11_HUMAN_TURN_ROUTING_DOCS,
+            M11_HUMAN_TURN_ROUTING_MIGRATION,
+            M11_HUMAN_TURN_ROUTING_PATHS,
+            "0063",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -7129,7 +7264,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.cancelled_appointment_reminder_schema_profile()"
+        "platform.human_turn_routing_schema_profile()"
+        if revision == "0063"
+        else "platform.cancelled_appointment_reminder_schema_profile()"
         if revision == "0062"
         else "platform.paid_confirmation_context_schema_profile()"
         if revision == "0061"
@@ -7229,6 +7366,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0062":
+        profile_pin = "f19e441826c524c7b647ea8ecb6d9baa989152d7a5a5dd5daa05b32954ff1b4a"
+        body_pin = "dfd107c4332f5420e26610bd049a5724c493a8ea12e84e1cde95673770af00b9"
     if revision == "0061":
         profile_pin = "21e104fb79af27acc5535156fe07fd304b497d2e0ae97a94dad788ecb15917e4"
         body_pin = "cbcfa61c0ea7b1ee81f06346c36336097b71adb364d00e62947a57fcf65f8112"
@@ -7433,6 +7573,7 @@ def stock_catalog():
                 "0060",
                 "0061",
                 "0062",
+                "0063",
             },
             "CATALOG_REVISION",
         )
@@ -7487,6 +7628,7 @@ def stock_catalog():
             "0060",
             "0061",
             "0062",
+            "0063",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -7534,7 +7676,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.cancelled_appointment_reminder_schema_profile()"
+            "platform.human_turn_routing_schema_profile()"
+            if revision == "0063"
+            else "platform.cancelled_appointment_reminder_schema_profile()"
             if revision == "0062"
             else "platform.paid_confirmation_context_schema_profile()"
             if revision == "0061"

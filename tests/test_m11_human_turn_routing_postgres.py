@@ -1,0 +1,266 @@
+"""Exercise the closed claim route with PostgreSQL and an enabled synthetic worker."""
+
+from contextlib import contextmanager
+from uuid import uuid4
+
+import pytest
+from asm.messaging.errors import MessagingError
+from asm.messaging.results import HumanTurnJobClaim, TurnJobClaim
+from generic_pg_schema import assert_current_schema, assert_schema
+from m5_knowledge_search_fixtures import publication
+from m8_payment_obligation_fixtures import fixed_price, terms
+from m11_3a_g1_fixtures import CLARIFICATION, event, report, snapshot
+from m11_a1_fixtures import drain
+from sqlalchemy import event as sql_event
+from test_m2_1_postgres import query
+from test_m2_1_schema_postgres import _migrate
+from test_m3_1_native_context_postgres import claim_job, incoming, read, scalar
+from test_m3_1_turns_postgres import seal
+from test_m4_delivery_postgres import application
+from test_m4_runtime_postgres import owner
+from test_m11_turn_vision_postgres import KNOWLEDGE, compose, enable
+from test_m11_turn_vision_postgres import approval_pg as approval_pg
+from test_m11_turn_vision_postgres import assessment_pg as assessment_pg
+from test_m11_turn_vision_postgres import db as db
+from test_m11_turn_vision_postgres import flow as flow
+from test_m11_turn_vision_postgres import intake_pg as intake_pg
+from test_m11_turn_vision_postgres import portfolio_runtime_pg as portfolio_runtime_pg
+from test_m11_turn_vision_postgres import pricing_pg as pricing_pg
+from test_m11_turn_vision_postgres import search_pg as search_pg
+from test_m11_turn_vision_postgres import seeded as seeded
+from test_m11_turn_vision_postgres import service_request_pg as service_request_pg
+from test_tenancy_postgres import A
+
+pytestmark = pytest.mark.integration
+
+
+@contextmanager
+def observe_enqueues(h):
+    jobs = []
+    engine = h.runtime.engine.sync_engine
+
+    def before_cursor(_connection, _cursor, statement, params, _context, _many):
+        if "SELECT platform.ai_delivery_enqueue(" in statement:
+            jobs.append(params["job"])
+
+    sql_event.listen(engine, "before_cursor_execute", before_cursor)
+    try:
+        yield jobs
+    finally:
+        sql_event.remove(engine, "before_cursor_execute", before_cursor)
+
+
+async def turn_jobs(h, turn):
+    return await query(
+        h,
+        """SELECT id,step,status,error_code,turn_outcome,attempt_count,completed_at,
+                  claim_token,lease_until,worker_id
+             FROM platform.messaging_jobs WHERE (workspace_id,turn_id)=(:w,:t) ORDER BY created_at,id""",
+        w=A,
+        t=turn["id"],
+    )
+
+
+async def human_turn(h, message_id):
+    [turn] = await query(
+        h,
+        """SELECT t.id,t.ingress_control_mode,t.control_generation,t.activation_fence_seq
+             FROM app.conversation_turns t JOIN app.conversation_turn_messages m
+               ON (m.workspace_id,m.turn_id)=(t.workspace_id,t.id)
+            WHERE (m.workspace_id,m.message_id)=(:w,:m)""",
+        w=A,
+        m=message_id,
+    )
+    return turn
+
+
+def assert_human_completed(jobs, outcome):
+    assert [(j["step"], j["turn_outcome"]) for j in jobs] == [
+        ("GROUP", "GROUPED"),
+        ("TEST_CONSUME", outcome),
+    ]
+    for job in jobs:
+        assert job["status"] == "SUCCEEDED" and job["attempt_count"] == 1 and job["completed_at"]
+        assert (
+            job["error_code"]
+            is job["claim_token"]
+            is job["lease_until"]
+            is job["worker_id"]
+            is None
+        )
+
+
+@pytest.mark.usefixtures("approval_pg")
+@pytest.mark.parametrize("when", ["initial", "takeover", "consume-after-resume"])
+async def test_human_ingress_with_v9_enabled(flow, when):
+    h, cid, wire, _, _, ingress, _, _ = flow
+    _, _, embeddings = await publication(h, [KNOWLEDGE], bundle=terms("NONE", fixed_price(400_000)))
+    if when != "initial":
+        await enable(h, cid)
+        assert (await owner(h, cid, "TAKEOVER"))["result"]["accepted_mode"] == "HUMAN"
+    start = await compose(flow, v9=True, embeddings=embeddings.client)
+    worker, model = start()
+    assert worker.ai.config.prompt_revision == "conversation_v9"
+    initial = await read(h, cid)
+    assert initial["control_mode"] == "HUMAN"
+    original = event(100002, 502, CLARIFICATION)
+    baseline = await snapshot(h, cid)
+    embedding_calls = len(embeddings.requests)
+    with observe_enqueues(h) as enqueues:
+        receipt = await ingress.ingest_update(original, uuid4())
+        received = await h.kernel.process_inbox(await claim_job(h, receipt.job_id))
+        assert received.code == "PROCESSED" and received.message_id is not None
+        turn = await human_turn(h, received.message_id)
+        assert int(initial["control_generation"]) == turn["control_generation"]
+        assert turn["ingress_control_mode"] == "HUMAN" and turn["activation_fence_seq"] is None
+
+        # Seal the consume work before Resume. The normal worker claims it after Resume.
+        if when == "consume-after-resume":
+            await seal(h, turn["id"])
+            assert [j["status"] for j in await turn_jobs(h, turn)] == ["SUCCEEDED", "READY"]
+            await enable(h, cid)
+        expected = await read(h, cid)
+        await drain(h, worker)
+        closed = await turn_jobs(h, turn)
+        assert_human_completed(closed, "STALE")
+        assert not enqueues and not model.requests and not wire.vision_calls and not wire.sent
+        assert len(embeddings.requests) == embedding_calls
+        saved = await snapshot(h, cid)
+        for field in ("runs", "ai_deliveries", "outbox"):
+            assert saved[field] == baseline[field]
+        assert saved["commercial"] == baseline["commercial"] | {
+            "messages": baseline["commercial"]["messages"] + 1
+        }
+        actual = await read(h, cid)
+        for field in ("control_mode", "control_generation", "context_version", "current_revision"):
+            assert actual[field] == expected[field]
+
+        assert (await ingress.ingest_update(original, uuid4())).code == "DUPLICATE"
+        restarted, restarted_model = start()
+        assert await restarted.database.recover_expired() == 0
+        await drain(h, restarted)
+        assert await snapshot(h, cid) == saved and await turn_jobs(h, turn) == closed
+        assert not enqueues and not restarted_model.requests and not wire.sent
+        report(
+            "human_r1",
+            case=when,
+            message=received.message_id,
+            turn=turn["id"],
+            jobs=[j["id"] for j in closed],
+            ingress_generation=initial["control_generation"],
+            current_generation=actual["control_generation"],
+            current_mode=actual["control_mode"],
+            ai_enqueues=0,
+        )
+
+        if when != "consume-after-resume":
+            return
+        fresh = event(100003, 503, "Хочу новую татуировку: flower forearm 20 mm linework.")
+        assert (await ingress.ingest_update(fresh, uuid4())).code == "ACCEPTED"
+        await drain(h, restarted)
+        result = await snapshot(h, cid)
+        [run] = result["runs"]
+        [delivery] = result["ai_deliveries"]
+        [quote_outbox] = result["outbox"]
+        [sent] = wire.sent
+        assert len(restarted_model.requests) == 1 and not model.requests
+        source = await scalar(
+            h, "SELECT source_job_id FROM platform.ai_deliveries WHERE job_id=:j", j=run["job_id"]
+        )
+        assert enqueues == [source]
+        assert run["turn_id"] != turn["id"] and run["result"] == "no_reply"
+        assert str(run["control_generation"]) == expected["control_generation"]
+        assert run["job_id"] == delivery["job_id"]
+        assert (quote_outbox["kind"], quote_outbox["status"]) == ("SEND_QUOTE_TEXT", "SENT")
+        assert str(sent["chat_id"]) == result["conversation"][0]["provider_chat_id"]
+        assert restarted_model.answer.reason == "REQUEST_PREPARATION"
+        [message] = [row for row in result["messages"] if row["provider_message_id"] == "503"]
+        [prepared] = await query(
+            h,
+            "SELECT request_id,quote_id,source_message_id FROM platform.service_request_agent_intents WHERE run_id=:r",
+            r=run["id"],
+        )
+        assert prepared["source_message_id"] == message["id"]
+        assert result["commercial"]["service_requests"] == result["commercial"]["quotes"] == 1
+        assert await turn_jobs(h, turn) == closed
+        assert (await ingress.ingest_update(fresh, uuid4())).code == "DUPLICATE"
+        final, final_model = start()
+        await drain(h, final)
+        assert not final_model.requests and len(wire.sent) == 1 and len(enqueues) == 1
+        assert await snapshot(h, cid) == result
+        report(
+            "fresh_ai_r1",
+            run=run["id"],
+            turn=run["turn_id"],
+            enqueues=1,
+            request=prepared["request_id"],
+            quote=prepared["quote_id"],
+            sends=1,
+        )
+
+
+async def test_off_unused_keeps_the_existing_m3_result(search_pg):
+    h = search_pg
+    scope = {"external_connection_id": "conn-a2", "chat_id": "human-r1", "sender_id": "human-r1"}
+    _, first, cid = await incoming(h, 701, **scope)
+    worker, model = application(h)
+    assert (await read(h, cid))["policy"] == "OFF_UNUSED"
+    initial = await human_turn(h, first.message_id)
+    with observe_enqueues(h) as enqueues:
+        await drain(h, worker)
+        assert_human_completed(await turn_jobs(h, initial), "OBSERVED")
+
+        deferred = await incoming(h, 702, process=False, **scope)
+        resumed = (await owner(h, cid))["result"]
+        assert resumed["accepted_mode"] == "AI"
+        await drain(h, worker)
+        deferred_message = await scalar(
+            h, "SELECT message_id FROM platform.inbox_events WHERE id=:i", i=deferred.inbox_id
+        )
+        turn = await human_turn(h, deferred_message)
+        assert (turn["ingress_control_mode"], turn["control_generation"]) == ("HUMAN", 1)
+        assert_human_completed(await turn_jobs(h, turn), "STALE")
+        assert (await incoming(h, 702, process=False, **scope)).inbox_id == deferred.inbox_id
+        assert not enqueues and not model.requests and h.adapter.calls == 0
+    state = await read(h, cid)
+    assert (state["control_mode"], state["control_generation"]) == (
+        "AI",
+        resumed["accepted_generation"],
+    )
+
+
+async def test_pending_human_turn_survives_populated_0062_upgrade(search_pg):
+    h = search_pg
+    async with h.migrator.connect() as c:
+        schema = await assert_current_schema(c)
+    await h.runtime.engine.dispose()
+    await _migrate("downgrade", "0062")
+    try:
+        _, received, cid = await incoming(h, 703, chat_id="upgrade-human-r1")
+        turn = await human_turn(h, received.message_id)
+        await seal(h, turn["id"])
+        jobs = await turn_jobs(h, turn)
+        assert [j["status"] for j in jobs] == ["SUCCEEDED", "READY"]
+        original = await snapshot(h, cid)
+        async with h.migrator.connect() as c:
+            await assert_schema(c, "0062", "cancelled_appointment_reminder_schema_profile")
+    finally:
+        await _migrate("upgrade", "0063")
+    await h.runtime.check()
+    async with h.migrator.connect() as c:
+        assert await assert_current_schema(c) == schema
+    assert await snapshot(h, cid) == original and await turn_jobs(h, turn) == jobs
+
+    claimed = await h.kernel.claim_job("human-turn-upgrade")
+    assert isinstance(claimed, HumanTurnJobClaim) and claimed.job_id == jobs[1]["id"]
+    async with h.kernel.admit_job(claimed.job_id, claimed.claim_token) as unit:
+        assert type(unit.claim) is TurnJobClaim and unit.claim.model_dump() == claimed.model_dump()
+    with pytest.raises(MessagingError, match="STALE_CLAIM"):
+        await h.kernel.process_turn(claimed.model_copy(update={"claim_token": uuid4()}))
+    worker, model = application(h)
+    await worker.execute(claimed)
+    closed = await turn_jobs(h, turn)
+    assert_human_completed(closed, "STALE")
+    with pytest.raises(MessagingError, match="STALE_CLAIM"):
+        await worker.execute(claimed)
+    assert await turn_jobs(h, turn) == closed and not model.requests and h.adapter.calls == 0

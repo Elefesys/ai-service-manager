@@ -56,6 +56,6 @@ async def test_0031_preserves_populated_0030_v7_run(intake_pg):
         assert await query(h, rows, cid=cid) == before
         assert await summary(h, cid) == projection
     finally:
-        await _migrate("upgrade", "0062")
-        h.schema_revision = "0062"
+        await _migrate("upgrade", "0063")
+        h.schema_revision = "0063"
         await h.runtime.check()
