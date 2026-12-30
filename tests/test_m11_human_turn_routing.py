@@ -10,6 +10,7 @@ from asm.messaging.errors import Code, MessagingError
 from asm.messaging.results import HumanTurnJobClaim, ScanStep, TurnJobClaim, parse_claim
 from asm.messaging.worker import Worker
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 
 @pytest.fixture
@@ -89,3 +90,34 @@ async def test_worker_uses_m3_only_for_the_human_claim(scan):
         await worker.execute(ordinary)
     ai.enqueue.assert_awaited_once_with(ordinary)
     database.process_turn.assert_awaited_once_with(human)
+
+
+@pytest.mark.parametrize(
+    ("step", "code", "recheck"),
+    [
+        ("TEST_CONSUME", Code.AI_STALE, True),
+        ("TEST_CONSUME", Code.STALE_CLAIM, False),
+        ("TEST_CONSUME", None, False),
+        ("GUARDED_TEXT", Code.AI_STALE, False),
+        ("ESCALATE_OWNER", Code.AI_STALE, False),
+    ],
+)
+async def test_worker_rechecks_only_ai_stale_source_consume(scan, step, code, recheck):
+    scan["claim"]["step"] = step
+    claim = ScanStep.model_validate(scan).claimed_job()
+    database = SimpleNamespace(finish_stale_turn=AsyncMock())
+    refusal = MessagingError(code) if code is not None else SQLAlchemyError("lost acknowledgement")
+    ai = SimpleNamespace(
+        database=SimpleNamespace(messaging=database), enqueue=AsyncMock(side_effect=refusal)
+    )
+    worker = Worker(database, object(), ai=ai)
+
+    if recheck:
+        await worker.execute(claim)
+        database.finish_stale_turn.assert_awaited_once_with(claim)
+    else:
+        with pytest.raises(type(refusal)) as raised:
+            await worker.execute(claim)
+        assert raised.value is refusal
+        database.finish_stale_turn.assert_not_awaited()
+    ai.enqueue.assert_awaited_once_with(claim)

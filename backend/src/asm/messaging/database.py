@@ -1121,6 +1121,25 @@ class MessagingDatabase:
         await self.checkpoint("turn_after_commit")
         return result
 
+    async def finish_stale_turn(self, claim: TurnJobClaim) -> None:
+        """Recheck a refused AI source claim with the existing M3 transition."""
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            if unit.claim != claim or claim.step != "TEST_CONSUME":
+                raise MessagingError(Code.INVALID_INPUT)
+            raw = await unit._execute("SELECT platform.turn_execute(:job, :token)")
+            if raw["code"] not in ("STALE", "SUPERSEDED"):
+                # Roll back anything the check prepared for the ordinary M3 consumer.
+                raise MessagingError(Code.AI_STALE)
+            progress = parse_turn_progress(raw)
+            if (progress.job_id, progress.turn_id, progress.turn_revision) != (
+                claim.job_id,
+                claim.turn_id,
+                claim.turn_revision,
+            ):
+                raise MessagingError(Code.INVALID_INPUT)
+            await self.checkpoint("turn_before_commit")
+        await self.checkpoint("turn_after_commit")
+
     async def finish_turn(
         self, claim: JobClaim, result: ConsumerResult
     ) -> ConsumerReceipt | TurnProgress | TurnAdmissionProgress | ContextWorkResult:

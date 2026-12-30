@@ -209,7 +209,12 @@ class Worker:
             and not isinstance(claim, HumanTurnJobClaim)
             and claim.step in ("TEST_CONSUME", "GUARDED_TEXT", "ESCALATE_OWNER")
         ):
-            await self.ai.enqueue(claim)
+            try:
+                await self.ai.enqueue(claim)
+            except MessagingError as error:
+                if claim.step != "TEST_CONSUME" or error.code != Code.AI_STALE:
+                    raise
+                await self.database.finish_stale_turn(claim)
             return
         if claim.kind == "ESCALATION_TIMER":
             # Commit failure propagates: no speculative SUCCEEDED/DEAD. Recovery

@@ -16,7 +16,7 @@ from test_m2_1_postgres import query
 from test_m2_1_schema_postgres import _migrate
 from test_m3_1_native_context_postgres import claim_job, incoming, read, scalar
 from test_m3_1_turns_postgres import seal
-from test_m4_delivery_postgres import application
+from test_m4_delivery_postgres import application, source_turn
 from test_m4_runtime_postgres import owner
 from test_m11_turn_vision_postgres import KNOWLEDGE, compose, enable
 from test_m11_turn_vision_postgres import approval_pg as approval_pg
@@ -61,7 +61,7 @@ async def turn_jobs(h, turn):
     )
 
 
-async def human_turn(h, message_id):
+async def turn_for_message(h, message_id):
     [turn] = await query(
         h,
         """SELECT t.id,t.ingress_control_mode,t.control_generation,t.activation_fence_seq
@@ -74,7 +74,7 @@ async def human_turn(h, message_id):
     return turn
 
 
-def assert_human_completed(jobs, outcome):
+def assert_turn_completed(jobs, outcome):
     assert [(j["step"], j["turn_outcome"]) for j in jobs] == [
         ("GROUP", "GROUPED"),
         ("TEST_CONSUME", outcome),
@@ -110,7 +110,7 @@ async def test_human_ingress_with_v9_enabled(flow, when):
         receipt = await ingress.ingest_update(original, uuid4())
         received = await h.kernel.process_inbox(await claim_job(h, receipt.job_id))
         assert received.code == "PROCESSED" and received.message_id is not None
-        turn = await human_turn(h, received.message_id)
+        turn = await turn_for_message(h, received.message_id)
         assert int(initial["control_generation"]) == turn["control_generation"]
         assert turn["ingress_control_mode"] == "HUMAN" and turn["activation_fence_seq"] is None
 
@@ -122,7 +122,7 @@ async def test_human_ingress_with_v9_enabled(flow, when):
         expected = await read(h, cid)
         await drain(h, worker)
         closed = await turn_jobs(h, turn)
-        assert_human_completed(closed, "STALE")
+        assert_turn_completed(closed, "STALE")
         assert not enqueues and not model.requests and not wire.vision_calls and not wire.sent
         assert len(embeddings.requests) == embedding_calls
         saved = await snapshot(h, cid)
@@ -205,10 +205,10 @@ async def test_off_unused_keeps_the_existing_m3_result(search_pg):
     _, first, cid = await incoming(h, 701, **scope)
     worker, model = application(h)
     assert (await read(h, cid))["policy"] == "OFF_UNUSED"
-    initial = await human_turn(h, first.message_id)
+    initial = await turn_for_message(h, first.message_id)
     with observe_enqueues(h) as enqueues:
         await drain(h, worker)
-        assert_human_completed(await turn_jobs(h, initial), "OBSERVED")
+        assert_turn_completed(await turn_jobs(h, initial), "OBSERVED")
 
         deferred = await incoming(h, 702, process=False, **scope)
         resumed = (await owner(h, cid))["result"]
@@ -217,9 +217,9 @@ async def test_off_unused_keeps_the_existing_m3_result(search_pg):
         deferred_message = await scalar(
             h, "SELECT message_id FROM platform.inbox_events WHERE id=:i", i=deferred.inbox_id
         )
-        turn = await human_turn(h, deferred_message)
+        turn = await turn_for_message(h, deferred_message)
         assert (turn["ingress_control_mode"], turn["control_generation"]) == ("HUMAN", 1)
-        assert_human_completed(await turn_jobs(h, turn), "STALE")
+        assert_turn_completed(await turn_jobs(h, turn), "STALE")
         assert (await incoming(h, 702, process=False, **scope)).inbox_id == deferred.inbox_id
         assert not enqueues and not model.requests and h.adapter.calls == 0
     state = await read(h, cid)
@@ -237,7 +237,7 @@ async def test_pending_human_turn_survives_populated_0062_upgrade(search_pg):
     await _migrate("downgrade", "0062")
     try:
         _, received, cid = await incoming(h, 703, chat_id="upgrade-human-r1")
-        turn = await human_turn(h, received.message_id)
+        turn = await turn_for_message(h, received.message_id)
         await seal(h, turn["id"])
         jobs = await turn_jobs(h, turn)
         assert [j["status"] for j in jobs] == ["SUCCEEDED", "READY"]
@@ -260,7 +260,80 @@ async def test_pending_human_turn_survives_populated_0062_upgrade(search_pg):
     worker, model = application(h)
     await worker.execute(claimed)
     closed = await turn_jobs(h, turn)
-    assert_human_completed(closed, "STALE")
+    assert_turn_completed(closed, "STALE")
     with pytest.raises(MessagingError, match="STALE_CLAIM"):
         await worker.execute(claimed)
     assert await turn_jobs(h, turn) == closed and not model.requests and h.adapter.calls == 0
+
+
+@pytest.mark.usefixtures("approval_pg")
+async def test_takeover_finishes_claimed_ai_turn_before_enqueue_and_resume_stays_fresh(flow):
+    h, cid, wire, _, _, ingress, _, _ = flow
+    _, _, embeddings = await publication(h, [KNOWLEDGE], bundle=terms("NONE", fixed_price(400_000)))
+    await enable(h, cid)
+    start = await compose(flow, v9=True, embeddings=embeddings.client)
+    worker, model = start()
+    original = event(100002, 502, CLARIFICATION)
+    receipt = await ingress.ingest_update(original, uuid4())
+    received = await h.kernel.process_inbox(await claim_job(h, receipt.job_id))
+    turn = await turn_for_message(h, received.message_id)
+    assert turn["ingress_control_mode"] == "AI" and turn["control_generation"] == 2
+    await seal(h, turn["id"])
+    _, source = await turn_jobs(h, turn)
+    claim = await claim_job(h, source["id"])
+    assert (await owner(h, cid, "TAKEOVER"))["result"]["accepted_mode"] == "HUMAN"
+
+    with observe_enqueues(h) as enqueues:
+        await worker.execute(claim)
+        closed = await turn_jobs(h, turn)
+        assert_turn_completed(closed, "STALE")
+        assert enqueues == [claim.job_id] and not model.requests and not wire.sent
+        assert (await ingress.ingest_update(original, uuid4())).code == "DUPLICATE"
+        restarted, restarted_model = start()
+        await enable(h, cid)
+        await drain(h, restarted)
+        assert await turn_jobs(h, turn) == closed and not restarted_model.requests
+        assert enqueues == [claim.job_id] and not wire.sent
+
+        fresh = event(100003, 503, "Хочу новую татуировку: flower forearm 20 mm linework.")
+        assert (await ingress.ingest_update(fresh, uuid4())).code == "ACCEPTED"
+        await drain(h, restarted)
+        [run] = (await snapshot(h, cid))["runs"]
+        assert run["turn_id"] != turn["id"] and run["control_generation"] == 4
+        assert len(enqueues) == 2 and len(restarted_model.requests) == len(wire.sent) == 1
+        assert await turn_jobs(h, turn) == closed
+        report("fresh_ai_r2", stale_job=claim.job_id, run=run["id"], turn=run["turn_id"], sends=1)
+
+
+async def test_stale_recheck_rolls_back_current_turn_and_preserves_superseded(search_pg):
+    h = search_pg
+    cid, claim, _ = await source_turn(h)
+    assert (await read(h, cid))["policy"] == "OFF_UNUSED"
+    turn = {"id": claim.turn_id}
+    siblings = [job for job in await turn_jobs(h, turn) if job["id"] != claim.job_id]
+    statement = "SELECT status,turn_input,version FROM platform.messaging_jobs WHERE id=:j"
+    before = await query(h, statement, j=claim.job_id)
+    assert before[0]["status"] == "RUNNING" and before[0]["turn_input"] is None
+    for candidate, code in (
+        (claim, "AI_STALE"),
+        (claim.model_copy(update={"claim_token": uuid4()}), "STALE_CLAIM"),
+        (claim.model_copy(update={"turn_id": uuid4()}), "INVALID_INPUT"),
+    ):
+        with pytest.raises(MessagingError, match=f"^{code}$"):
+            await h.kernel.finish_stale_turn(candidate)
+    assert await query(h, statement, j=claim.job_id) == before
+
+    # Force the revision race in this synthetic fixture without replacing the claim.
+    await query(
+        h,
+        "UPDATE app.conversation_turns SET revision=revision+1 WHERE id=:t RETURNING id",
+        t=claim.turn_id,
+    )
+    worker, model = application(h)
+    await worker.execute(claim)
+    jobs = await turn_jobs(h, turn)
+    assert_turn_completed(
+        [job for job in jobs if job["step"] in ("GROUP", "TEST_CONSUME")], "SUPERSEDED"
+    )
+    assert [job for job in jobs if job["id"] != claim.job_id] == siblings
+    assert not model.requests and h.adapter.calls == 0
