@@ -2,13 +2,13 @@
 
 <a id="m11-current"></a>
 
-## CURRENT — M11.3A-R1 · C8-M11.3A-01 · входящие сообщения в HUMAN · C3 · 27 декабря 2026 года
+## CURRENT — M11.3A-R4 · C0-M11.3A-04 · завершение после ENABLE · C3 · 31 декабря 2026 года
 
 **Цель:** проследить, как сообщение с референсом становится работой, согласованным предложением, занятостью в календаре и уместным напоминанием. Отдельно показать, что происходит при отказе клиента, конфликте времени, сбое провайдера и передаче разговора мастеру. Система должна остановиться там, где ей не хватает полномочий или данных.
 
 **Старт:** M10 принята в synthetic LOCAL/TEST на [main после #96](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee), дерево `1ecb3df140b117b83faa9a973e2fb3d6d2055b3d`, схема `0055`. [C8 U1–U8](M10_3_ACCEPTANCE.md) · [CI 12/12](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052) · [передача C0](M10_HANDOFF.md#m10-to-m11). Первый browser остановился на desktop M7.3A `booking-select` с exit 255; повтор на том же SHA зелёный, причина **не установлена**. Это наблюдение передано в D/F, а не основание снова запускать всю M10. Ветка плана наследует [закрытие M10](https://github.com/Elefesys/ai-service-manager/commit/fd47ffed990a08ddd5de936e6d9ca31370681733).
 
-C0 принял M11.0, [M11.1A](#m11-1a-r3), [M11.1B](#m11-1b-integrated) и [M11.2](#m11-2g-accepted). [G1 заблокирован](#m11-3a-failed). Единственная активная задача — [C3 · M11.3A-R1](#m11-3a-r1). В [матрице](#journeys) по этапам 16 PASS, 1 FAIL, 8 NOT RUN. Для Feature Freeze всё ещё нужен единый итоговый кандидат с полным набором проверок. [Реестр](../TASK_REGISTER.md#m11-current) · [IMPL-011](../decisions/IMPL-011-m11-integration-freeze.md). Стенд synthetic LOCAL/TEST. Проверка настоящего тестового магазина ЮKassa отложена до подготовки первого бизнеса по [#81](https://github.com/Elefesys/ai-service-manager/issues/81).
+C0 принял M11.0, [M11.1A](#m11-1a-r3), [M11.1B](#m11-1b-integrated) и [M11.2](#m11-2g-accepted). [G1 заблокирован](#m11-3a-r3-reviewed). Единственная активная задача — [C3 · M11.3A-R4](#m11-3a-r4). В [матрице](#journeys) по этапам 16 PASS, 1 FAIL, 8 NOT RUN. Для Feature Freeze всё ещё нужен единый итоговый кандидат с полным набором проверок. [Реестр](../TASK_REGISTER.md#m11-current) · [IMPL-011](../decisions/IMPL-011-m11-integration-freeze.md). Стенд synthetic LOCAL/TEST. Проверка настоящего тестового магазина ЮKassa отложена до подготовки первого бизнеса по [#81](https://github.com/Elefesys/ai-service-manager/issues/81).
 
 <a id="m11-0"></a>
 
@@ -36,9 +36,270 @@ C8 подтвердил 18/18 проверок допуска, 25 дополни
 | **M11.4 · сбои и восстановление** | C8 и C6 после 3; C2/C3/C4/C7 | J1–J3: показать фактические вызовы до/после отказа и рестарта, смену разрешённого маршрута и последствия восстановления более старой БД. Отделить доказательство на стенде от готовности реальной инфраструктуры. |
 | **M11.5 · итог и заморозка** | C8 независимо, решение C0 после всех групп | Одна версия продукта, все строки матрицы, две ширины Chromium, действительные результаты CI и список открытых внешних проверок. Либо явное решение о Feature Freeze и передача в M12, либо конкретный блокер и следующий исполнитель. |
 
+<a id="m11-3a-r4"></a>
+
+## Единственное активное поручение · M11.3A-R4 · C3 · C0-M11.3A-04
+
+**Результат для пилота.** Мастер забрал диалог. При первом включении Native Context на этом подключении старое задание должно закрыться за одну попытку. [C0 воспроизвёл](#m11-3a-r3-reviewed) откат уже принятого БД решения и лишний захват через 30 секунд. Отложить до M12 нельзя, иначе штатный переход оставляет ошибку в цикле воркера и расходует повторную попытку. Новая функция не нужна.
+
+**Старт.** Продолжи [Draft PR #106](https://github.com/Elefesys/ai-service-manager/pull/106) в `Elefesys/ai-service-manager`, ветка `c3/m11-3a-r1-human-turn-routing`. Начни с [head R3 `86329d235e2ce6b9db597d8510894ae2ecbac97b`](https://github.com/Elefesys/ai-service-manager/commit/86329d235e2ce6b9db597d8510894ae2ecbac97b), дерево `52d10c4dcacbd59ccd6a6e80331b4d15e9f55320`, база `main` `0dbb5d2f08bda936bede87c2fd25dadbc39fae95`. PostgreSQL 18.6, схема `0064`, Python 3.13, synthetic TEST. Прочитай [AGENTS.md](../../AGENTS.md), [Spec §5.12.1](../architecture/01_ARCHITECTURE_SPEC.md#L764), [ADR-180](../architecture/02_ARCHITECTURE_DECISIONS.md#L1176), [ADR-267](../architecture/02_ARCHITECTURE_DECISIONS.md#L1655), [M3 · работа после первого ENABLE](M3_CONTRACT.md#L6500) и [условия ENABLE](M3_CONTRACT.md#L6872).
+
+### Воспроизведение до изменения
+
+Подготовь [стенд G1](M11_3A_G1_ACCEPTANCE.md#команды-и-стенд) и отдельную `asm_test`. Из checkout PR извлеки четыре проверки C0 во временный каталог. Ветку C0 не вливай, её допуск для PR закрыт. В [новом тесте](../../tests/m11_3a_enable_before_finalize.py) используется только штатная команда политики на том же совместимом дереве. Вызов БД наблюдается без подмены ответа. Не меняй очередь, токены, сроки, показания часов или права.
+
+```bash
+git fetch --no-tags origin c0/m11-3a-r4-enable-during-finalize
+assignment=$(git rev-parse FETCH_HEAD)
+proof=$(mktemp -d)
+for name in stale_before_enqueue off_unused_before_enqueue stale_generation_contract enable_before_finalize
+do
+  git show "$assignment:tests/m11_3a_$name.py" > "$proof/m11_3a_$name.py"
+done
+git hash-object "$proof"/m11_3a_*.py
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qvs "$proof/m11_3a_enable_before_finalize.py" --tb=short
+```
+
+На R3 ожидается 1 PASS и 2 FAIL. До подготовки V2 включение ON уже даёт прямой `STALE`. После фиксации V2 и до финализации тот же ответ отвергается. В варианте `ready` дождись реального планировщика. Предыдущие шесть проверок на неизменном R3 уже пройдены.
+
+### Решение C0 и проверенный локально патч
+
+В [финализации](../../backend/src/asm/messaging/database.py#L1247) сохрани два различных исхода. При неизменном OFF_UNUSED требуется полная `ConsumerReceipt` со сверкой digest, результата, всех ID, версии и поколения, включая replay. Если к моменту допуска уже действует ON, [штатный guard M3](../../migrations/versions/0013_native_context.py#L2027) завершает этот Job без квитанции consumer. Такой [TurnAdmissionProgress](../../backend/src/asm/conversations/turns.py#L373) с кодом `STALE` разрешено зафиксировать после проверки тех же `job_id`, `turn_id` и `turn_revision`. Ветку `TurnProgress / SUPERSEDED` сохрани. Запрещены фиктивная квитанция, повторная мутация при неизвестном результате, принятие `OBSERVED`, `NOT_ALLOWED` или чужих ID вместо ожидаемого исхода. Поведение остальных вызовов M3 неизменно.
+
+```diff
+diff --git a/backend/src/asm/messaging/database.py b/backend/src/asm/messaging/database.py
+index 14cd1ac..b591bf8 100644
+--- a/backend/src/asm/messaging/database.py
++++ b/backend/src/asm/messaging/database.py
+@@ -1256,8 +1256,8 @@ class MessagingDatabase:
+                 if isinstance(receipt, ConsumerReceipt):
+                     _check_stale_receipt(receipt, stale_snapshot, result)
+                 elif not (
+-                    isinstance(receipt, TurnProgress)
+-                    and receipt.code == "SUPERSEDED"
++                    isinstance(receipt, (TurnProgress, TurnAdmissionProgress))
++                    and receipt.code in ("SUPERSEDED", "STALE")
+                     and (receipt.job_id, receipt.turn_id, receipt.turn_revision)
+                     == (stale_snapshot.job_id, stale_snapshot.turn_id, stale_snapshot.turn_revision)
+                 ):
+```
+
+### Разрешённые файлы и готовность
+
+1. В [backend/src/asm/messaging/database.py](../../backend/src/asm/messaging/database.py#L1255) интегрируй патч. В [tests/test_m11_human_turn_routing_postgres.py](../../tests/test_m11_human_turn_routing_postgres.py#L350) добавь короткую постоянную регрессию. Пример — настоящий `source_turn` на OFF_UNUSED, TAKEOVER, один `policy(h, claim.connection_id, "ENABLE")` в `turn_after_commit`, затем тот же `worker.execute` до конца. Проверь одну попытку, `SUCCEEDED / STALE`, освобождение аренды, сохранение исходного V2, ноль квитанций и вызовов модели и транспорта. Проверь отказ при несовпадении идентичности и при `NOT_ALLOWED`. Других изменений поверх R3 не требуется.
+2. На новом дереве выполни команду ниже. Требуются 9/9 проверок C0, новая регрессия и сохранение действующих проверок R1–R3. Никаких ошибок цикла, повторных попыток, действий ИИ, коммерческих изменений, отправок или инцидентов Ops из-за перехвата. Проверить повтор webhook и новый воркер. При утрате ответа на COMMIT не выдавать отсутствие квитанции за доказательство успеха.
+3. Оба файла уже входят в [допуск #106](../../scripts/m4_runtime_db.py#L3319). Сохрани 78 путей реализации и шесть файлов поручения, миграции, API, frontend, CI, лимиты и правила доступа. До push проверь допуск `pull_request` и имитацию `push/main` с обоими родителями. Только synthetic TEST. Без реальных данных, внешних подключений и платных операций.
+4. Верни head и дерево, команды, ID и результаты до и после, фактический GitHub Actions 12/12, включая `m4-runtime-db`. При новом разрыве сообщи первый неверный переход. Оставь #106 в Draft. C0 отдельно поручит C8 полную проверку G1 до слияния. G2 не начинать.
+
+```bash
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qvs "$proof"/m11_3a_*.py \
+  tests/test_m11_human_turn_routing.py tests/test_m11_human_turn_routing_postgres.py --tb=short
+```
+
+<a id="m11-3a-r3-reviewed"></a>
+
+## M11.3A-R3 · проверка C0 на 0064 · исходный дефект закрыт на кандидате · G1 FAIL / BLOCKED · 31.12.2026
+
+**[R3](#m11-3a-r3-db) принят по своим критериям.** [Head `86329d2`](https://github.com/Elefesys/ai-service-manager/commit/86329d235e2ce6b9db597d8510894ae2ecbac97b) на три коммита впереди R2. C0 сверил 74 пути от R2, 78 путей реализации от старта `28ce2d2` и шесть неизменных файлов поручения. Схема `0063` не переписана. [CI 12/12](https://github.com/Elefesys/ai-service-manager/actions/runs/52922335519) проверял слияние `28f84aae5e9032870965516079b1b5908bc704ef` с родителями `0dbb5d2` и `86329d2`. Дерево `52d10c4dcacbd59ccd6a6e80331b4d15e9f55320` совпало с 768 файлами в архивах M4, Native Context, Foundation, Foundation Durable и Docker29 state. Сверены SHA-256 этих пяти архивов и browser. [M4](https://github.com/Elefesys/ai-service-manager/actions/runs/52922335519/artifacts/18313196015) 160/160, Native Context 112/112, [Foundation](https://github.com/Elefesys/ai-service-manager/actions/runs/52922335519/job/163852137427) 6 006 Python, 1 705 PostgreSQL и 662 frontend.
+
+**Проверка C0 на PostgreSQL 18.6.** Чистая установка `0064` дала 615 функций. При цикле `0063 → 0064 → 0063 → 0064` каталог каждой версии проверен, данные 127 таблиц за исключением версии Alembic совпали. Ожидающее задание `01a2cbd4-7219-71a2-8b1b-cfa6e4376a37` сохранилось и после обновления завершилось с `STALE` за одну попытку. На R3 все шесть проверок C0 прошли за 54,54 с. При обоих порядках захвата для ON и OFF_UNUSED — одна попытка, 0 дополнительных эффектов, 0 инцидентов. После второго Resume воркер получил исходную квитанцию при replay для `01a2cbd3-838e-7cd9-a04b-7c8e6b702c2d`.
+
+**C0-M11.3A-04 · дефект обработки результата M3.** Когда первое ENABLE успевает между двумя транзакциями R3, БД [повторно проверяет политику](../../migrations/versions/0013_native_context.py#L2060) и законно завершает старый ход прямым `STALE` без новой квитанции. Адаптер распознаёт тип ответа, но [проверка после разбора](../../backend/src/asm/messaging/database.py#L1255) допускает из коротких ответов только `SUPERSEDED`. `INVALID_INPUT` откатывает завершение. Воспроизведено на CONTROLLED и на Telegram с имитатором, v9, OWNER API, реальными воркерами и БД. [Три варианта Telegram](../../tests/m11_3a_enable_before_finalize.py), blob `527a05a26b6b2ae8146e9ca0fb61b9e8afb6f0f8` — 1 passed, 2 failed за 65,62 с.
+
+| Момент ENABLE | Задание TEST_CONSUME на R3 | Результат |
+|---|---|---|
+| До подготовки | `01a2cbd6-9204-7ae8-8547-c3da677cfec2` | `SUCCEEDED / STALE` за одну попытку. |
+| Между транзакциями, захват до TAKEOVER | `01a2cbd6-b8da-782b-8d1a-b4e73db28292` | Вышел `INVALID_INPUT`. Остались `RUNNING` и активная аренда. |
+| Между транзакциями, захват после TAKEOVER | `01a2cbd6-dbe4-761e-849e-feb8690ada6b` | `iteration_unavailable`. После естественного истечения аренды `READY / DEPENDENCY_TIMEOUT`, затем `SUCCEEDED / STALE` за две попытки. |
+
+Во всех трёх случаях дополнительных внешних эффектов и инцидентов Ops 0. В отдельной локальной копии C0 применил [две строки R4](#m11-3a-r4) без других изменений продукта. Дерево `bf3cd62d0149a28d10716910f3fc35b5af1609a1`, 12/12 за 97,78 с — девять проверок C0 плюс отказ на повреждённый ответ, откат актуального хода с проверкой SUPERSEDED и потеря подтверждения. Все семь случаев Telegram завершились за одну попытку. Ruff и mypy для адаптера прошли. В #106 этого изменения пока нет. Два воспроизведения C8 из отчёта C3 не закрывают полный G1.
+
+<a id="m11-3a-r3-db"></a>
+
+## История · M11.3A-R3 · C3 и C2 · C0-M11.3A-03 · [проверка C0 на 0064](#m11-3a-r3-reviewed)
+
+**Для пилота.** Мастер может забрать диалог сразу после сообщения клиента и снова включить ИИ. Старая работа должна завершиться один раз даже после второго Resume. Новый запрос клиента должен получить ответ. Откладывать нельзя, иначе штатный перехват на новом подключении приводит к пяти отказам и ложной аварии Ops.
+
+**Продолжить [Draft PR #106](https://github.com/Elefesys/ai-service-manager/pull/106).** Ведущий C3 отвечает за единый результат и воркер. C2 отвечает за PostgreSQL в том же PR. Работа последовательная, один кандидат. Ветка `c3/m11-3a-r1-human-turn-routing` в `Elefesys/ai-service-manager`. Исходный [head R2 `ae22aca03e011daa36703bcaa645131ea82c5240`](https://github.com/Elefesys/ai-service-manager/commit/ae22aca03e011daa36703bcaa645131ea82c5240), дерево `005a9eb382dce746027e8a97f97c859b6676d091`. База `main` `0dbb5d2f08bda936bede87c2fd25dadbc39fae95`, дерево `f8a138f61134fb3ce54c5667b8a4e0b481f52ea2`. PostgreSQL 18.6, Python 3.13, synthetic TEST.
+
+**Решение C0 от 31.12.2026.** [Контрпример C3 принят и дополнен проверкой C0](#m11-3a-r3-blocked). В [первом поручении R3](#m11-3a-r3) заменяю ограничение четырьмя файлами без миграции на приведённый ниже перечень. Выделяю C2 `migrations/versions/0064_stale_ai_generation.py` поверх `0063`. Причина — отсутствие у воркера доказательства смены поколения до фиксации снимка. Монотонность управления, право мастера и действующий Resume при OFF_UNUSED сохраняются. См. [AGENTS.md](../../AGENTS.md), [Spec §5.12.1](../architecture/01_ARCHITECTURE_SPEC.md#L764), [ADR-026](../architecture/02_ARCHITECTURE_DECISIONS.md#L196), [ADR-180](../architecture/02_ARCHITECTURE_DECISIONS.md#L1176), [ADR-267](../architecture/02_ARCHITECTURE_DECISIONS.md#L1655), [M3 · TEST_CONSUME](M3_CONTRACT.md#L1148) и [OFF_UNUSED/P0](M3_CONTRACT.md#L6385).
+
+### Контракт и порядок исправления
+
+1. **C2.** В ответе `platform.turn_execute(uuid,uuid)` на `PROCESS_TURN / TEST_CONSUME` разрешаю один служебный ключ `stale_ai_generation` со строгим JSON-значением `true`. Вычисляй его в БД только при подготовке `SNAPSHOT` V2 для OFF_UNUSED/P0 под действующим захватом и блокировками диалога и Turn. Сохрани preflight, повторный guard, проверки политики, ревизии и готовности. Проверь совпадение задания, Workspace, подключения, диалога, Turn, ревизии и поколения снимка с входом AI с действующим на входе барьером. Условие строгое — `t.control_generation < c.control_generation`. Проверка только HUMAN пропустит второй Resume. Для текущего хода, входа HUMAN, неизвестного происхождения, ON, PAUSED и прочих результатов ключ отсутствует.
+2. **Границы.** Ключ существует лишь рядом с `code` и `job_id` в ответе БД. Сохрани `turn_input`, V2, digest, форматы захвата, результата и квитанции M3. Поле нельзя передавать на вход операции. Не добавляй таблицы, публичные функции, права или чтение диалога из runtime. Сохрани RLS, порядок блокировок и повторную проверку при финализации. Не меняй применённые миграции, API, архитектуру, AI runtime, маршруты HUMAN и Native Context, обработку UNKNOWN, правила отправки, планировщик и Ops.
+3. **C3.** Строго разбери служебное поле в [адаптере БД](../../backend/src/asm/messaging/database.py#L1099) до обычной проверки снимка. Неверный тип, чужой идентификатор или повреждённый ответ не разрешают фиксацию. В [воркере](../../backend/src/asm/messaging/worker.py#L213) оставь прямой отказ постановки ИИ. Только после типизированного `AI_STALE` и повторного допуска того же захвата разреши зафиксировать V2 с доказанным устареванием. Без признака такой снимок откатывается целиком. Сохрани прямые `STALE` и `SUPERSEDED` из R2.
+4. На подтверждённом старом V2 используй [чистый consumer](../../backend/src/asm/conversations/turns.py#L411) и [отдельную финализацию M3](../../backend/src/asm/messaging/database.py#L1143) с тем же токеном. Для неизменной ревизии и OFF_UNUSED проверь сохранённую квитанцию `STALE` и replay после потери подтверждения. Не принимай `OBSERVED` за успешное закрытие старого хода. Не очищай контекст транзакции вручную. Общий `P2001`, `NOT_ALLOWED` и ошибка связи не доказывают устаревание.
+
+### Разрешённые пути и CI
+
+- Поверх R2 меняй только новую миграцию, `backend/src/asm/messaging/{database.py,worker.py}` и `tests/test_m11_human_turn_routing{,_postgres}.py` для постоянной регрессии. Только для новой ревизии и каталога разрешены `backend/src/asm/{foundation.py,telegram/provisioning.py}`, `scripts/{native_context_db_catalog.py,m2_4_browser_fixture.py,prepare_telegram_egress.py,test_telegram_egress.sh}` и необходимые тесты из `git grep -l -w 0063 ae22aca03e011daa36703bcaa645131ea82c5240 -- 'tests/*.py'`. В `tests/m11_a1.py` и `tests/m11_1b_fixtures.py` меняется только проверка текущей схемы `0063 → 0064`. Сохрани исторические проверки и восстановление актуального head после тестов миграций.
+- Для допуска разрешены `scripts/m4_runtime_db.py` и `tests/test_m4_runtime_db_runner.py`. [Проверка #106](../../scripts/m4_runtime_db.py#L3217) сейчас принимает ровно 77 путей реализации и [фиксирует 0063](../../scripts/m4_runtime_db.py#L5758). Добавление `0064` к этому множеству локально отклонено. Закрепи именно 78 путей от старта C0, прежние 77 плюс одна миграция. Сохрани номер, ветку, базу, деревья, [старт `28ce2d2`](https://github.com/Elefesys/ai-service-manager/commit/28ce2d27334b12c61a269af9e82597e74d0ef75e), его родителя и шесть неизменных файлов. Зафиксируй R2 как предка с указанным деревом, неизменность `0063_human_turn_routing.py` (blob `c9fed3407e14f1f6c8dedb428c9d9b069909eff7`) и цепочку `0062 → 0063 → 0064`. Проверяй состав изменений после R2 и точную замену версии в двух файлах сценариев. Не расширяй допуск других веток. Workflows, проверки и лимиты неизменны.
+- До push проверь допуск `pull_request` и имитацию `push/main` с двумя родителями на точном дереве, отказы при подмене истории, схемы, файлов и материалов приёмки. Проверь чистую установку, обновление заполненной `0063` с ожидающим заданием, сохранение ID, возврат к `0063` и повторное обновление в отдельной тестовой БД, профиль каталога и права.
+
+### Воспроизведение и готовность
+
+[Стенд G1](M11_3A_G1_ACCEPTANCE.md#команды-и-стенд). Из корня checkout #106 в Bash извлеки тесты C0 за пределы рабочего дерева. Ветка C0 только для координации. Не вливай её в PR. Первые два теста закреплены в [R3](#m11-3a-r3), blob [новой проверки](../../tests/m11_3a_stale_generation_contract.py) — `7e46d4396c11c08415ad652d92bb41b178d6775b`.
+
+```bash
+git fetch origin c0/m11-3a-r3-off-unused-takeover
+proof=$(mktemp -d)
+for name in stale_before_enqueue off_unused_before_enqueue stale_generation_contract
+do
+  git show "FETCH_HEAD:tests/m11_3a_$name.py" > "$proof/m11_3a_$name.py"
+done
+git hash-object "$proof"/m11_3a_*.py
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qs "$proof/m11_3a_stale_generation_contract.py" --tb=short
+```
+
+На R2 воспроизведи только новый случай. Ожидается один PASS на прямом M3 и один FAIL на воркере. Старая пара отказов Telegram подтверждена. На исправлении запусти все три файла вместе.
+
+```bash
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qs "$proof"/m11_3a_*.py --tb=short
+```
+
+- Ожидается 6/6. На ON и OFF_UNUSED при перехвате до и после захвата старое задание завершается за одну попытку `SUCCEEDED / STALE`. Время завершения заполнено, ошибка, токен, воркер и аренда очищены. История сохранена. Новых генераций, Vision, embeddings, коммерческих изменений, Outbox, отправок, ошибок цикла и инцидентов Ops — 0. Повтор webhook и перезапуск сохраняют результат. После второго Resume старый ход не оживает, свежий вход даёт ровно один законный ход ИИ.
+- Сохрани [откат актуального задания](../../tests/test_m11_human_turn_routing_postgres.py#L308), версию и пустой `turn_input` без квитанции при ложном `AI_STALE`. Проверь потерю ответа, чужой и истёкший токен, смену ревизии, обычный HUMAN, R1/R2, затронутые M3, Native Context, Quote и 2/2 [исходных воспроизведений C8](../../tests/m11_3a_g1.py).
+- Верни head, дерево, команды, ID и результаты до и после, фактический GitHub Actions 12/12 с `m4-runtime-db`. При новом разрыве укажи первый неверный переход. Только synthetic TEST, без внешних подключений, реальных данных и платных операций. PR оставь в Draft. Полный G1 проверит C8 по отдельному поручению C0 до слияния. G2 не начинать.
+
+<a id="m11-3a-r3-blocked"></a>
+
+## M11.3A-R3 · решение по блокеру C3 на 0063 · G1 FAIL / BLOCKED · 31.12.2026
+
+[Отчёт C3 в #106](https://github.com/Elefesys/ai-service-manager/pull/106#issue-7326776652) принят как воспроизведение. Head по-прежнему `ae22aca`. [CI 12/12](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/attempts/2) относится к R2. C3 подтвердил на OFF_UNUSED, что захваченное задание остаётся в RUNNING, а готовое после пяти отказов даёт `DEAD / RETRY_EXHAUSTED` и один ложный инцидент. В обеих точках вход в ИИ обоснованно отклонён.
+
+**Ошибка в предположении C0.** Штатная финализация M3 различает поколения, но выполняется после фиксации подготовки. В обоих режимах V2 содержит поколение входа. У воркера нет чтения текущего диалога через RLS. Безусловная фиксация оставляет `turn_input` и у актуального задания, даже если позже откатить `OBSERVED`. Вложенный допуск в той же транзакции C3 получил `ACCESS_DENIED`. Меняю границу исправления R3, сохраняю принятые правила M3.
+
+**[Проверка C0 после второго Resume](../../tests/m11_3a_stale_generation_contract.py)** на дереве R2, отдельная `asm_test` PostgreSQL 18.6, схема `0063`, синтетическое подключение CONTROLLED, OFF_UNUSED. Два независимых задания, реальные команды управления и захваты. На каждом подготовка в AI/g2, HUMAN/g3 и AI/g4 откатывалась до исполнения. Версия задания не менялась, `turn_input` пуст, квитанций 0. Отдельное чтение теста показало `g_turn < g_conversation` как false → true → true. Воркер не получал данных этого чтения.
+
+| Путь в AI/g4 | Наблюдение |
+|---|---|
+| Контроль M3 · `01a2c87a-7972-7d17-a529-799697555d3a` | PASS. Штатные отдельные транзакции дали `SUCCEEDED / STALE` за одну попытку. Два чтения по исходному токену вернули одну и ту же квитанцию. Соседние задания не изменились. |
+| Воркер · `01a2c87a-8d67-7c21-b437-301e0715cdf4`, Turn `01a2c87a-852d-7615-9c53-76bf3ebc43d0` | FAIL. Снимки совпали во всех трёх точках, digest `adf6b745dd92b077a4e354d16ae5d790b4dbf11b7daffe10e4a804519fb21586`. После отказа постановки ИИ [повторная проверка R2](../../backend/src/asm/messaging/database.py#L1132) снова выбросила `AI_STALE`. |
+
+Итог на R2 — 1 passed, 1 failed за 19,80 с. Это отдельная проверка границы M3. Два исходных порядка на Telegram сохраняются в [проверке R2](#m11-3a-r2-reviewed). [Продолжение R3 на 0064](#m11-3a-r3-db).
+
+<a id="m11-3a-r3"></a>
+
+## История · M11.3A-R3 · первоначальное поручение C3 на 0063 · [границы пересмотрены C0](#m11-3a-r3-db)
+
+**Результат для пилота.** На новом подключении Telegram до первого включения Native Context мастер может выполнить Resume и забрать диалог обратно. Входящий текст останется в истории, старый ход завершится один раз, оператор не получит ложную аварию. [Проверка C0](#m11-3a-r2-reviewed) показала пять отказов допуска и один инцидент. В этом состоянии штатный API уже принимает команды мастера. Откладывать исправление до M12 нельзя.
+
+**Старт.** C3 продолжает [Draft PR #106](https://github.com/Elefesys/ai-service-manager/pull/106) в ветке `c3/m11-3a-r1-human-turn-routing` репозитория `Elefesys/ai-service-manager`. Начни с [head `ae22aca03e011daa36703bcaa645131ea82c5240`](https://github.com/Elefesys/ai-service-manager/commit/ae22aca03e011daa36703bcaa645131ea82c5240), дерево `005a9eb382dce746027e8a97f97c859b6676d091`. База `main` — `0dbb5d2f08bda936bede87c2fd25dadbc39fae95`. PostgreSQL 18.6, схема `0063`, Python 3.13, synthetic TEST. Прочитай [AGENTS.md](../../AGENTS.md), [G1](#journeys), [Spec §5.12.1](../architecture/01_ARCHITECTURE_SPEC.md#L764), [ADR-026](../architecture/02_ARCHITECTURE_DECISIONS.md#L196), [ADR-180](../architecture/02_ARCHITECTURE_DECISIONS.md#L1176), [ADR-267](../architecture/02_ARCHITECTURE_DECISIONS.md#L1655), [M3 · завершение](M3_CONTRACT.md#L1148) и [M3 · действующий Resume при OFF_UNUSED](M3_CONTRACT.md#L6443).
+
+### Сначала воспроизведи на R2
+
+Ветка `c0/m11-3a-r3-off-unused-takeover` только для координации. Не вливай её в #106 и не переноси оттуда коммиты. В отдельной `asm_test` подготовь [стенд G1](M11_3A_G1_ACCEPTANCE.md#команды-и-стенд). Из корня checkout #106 в Bash извлеки оба теста во временный каталог за пределами рабочего дерева. Сверь Git blob исходного теста `e0824b628a1343e5fd6acb97ecab99ccb92616ea` и варианта OFF_UNUSED `5b2999548b48e56ff8c9e95f692d966ce45610b1`.
+
+```bash
+git fetch origin c0/m11-3a-r3-off-unused-takeover
+proof=$(mktemp -d)
+git show FETCH_HEAD:tests/m11_3a_stale_before_enqueue.py > "$proof/m11_3a_stale_before_enqueue.py"
+git show FETCH_HEAD:tests/m11_3a_off_unused_before_enqueue.py > "$proof/m11_3a_off_unused_before_enqueue.py"
+git hash-object "$proof/m11_3a_stale_before_enqueue.py" "$proof/m11_3a_off_unused_before_enqueue.py"
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qs "$proof/m11_3a_off_unused_before_enqueue.py" --tb=short
+```
+
+[Вариант OFF_UNUSED](../../tests/m11_3a_off_unused_before_enqueue.py) оставляет Telegram в исходном состоянии при настройке бизнеса. Выполняется законный начальный Resume через OWNER API. Затем [исходный тест C0](../../tests/m11_3a_stale_before_enqueue.py) проверяет два порядка TAKEOVER на реальных захватах. На R2 ожидаются два падения на [проверке исхода задания](../../tests/m11_3a_stale_before_enqueue.py#L182). Вариант `ready` дожидается планировщика на обычных часах. Не меняй время, очередь, рабочие права или политику уже созданного диалога.
+
+### Решение C0
+
+1. Сохрани прямой отказ допуска ИИ и сверку полей задания из [R2](../../backend/src/asm/messaging/database.py#L1124). Область R3 — прежнее `PROCESS_TURN / TEST_CONSUME`, потерявшее актуальность до постановки ИИ, когда PostgreSQL на повторной проверке вернул `TurnSnapshotV2`. Вход был принят в AI/g2. После TAKEOVER в HUMAN/g3 старое поколение недействительно даже после нового Resume в AI/g4.
+2. Используй существующую проверку и [завершение M3](../../backend/src/asm/messaging/database.py#L1143) с тем же действующим захватом. [Чистый consumer](../../backend/src/asm/conversations/turns.py#L411) не вызывает ИИ или транспорт. Для этого случая требуется подтверждённая БД квитанция `STALE` с привязкой к исходным ID, ревизии и снимку. Проверь replay по выигравшему токену. Учитывай раздельные транзакции M3 и возможную потерю ответа. Не очищай контекст транзакции вручную и не расширяй права. Новая миграция не выделена.
+3. `AI_STALE` и наличие снимка сами по себе не доказывают смену поколения. Не допускай поглощения актуального хода с `OBSERVED`, в том числе при отказе по иной причине. Сохрани [проверку отката актуального снимка](../../tests/test_m11_human_turn_routing_postgres.py#L308), штатные `SUPERSEDED` и [OBSERVED для HUMAN](../../tests/test_m11_human_turn_routing_postgres.py#L202), защиту от чужого или истёкшего захвата и поведение при неопределённом результате. Общий `P2001`, `NOT_ALLOWED` и ошибка связи не разрешают запасную обработку. Если для безопасного различения исходов не хватает сигнала от БД, покажи C0 конкретный контрпример и минимальный необходимый контракт. Не ослабляй защиту ради прохождения тестов.
+4. Решения M3 сохраняются. Не включай Native Context автоматически и не запрещай действующий Resume. Не меняй условия входа HUMAN, поведение ON и PAUSED, правила отправки, `AI_GENERATE`, фильтры Ops и планировщик.
+
+### Разрешённые файлы и приёмка
+
+Поверх `ae22aca03e011daa36703bcaa645131ea82c5240` разрешаю только `backend/src/asm/messaging/worker.py`, `backend/src/asm/messaging/database.py`, `tests/test_m11_human_turn_routing.py` и `tests/test_m11_human_turn_routing_postgres.py`. Оставь короткую постоянную регрессию. Сохрани исходные материалы C0 и C8, архитектуру, API, frontend, миграции, лимиты и CI. [Допуск #106](../../scripts/m4_runtime_db.py#L3217) уже включает четыре пути. До push проверь допуск `pull_request` и имитацию `push/main` с двумя родителями на новом дереве.
+
+- На исправлении запусти оба файла C0 одной командой ниже. В четырёх случаях требуются одна попытка, `SUCCEEDED / STALE`, заполненное время завершения, очищенные ошибка, токен, воркер и аренда. Дополнительных генераций, Vision, embeddings, коммерческих изменений, Outbox, отправок, ошибок цикла и инцидентов Ops — 0. Повтор webhook и новый воркер сохраняют результат.
+- Покажи на OFF_UNUSED, что после явного повторного Resume старый ход не оживает, а свежий вход даёт ровно один законный ход ИИ. Сохрани 2/2 [исходных воспроизведений C8](../../tests/m11_3a_g1.py), адресные регрессии R1/R2, проверки [M3 Control](../../tests/test_m3_1_control_postgres.py#L832) и затронутые отказы при потере полномочий и подтверждения операции.
+- Верни head, дерево, команду, ID и результаты до и после, фактический GitHub Actions 12/12, включая `m4-runtime-db`. При новом разрыве укажи первый неверный переход. Только synthetic TEST. Реальные интеграции, данные и платные операции исключены. Оставь PR в Draft. C0 отдельно поручит C8 полную проверку G1 до слияния. G2 не начинать.
+
+```bash
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qs "$proof/m11_3a_stale_before_enqueue.py" "$proof/m11_3a_off_unused_before_enqueue.py" --tb=short
+```
+
+<a id="m11-3a-r2-reviewed"></a>
+
+## M11.3A-R2 · приёмка C0 на 0063 · G1 остаётся FAIL / BLOCKED · 30.12.2026
+
+**R2 подтверждён для ON.** [В #106](https://github.com/Elefesys/ai-service-manager/pull/106) единственный родитель [коммита `ae22aca03e011daa36703bcaa645131ea82c5240`](https://github.com/Elefesys/ai-service-manager/commit/ae22aca03e011daa36703bcaa645131ea82c5240) — `0e3f9401ca1bc3b95716a4f38c1471ec525fe8cc`. По сравнению с R1 изменены только два файла реализации и два теста из [поручения](#m11-3a-r2). Всего в PR 83 пути. Шесть файлов старта неизменны, 77 путей реализации совпали с допуском. Родители проверочного слияния `ba54312650a0bb4a0a66c0b81d35a345562c180a` — `0dbb5d2f08bda936bede87c2fd25dadbc39fae95` и `ae22aca03e011daa36703bcaa645131ea82c5240`. Дерево `005a9eb382dce746027e8a97f97c859b6676d091` совпало с содержимым 767 файлов в архивах M4, Foundation, обеих попыток Native Context и Docker29 state. Сверены SHA-256 семи архивов, включая browser. Локальные проверки C0 выполнены на этом дереве в чистой `asm_test` PostgreSQL 18.6, схема `0063`.
+
+[Итог CI PR](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743) — 12/12. [M4](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/artifacts/18231841460) — 160/160, [Chromium](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/artifacts/18232963482) — 114/114. [Foundation](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/artifacts/18248415664) — 5 989 тестов и 161 подтест, 1 703 интеграционных и 662 frontend-теста. В первой попытке [не запустился Docker](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/job/163183011246) до проверки миграции, а в [Native Context](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/artifacts/18232005326) упали 4 из 112 тестов. В журнале PostgreSQL есть четыре отмены на `human_turn_routing_schema_profile()`. Повторно [Docker29 state](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/artifacts/18249866465) и [Native Context 112/112](https://github.com/Elefesys/ai-service-manager/actions/runs/52725900743/artifacts/18248374361) прошли на том же кандидате. Первопричины сбоев не установлены. Отмеченное C3 локальное истечение аренды в тесте обновления Quote в Foundation не повторилось. Прежний сбой `booking-select` из M10 также остаётся без установленной причины.
+
+| Проверка C0 с v9, Telegram и OWNER API | Результат |
+|---|---|
+| ON · TAKEOVER после захвата и до захвата | [Тест R2](../../tests/m11_3a_stale_before_enqueue.py) — 2/2 за 52,65 с. Задания `01a2c76d-216d-726d-b667-79fef943466d` и `01a2c76d-6f5e-7e67-a395-f14a6ad4015e` завершились за одну попытку с `SUCCEEDED / STALE`. Аренда освобождена, Ops 0. Повтор и новый воркер сохранили результат. |
+| ON · Resume до продолжения воркера | В дополнительном контроле после TAKEOVER выполнены сверка контекста и Resume через OWNER API до исполнения старого задания. В AI/g4 задание `01a2c76e-4e08-7615-bed3-711a3dd97fbb` из AI/g2 завершилось `STALE` с первой попытки, вызовов модели и транспорта 0. |
+| OFF_UNUSED · задание уже захвачено | Сообщение `01a2c772-5c71-7ba7-96bb-b44145aaf79b`, Turn `01a2c772-5c77-74ec-aff4-0ba56d29fa28`, задание `01a2c772-6497-779e-bacd-ccc03d431637`. После TAKEOVER наружу вышел `AI_STALE`. Задание осталось `RUNNING` с действующей арендой после попытки 1. |
+| OFF_UNUSED · задание ещё ожидает захвата | Сообщение `01a2c772-9853-7287-aeba-37599cb53297`, Turn `01a2c772-985b-71b4-b869-c4e160991a02`, задание `01a2c772-a080-7c74-bb6c-e1982c0570ed`. Пять отказов `P2001 / AI_STALE`, пять событий `iteration_unavailable`. Планировщик четыре раза вернул задание в `READY` с `DEPENDENCY_TIMEOUT`, затем завершил `DEAD / FAILED / RETRY_EXHAUSTED`. В Ops 0 → 1, ID инцидента совпал с заданием. |
+
+**C0-M11.3A-03 · дефект продукта на подключении до первого включения Native Context.** [Сценарий OFF_UNUSED](../../tests/m11_3a_off_unused_before_enqueue.py) на неизменённом продукте дал `2 failed in 201.42s`. Разница в исходной настройке нового подключения. Политика остаётся в исходном OFF_UNUSED/P0, где [контракт допускает Resume](M3_CONTRACT.md#L6385). OWNER API принял Resume и TAKEOVER. Тот же v9 использовал синтетическую сессию `SYNTHETIC_SERVICE_INTENTS_V1`. Уточнения остались видны мастеру. Модель, Vision, магазин и отправка не вызывались. Единственный вызов embeddings относился к публикации знаний. SQL-наблюдения только на чтение, часы обычные. На CONTROLLED с v3 C0 отдельно увидел зависшую аренду при OFF_UNUSED и штатное завершение при ON.
+
+**Первый неверный переход.** При смене поколения отказ [постановки ИИ](../../backend/src/asm/messaging/worker.py#L213) верен. Для ON [проверка M3](../../migrations/versions/0013_native_context.py#L1918) возвращает устаревание при `turn_execute`. Для OFF_UNUSED она возвращает `CURRENT` на этом шаге. [Повторная проверка R2](../../backend/src/asm/messaging/database.py#L1124) видит `SNAPSHOT`, откатывает транзакцию и снова выбрасывает `AI_STALE`. [Сравнение поколений](../../migrations/versions/0008_conversation_turns.py#L946) в этом режиме выполняется при `turn_consumer_finalize`. К нему воркер не доходит.
+
+**Проверка механизма на отдельном диалоге.** После реального отказа в варианте `claimed` C0 проверил штатную последовательность M3 с исходным захватом. Вызов `process_turn(held)` дал `TurnSnapshotV2` поколения 2. Затем `finish_turn(held, consume(snapshot))` вернул `ConsumerReceipt / STALE`. Для задания `01a2c774-212f-7621-9914-b3f50f98848a` подтверждены одна попытка, освобождение аренды, 0 инцидентов и отсутствие повторных эффектов после дубля и нового воркера. Это диагностический контроль перехода. Безопасность обработки актуального хода, потери ответа и других отказов требует регрессий в R3. Старый [STOP во время AI_GENERATE](#m11-3a-failed) относится к другой стадии и остаётся отдельным наблюдением для C8.
+
+<a id="m11-3a-r2"></a>
+
+## История · M11.3A-R2 · C3 · C0-M11.3A-02
+
+**Что должен получить мастер.** Когда мастер забирает диалог до постановки задания ИИ, уже принятое сообщение остаётся в истории. Воркер завершает устаревшую работу один раз. В кабинете оператора нет аварии из-за перехвата. [На кандидате R1](#m11-3a-r1-reviewed) планировщик исчерпывает пять попыток и показывает оператору ложный сбой. Это штатное действие мастера, поэтому до пилота исправление обязательно.
+
+**Старт и границы.** C3 продолжает [Draft PR #106](https://github.com/Elefesys/ai-service-manager/pull/106) в ветке `c3/m11-3a-r1-human-turn-routing` репозитория `Elefesys/ai-service-manager`. Начни с [head `0e3f9401ca1bc3b95716a4f38c1471ec525fe8cc`](https://github.com/Elefesys/ai-service-manager/commit/0e3f9401ca1bc3b95716a4f38c1471ec525fe8cc), дерево `e101f66da93409096abb5cb3f2e84e482f6e796e`. База `main` — `0dbb5d2f08bda936bede87c2fd25dadbc39fae95`. PostgreSQL 18.6, схема `0063`, Python 3.13, только synthetic TEST. Новая миграция не выделена. Прочитай [AGENTS.md](../../AGENTS.md), [§5.12.1](../architecture/01_ARCHITECTURE_SPEC.md#L764), [ADR-026](../architecture/02_ARCHITECTURE_DECISIONS.md#L196), [ADR-180](../architecture/02_ARCHITECTURE_DECISIONS.md#L1176), [ADR-267](../architecture/02_ARCHITECTURE_DECISIONS.md#L1655) и [контракт M3](M3_CONTRACT.md#L1148). Принятые решения сохраняются.
+
+### Воспроизведение до изменения
+
+Подготовь отдельную `asm_test` по [инструкции G1](M11_3A_G1_ACCEPTANCE.md#команды-и-стенд). Ветка `c0/m11-3a-r2-stale-before-enqueue` содержит это поручение, [реестр](../TASK_REGISTER.md#m11-current) и [тест C0](../../tests/m11_3a_stale_before_enqueue.py) поверх head R1. Оставь её отдельно от истории #106. Не вливай и не переноси коммит C0 в PR. Из корня checkout #106 в Bash извлеки только тест в свободный путь рядом с checkout. Сверь исходник по Git blob `e0824b628a1343e5fd6acb97ecab99ccb92616ea`.
+
+```bash
+git fetch origin c0/m11-3a-r2-stale-before-enqueue
+git show FETCH_HEAD:tests/m11_3a_stale_before_enqueue.py > ../m11_3a_stale_before_enqueue.py
+git hash-object ../m11_3a_stale_before_enqueue.py
+PYTHONPATH="$PWD/tests" python -m pytest -c pyproject.toml -qs ../m11_3a_stale_before_enqueue.py --tb=short
+```
+
+Параметр `claimed` показывает первое расхождение сразу после исполнения уже захваченного задания. Параметр `ready` запускает штатные циклы worker и scheduler и ждёт завершения исходного задания без сдвига часов. На R1 потребуется около трёх минут на аренды и повторы. Оба варианта используют webhook, OWNER API, штатный v9 с имитаторами и чтение через Ops API. На R1 ожидаются два падения на проверке завершения задания. Если результат другой, верни фактическое первое расхождение.
+
+### Решение C0
+
+1. Ограничь исправление `PROCESS_TURN / TEST_CONSUME`, потерявшим актуальность **до** постановки задания ИИ. Сохрани прямой [отказ допуска](../../tests/test_m11_accepted_quote_turn_postgres.py#L184). Перехват не меняет входную принадлежность Turn. Не переписывай захваченные задания при TAKEOVER и не запускай прошлую работу при Resume.
+2. Для определённого отказа `AI_STALE` используй повторную проверку того же задания и токена в PostgreSQL. У [M3](../../backend/src/asm/messaging/database.py#L1098) уже есть [проверка актуальности](../../migrations/versions/0013_native_context.py#L1918) и [терминальный переход с освобождением аренды](../../migrations/versions/0013_native_context.py#L2027). В G1 при потере поколения ожидается `SUCCEEDED / STALE`. При замене ревизии сохрани установленный исход `SUPERSEDED`. Признавай только результат, подтверждённый БД. Сама ошибка `AI_STALE` не доказывает смену поколения.
+3. Нельзя считать успехом произвольный `P2001`, `NOT_ALLOWED`, просроченный или чужой захват, потерю ответа о постановке либо иной отказ. Не потребляй актуальный ход ИИ запасным обработчиком. Сохрани проверку прав, поведение `OFF_UNUSED` и пути R1 для HUMAN. Не меняй `AI_GENERATE`, `GUARDED_TEXT`, `ESCALATE_OWNER`, отправку, повторы планировщика и фильтры Ops. Если нельзя доказать безопасный исход в этих границах, верни C0 конкретный недостающий контракт до расширения состава изменений.
+
+### Разрешённые файлы и готовность
+
+- Поверх `0e3f9401ca1bc3b95716a4f38c1471ec525fe8cc` разрешаю только `backend/src/asm/messaging/worker.py`, при необходимости `backend/src/asm/messaging/database.py`, `tests/test_m11_human_turn_routing.py` и `tests/test_m11_human_turn_routing_postgres.py`. Оставь в этих тестах короткую постоянную регрессию. Схема, миграции, API, архитектура, frontend, CI, лимиты, [шесть файлов старта и допуск #106](../../scripts/m4_runtime_db.py#L3217) неизменны. Допуск проверяет [отсутствие изменений в исходных материалах](../../scripts/m4_runtime_db.py#L5695).
+- Покажи до и после для обоих порядков. Требуются 2/2 C0 на исправлении. Сверь ID сообщения, Turn и задания. С первой попытки `SUCCEEDED / STALE`, время завершения заполнено, ошибка, токен, воркер и аренда очищены. Новых `AI_GENERATE`, вызовов модели, Vision, embeddings, записей по работе, Outbox, отправок, ошибок цикла и инцидентов Ops от этого хода — 0. Повтор webhook и новый воркер ничего не меняют. При новом Resume старый Turn не оживает, свежий ввод даёт один обычный ход ИИ.
+- Сохрани 2/2 исходных [воспроизведений C8](../../tests/m11_3a_g1.py), проверь затронутые регрессии R1, [допуск согласия](../../tests/test_m11_accepted_quote_turn_postgres.py) и отказ при потере полномочий. Для нового дерева до push сверь допуск `pull_request` #106 и `push/main` с двумя родителями. Верни head, дерево, команды, результаты и фактический GitHub Actions 12/12, включая `m4-runtime-db`.
+- Оставь PR в Draft. Реальные интеграции, данные и платные операции исключены. Полный G1 проверит C8 по отдельному поручению C0 на новом кандидате до слияния. G2 не начинать.
+
+<a id="m11-3a-r1-reviewed"></a>
+
+## M11.3A-R1 · проверка C0 на 0063 · G1 остаётся FAIL / BLOCKED · 30.12.2026
+
+**Исходный разрыв локализован и исправлен в кандидате.** По [отчёту C3](https://github.com/Elefesys/ai-service-manager/pull/106) минимальный сценарий и перехват перед командой проходят на `0063`, адресные проверки 16/16. C0 сверил 83 пути PR, из них шесть неизменных файлов [поручения R1](https://github.com/Elefesys/ai-service-manager/commit/28ce2d27334b12c61a269af9e82597e74d0ef75e) и 77 путей реализации. [Head](https://github.com/Elefesys/ai-service-manager/commit/0e3f9401ca1bc3b95716a4f38c1471ec525fe8cc), проверочное слияние `064161c6681dec73afab48321aca86f93af4d409` и локально собранный исходный код имеют одно дерево `e101f66da93409096abb5cb3f2e84e482f6e796e`. [CI PR](https://github.com/Elefesys/ai-service-manager/actions/runs/52483230136) прошёл 12/12, включая 160/160 в [m4-runtime-db](https://github.com/Elefesys/ai-service-manager/actions/runs/52483230136/artifacts/18129441631). В [Foundation](https://github.com/Elefesys/ai-service-manager/actions/runs/52483230136/artifacts/18142709298) прошли 5 984 теста и 161 подтест, 1 701 интеграционный тест PostgreSQL и 662 теста frontend. Первая ошибка Foundation относилась к выбору исторического профиля `0062` в тесте подмены. Последний коммит направил эту проверку на `0063`. Ограничения сохранены.
+
+C0 проверил чистую установку `0063` и обновление с ожидающим HUMAN-заданием на PostgreSQL 18.6. Отдельно взял задание `01a2c643-360c-7562-9260-c958592f948e` в HUMAN/g3, выполнил Resume и передал его тому же воркеру в AI/g4. Итог `SUCCEEDED / STALE` за одну попытку без аренды и без вызовов постановки ИИ, модели и отправки. Повтор входа и новый воркер сохранили результат. Независимая приёмка исправления и остальной части G1 впереди.
+
+**C0-M11.3A-02 · дефект продукта.** В [отдельном сценарии C0](../../tests/m11_3a_stale_before_enqueue.py) клиент отправил текст в AI/g2. Группировка завершилась. До постановки `AI_GENERATE` мастер выполнил TAKEOVER с переходом в HUMAN/g3. Сохранение сообщения и отказ допуска ИИ корректны. Ошибка возникает при завершении уже ненужного `TEST_CONSUME`.
+
+| Положение задания при TAKEOVER | Наблюдение C0 на точном дереве R1 |
+|---|---|
+| Воркер уже получил задание | Сообщение `01a2c64b-1e30-7518-b3c5-492b53aa9612`, Turn `01a2c64b-1e35-7d69-873e-13ab0b4d40e8`, задание `01a2c64b-2631-7d61-bec2-d4fa5a21053f`. После выполнения `AI_STALE` вышел из `Worker.execute`. Попытка 1, `RUNNING`, аренда осталась активной. |
+| Задание было готово и ещё не захвачено | Сообщение `01a2c64b-55f9-7477-982b-8babd0ff989c`, Turn `01a2c64b-5601-73df-a632-acd7c20b4375`, задание `01a2c64b-5dc0-7dd7-b2c3-f8023c31077b`. Пять отказов `P2001 / AI_STALE`. При истечении аренды первые четыре раза планировщик вернул работу с `DEPENDENCY_TIMEOUT`, на пятом завершил `DEAD / FAILED / RETRY_EXHAUSTED`. В Ops признак сбоя появился у того же пространства, счётчик инцидентов 0 → 1, ID совпал с заданием. |
+
+В обоих случаях уточнение осталось доступным в HUMAN/g3. Вызовов модели, Vision, магазина, новых заявок, Outbox и отправок 0. Счётчик embeddings остался 1 → 1 после публикации знаний. На неизменённом кандидате C0 получил `2 failed in 195.22s`. Оба варианта остановились на [проверке исхода задания](../../tests/m11_3a_stale_before_enqueue.py#L182). Длительный вариант воспроизведён на обычных часах без записи тестом в очередь. Дополнительный диагностический прогон с ускорением часов приложений и PostgreSQL дал те же пять отказов и один инцидент для `01a2c649-91fa-7715-9b61-d83dc8bc93c8`.
+
+**Контроль механизма M3.** В отдельной диагностической копии варианта `claimed` после фактического исключения `AI_STALE` C0 один раз вызвал `await worker.database.process_turn(held)` с тем же захватом вместо сохранения кода в `escaped`. Для задания `01a2c64e-8b36-7bdb-93ff-79b62afe086f` сервер вернул `TurnAdmissionProgress / STALE`. В БД `SUCCEEDED / STALE` за одну попытку, токен, воркер и аренда очищены. После повтора webhook и нового воркера состояние не изменилось, Ops показал 0 инцидентов. Это сравнение доказывает наличие нужного перехода на `0063` при включённом Native Context. Штатный воркер R1 самостоятельно этот вызов не сделал. Применимость при других причинах `AI_STALE` из этого опыта не следует.
+
+**Причина и граница решения.** [Проверка поколения](../../migrations/versions/0009_conversation_control.py#L489) штатно отклоняет старый [допуск ИИ](../../migrations/versions/0014_ai_runtime.py#L210). После отката транзакции постановки [воркер](../../backend/src/asm/messaging/worker.py#L204) не завершает ранее захваченную работу. [Общий цикл](../../backend/src/asm/messaging/worker.py#L638) сообщает `iteration_unavailable`. Планировщик видит истёкшую аренду, [Ops](../../migrations/versions/0053_platform_ops_health.py#L129) показывает исчерпание попыток. [Контракт M3](M3_CONTRACT.md#L1148) уже предусматривает штатное завершение устаревшего хода. Отдельный случай [потери полномочий во время выполняющегося AI_GENERATE](../../tests/test_m4_delivery_postgres.py#L1027) остаётся в границах проверки C8. Результат STOP в R2 не пересматривается.
+
 <a id="m11-3a-r1"></a>
 
-## Единственное активное поручение · M11.3A-R1 · C3 · C8-M11.3A-01
+## История · M11.3A-R1 · C3 · C8-M11.3A-01
 
 **Результат для пилота.** Мастер забрал разговор, клиент прислал уточнение. При работающем ИИ сообщение видно в переписке, его обработка штатно завершена без зависшей аренды, обращения к модели и автоматического ответа. После явного Resume обрабатывается только свежий ввод клиента. Ошибка возникает на обычном тексте и блокирует [G1](#m11-3a-g1). Откладывать её до M12 нельзя.
 
