@@ -18,7 +18,7 @@ from sqlalchemy import event as sql_event
 from sqlalchemy.exc import SQLAlchemyError
 from test_m2_1_postgres import query
 from test_m2_1_schema_postgres import _migrate
-from test_m3_1_native_context_postgres import claim_job, incoming, read, scalar
+from test_m3_1_native_context_postgres import claim_job, incoming, policy, read, scalar
 from test_m3_1_turns_postgres import seal
 from test_m4_delivery_postgres import application, source_turn
 from test_m4_runtime_postgres import owner
@@ -473,3 +473,98 @@ async def test_stale_snapshot_and_finalization_fail_closed(search_pg, monkeypatc
     with pytest.raises(MessagingError, match="^STALE_CLAIM$"):
         await h.kernel.replay_turn(claim.job_id, claim.claim_token)
     assert await query(h, statement, j=claim.job_id) == [prepared]
+
+
+@pytest.mark.parametrize(
+    "finalization", ["accepted", "job_id", "turn_id", "turn_revision", "not_allowed", "lost_ack"]
+)
+async def test_first_enable_between_stale_turn_transactions(search_pg, monkeypatch, finalization):
+    h = search_pg
+    cid, claim, _ = await source_turn(h)
+    assert (await read(h, cid))["policy"] == "OFF_UNUSED"
+    await owner(h, cid, "TAKEOVER")
+    turn = {"id": claim.turn_id}
+    before = await turn_jobs(h, turn)
+    input_sql = "SELECT turn_input FROM platform.messaging_jobs WHERE id=:j"
+    saved = None
+    replies = []
+    damage = {
+        "job_id": {"job_id": str(uuid4())},
+        "turn_id": {"turn_id": str(uuid4())},
+        "turn_revision": {"turn_revision": claim.turn_revision + 1},
+        "not_allowed": {"code": "NOT_ALLOWED"},
+    }.get(finalization, {})
+    lost_ack = SQLAlchemyError("lost acknowledgement after M3 COMMIT")
+    execute = messaging_db.call
+
+    async def enable_between_transactions(stage):
+        nonlocal saved
+        if stage == "turn_after_commit":
+            assert not worker_active() and saved is None
+            saved = await scalar(h, input_sql, j=claim.job_id)
+            assert isinstance(saved, dict)
+            assert saved["schema_version"] == 2 and saved["control_generation"] == 2
+            assert "stale_ai_generation" not in saved
+            result = (await policy(h, claim.connection_id, "ENABLE"))["result"]
+            assert (result["change"], result["previous_policy"], result["accepted_policy"]) == (
+                "ENABLED",
+                "OFF_UNUSED",
+                "ON",
+            )
+        elif stage == "turn_finalize_after_commit" and finalization == "lost_ack":
+            raise lost_ack
+
+    async def observe_finalize(connection, sql, params):
+        raw = await execute(connection, sql, params)
+        if "SELECT platform.turn_consumer_finalize(" in sql:
+            assert (params["job"], params["token"]) == (claim.job_id, claim.claim_token)
+            replies.append(raw)
+            if damage:
+                return raw | damage
+        return raw
+
+    worker, model = application(h)
+    replay = AsyncMock(wraps=h.kernel.replay_turn)
+    with monkeypatch.context() as boundary, observe_enqueues(h) as enqueues:
+        boundary.setattr(h.kernel, "_barrier", enable_between_transactions)
+        boundary.setattr(messaging_db, "call", observe_finalize)
+        boundary.setattr(h.kernel, "replay_turn", replay)
+        if damage:
+            with pytest.raises(MessagingError, match="^INVALID_INPUT$"):
+                await worker.execute(claim)
+        elif finalization == "lost_ack":
+            with pytest.raises(SQLAlchemyError) as escaped:
+                await worker.execute(claim)
+            assert escaped.value is lost_ack
+            replay.assert_awaited_once_with(claim.job_id, claim.claim_token)
+        else:
+            await worker.execute(claim)
+
+    assert replies == [
+        {
+            "code": "STALE",
+            "job_id": str(claim.job_id),
+            "turn_id": str(claim.turn_id),
+            "turn_revision": claim.turn_revision,
+        },
+    ]
+    assert saved is not None and await scalar(h, input_sql, j=claim.job_id) == saved
+    assert (
+        await scalar(
+            h,
+            "SELECT count(*) FROM platform.turn_consumer_receipts WHERE job_id=:j",
+            j=claim.job_id,
+        )
+        == 0
+    )
+    assert enqueues == [claim.job_id] and not model.requests and h.adapter.calls == 0
+    after = await turn_jobs(h, turn)
+    if damage:
+        assert after == before
+    else:
+        assert_turn_completed(
+            [job for job in after if job["step"] in ("GROUP", "TEST_CONSUME")], "STALE"
+        )
+        assert [j for j in after if j["id"] != claim.job_id] == [
+            j for j in before if j["id"] != claim.job_id
+        ]

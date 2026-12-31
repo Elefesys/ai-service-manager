@@ -1256,8 +1256,8 @@ class MessagingDatabase:
                 if isinstance(receipt, ConsumerReceipt):
                     _check_stale_receipt(receipt, stale_snapshot, result)
                 elif not (
-                    isinstance(receipt, TurnProgress)
-                    and receipt.code == "SUPERSEDED"
+                    isinstance(receipt, (TurnProgress, TurnAdmissionProgress))
+                    and receipt.code in ("SUPERSEDED", "STALE")
                     and (receipt.job_id, receipt.turn_id, receipt.turn_revision)
                     == (stale_snapshot.job_id, stale_snapshot.turn_id, stale_snapshot.turn_revision)
                 ):
