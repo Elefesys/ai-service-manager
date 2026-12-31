@@ -24,6 +24,7 @@ import tempfile
 import time
 import traceback
 import xml.etree.ElementTree as ET
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -436,6 +437,7 @@ def capture_source(root, revision="0013"):
         [p.name[:4] for p in paths] == [f"{n:04d}" for n in range(1, int(revision) + 1)],
         "Unexpected migration chain",
     )
+    reuse_predecessors = revision == "0064"
     commands, modules = [], {}
     for number, path in enumerate(paths, 1):
         operations = []
@@ -501,6 +503,10 @@ def capture_source(root, revision="0013"):
             and namespace["down_revision"] == (f"{number - 1:04d}" if number > 1 else None),
             "Migration predecessor mismatch",
         )
+        if reuse_predecessors and "previous_sql" in namespace:
+            # Later migrations revisit the same immutable source definitions.
+            # A cache belongs to this expansion and its freshly loaded modules.
+            namespace["previous_sql"] = cache(namespace["previous_sql"])
         namespace["upgrade"]()
         modules[revision] = namespace
         for index, sql in enumerate(operations):
