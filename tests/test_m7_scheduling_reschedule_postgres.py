@@ -609,8 +609,8 @@ async def test_s6_upgrade_0034_preserves_appointment_hold_block_and_receipts(sch
         assert block.status_code == 200, block.text
         old_facts = await legacy_facts(h)
     finally:
-        await _migrate("upgrade", "0063")
-    assert (await scalar(h, "SELECT platform.human_turn_routing_schema_profile()"))["valid"]
+        await _migrate("upgrade", "0064")
+    assert (await scalar(h, "SELECT platform.stale_ai_generation_schema_profile()"))["valid"]
     assert await legacy_facts(h) == old_facts
     first = await owner_booking(auth, work)
     assert first["history"] == [] and first["booking"]["appointment_id"] == original.appointment_id

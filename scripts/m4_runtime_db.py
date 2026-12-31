@@ -3220,7 +3220,11 @@ M11_HUMAN_TURN_ROUTING_TREE = "f8a138f61134fb3ce54c5667b8a4e0b481f52ea2"
 M11_HUMAN_TURN_ROUTING_ASSIGNMENT = "28ce2d27334b12c61a269af9e82597e74d0ef75e"
 M11_HUMAN_TURN_ROUTING_ASSIGNMENT_TREE = "9423d4bfafce3f1e065265c7c7526d2ac4bd01a0"
 M11_HUMAN_TURN_ROUTING_BRANCH = "c3/m11-3a-r1-human-turn-routing"
-M11_HUMAN_TURN_ROUTING_MIGRATION = "migrations/versions/0063_human_turn_routing.py"
+M11_HUMAN_TURN_ROUTING_R2 = "ae22aca03e011daa36703bcaa645131ea82c5240"
+M11_HUMAN_TURN_ROUTING_R2_TREE = "005a9eb382dce746027e8a97f97c859b6676d091"
+M11_HUMAN_TURN_ROUTING_R2_MIGRATION = "migrations/versions/0063_human_turn_routing.py"
+M11_HUMAN_TURN_ROUTING_R2_MIGRATION_BLOB = "c9fed3407e14f1f6c8dedb428c9d9b069909eff7"
+M11_HUMAN_TURN_ROUTING_MIGRATION = "migrations/versions/0064_stale_ai_generation.py"
 M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES = ("tests/m11_a1.py", "tests/m11_1b_fixtures.py")
 M11_HUMAN_TURN_ROUTING_DOCS = {
     "docs/TASK_REGISTER.md",
@@ -3236,7 +3240,8 @@ M11_HUMAN_TURN_ROUTING_PATHS = {
     "backend/src/asm/messaging/results.py",
     "backend/src/asm/messaging/worker.py",
     "backend/src/asm/telegram/provisioning.py",
-    "migrations/versions/0063_human_turn_routing.py",
+    M11_HUMAN_TURN_ROUTING_R2_MIGRATION,
+    M11_HUMAN_TURN_ROUTING_MIGRATION,
     "scripts/m2_4_browser_fixture.py",
     "scripts/m4_runtime_db.py",
     "scripts/native_context_db_catalog.py",
@@ -3308,6 +3313,23 @@ M11_HUMAN_TURN_ROUTING_PATHS = {
     "tests/test_telegram_egress.py",
     "tests/test_telegram_egress_postgres.py",
     "tests/test_tenancy_postgres.py",
+}
+
+
+M11_HUMAN_TURN_ROUTING_R3_PATHS = {
+    M11_HUMAN_TURN_ROUTING_MIGRATION,
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/messaging/database.py",
+    "backend/src/asm/messaging/worker.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/test_m11_human_turn_routing.py",
+    "tests/test_m11_human_turn_routing_postgres.py",
+    "tests/test_m4_runtime_db_runner.py",
 }
 
 
@@ -3420,6 +3442,7 @@ class SchedulingSource(NamedTuple):
             "0061": M11_PAID_CONFIRMATION_CONTEXT_PR,
             "0062": M11_CANCELLED_APPOINTMENT_REMINDER_PR,
             "0063": M11_HUMAN_TURN_ROUTING_PR,
+            "0064": M11_HUMAN_TURN_ROUTING_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5578,6 +5601,74 @@ def m6_assessment_candidate(event):
     )
 
 
+def require_m11_human_turn_routing_r3(assignment, candidate):
+    r2 = M11_HUMAN_TURN_ROUTING_R2
+    require(
+        capture(["git", "rev-parse", r2 + "^{tree}"]) == M11_HUMAN_TURN_ROUTING_R2_TREE
+        and capture(["git", "merge-base", r2, candidate]) == r2,
+        "M11_HUMAN_TURN_ROUTING_R2_IDENTITY",
+    )
+    r2_migration = M11_HUMAN_TURN_ROUTING_R2_MIGRATION
+    require(
+        capture(["git", "ls-tree", candidate, "--", r2_migration])
+        == f"100644 blob {M11_HUMAN_TURN_ROUTING_R2_MIGRATION_BLOB}\t{r2_migration}",
+        "M11_HUMAN_TURN_ROUTING_R2_MIGRATION",
+    )
+    schema_tests = {
+        path.removeprefix(r2 + ":")
+        for path in capture(
+            ["git", "grep", "-l", "-w", "0063", r2, "--", "tests/*.py"]
+        ).splitlines()
+    }
+    after_r2 = {
+        path: status
+        for status, path in (
+            line.split("\t", 1)
+            for line in capture(
+                ["git", "diff", "--no-renames", "--name-status", r2, candidate]
+            ).splitlines()
+        )
+    }
+    migration = M11_HUMAN_TURN_ROUTING_MIGRATION
+    require(
+        after_r2.get(migration) == "A"
+        and after_r2.keys() <= M11_HUMAN_TURN_ROUTING_R3_PATHS | schema_tests
+        and all(status == "M" for path, status in after_r2.items() if path != migration),
+        "M11_HUMAN_TURN_ROUTING_R3_WRITE_SET",
+    )
+    pin_0062, pin_0063, pin_0064 = (
+        M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", version)
+        for version in (b"0062", b"0063", b"0064")
+    )
+    for path in M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES:
+        revisions = (assignment, r2, candidate)
+        original, before, after = (
+            subprocess.check_output(["git", "cat-file", "blob", f"{ref}:{path}"], timeout=30)
+            for ref in revisions
+        )
+        require(
+            original.count(pin_0062) == before.count(pin_0063) == 1
+            and before == original.replace(pin_0062, pin_0063, 1)
+            and after == before.replace(pin_0063, pin_0064, 1)
+            and all(
+                capture(["git", "ls-tree", ref, "--", path]).startswith("100644 blob ")
+                for ref in revisions
+            ),
+            "M11_HUMAN_TURN_ROUTING_FIXTURE_SCHEMA_PIN",
+        )
+    for path, revision, predecessor in (
+        (r2_migration, "0063", "0062"),
+        (migration, "0064", "0063"),
+    ):
+        schema = capture(["git", "show", f"{candidate}:{path}"]).splitlines()
+        pins = [line for line in schema if re.match(r"(?:down_)?revision\s*=", line)]
+        require(
+            pins == [f'revision = "{revision}"', f'down_revision = "{predecessor}"']
+            and capture(["git", "ls-tree", candidate, "--", path]).startswith("100644 blob "),
+            "M11_HUMAN_TURN_ROUTING_MIGRATION",
+        )
+
+
 def admit_m6_slice_source(
     event,
     evidence,
@@ -5756,28 +5847,7 @@ def admit_m6_slice_source(
             "M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION",
         )
     if prefix == "m11_human_turn_routing":
-        pin = M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0062")
-        for path in M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES:
-            revisions = (assignment_sha, candidate["sha"])
-            before, after = (
-                subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
-                for rev in revisions
-            )
-            require(
-                before.count(pin) == 1
-                and after == before.replace(pin, pin.replace(b"0062", b"0063"), 1)
-                and all(
-                    capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
-                    for rev in revisions
-                ),
-                "M11_HUMAN_TURN_ROUTING_FIXTURE_SCHEMA_PIN",
-            )
-        schema = capture(["git", "show", f"{candidate['sha']}:{migration}"]).splitlines()
-        pins = [line for line in schema if re.match(r"(?:down_)?revision\s*=", line)]
-        require(
-            pins == ['revision = "0063"', 'down_revision = "0062"'],
-            "M11_HUMAN_TURN_ROUTING_MIGRATION",
-        )
+        require_m11_human_turn_routing_r3(assignment_sha, candidate["sha"])
     if prefix == "m11_cover_up_handoff":
         if implementation & M11_COVER_UP_HANDOFF_UI:
             # The owner UI follows the reviewed R4 product. Keep its non-UI changes intact.
@@ -6324,7 +6394,7 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_HUMAN_TURN_ROUTING_DOCS,
             M11_HUMAN_TURN_ROUTING_MIGRATION,
             M11_HUMAN_TURN_ROUTING_PATHS,
-            "0063",
+            "0064",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -7264,7 +7334,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.human_turn_routing_schema_profile()"
+        "platform.stale_ai_generation_schema_profile()"
+        if revision == "0064"
+        else "platform.human_turn_routing_schema_profile()"
         if revision == "0063"
         else "platform.cancelled_appointment_reminder_schema_profile()"
         if revision == "0062"
@@ -7366,6 +7438,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0063":
+        profile_pin = "598d3543603466074b404fe702adb487957feb17abc66973eafc18c479c9bbb2"
+        body_pin = "0d76c7bfb70c96911099e6a02a16521130f8fdf41b4a6304045290bb284aee25"
     if revision == "0062":
         profile_pin = "f19e441826c524c7b647ea8ecb6d9baa989152d7a5a5dd5daa05b32954ff1b4a"
         body_pin = "dfd107c4332f5420e26610bd049a5724c493a8ea12e84e1cde95673770af00b9"
@@ -7574,6 +7649,7 @@ def stock_catalog():
                 "0061",
                 "0062",
                 "0063",
+                "0064",
             },
             "CATALOG_REVISION",
         )
@@ -7629,6 +7705,7 @@ def stock_catalog():
             "0061",
             "0062",
             "0063",
+            "0064",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -7676,7 +7753,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.human_turn_routing_schema_profile()"
+            "platform.stale_ai_generation_schema_profile()"
+            if revision == "0064"
+            else "platform.human_turn_routing_schema_profile()"
             if revision == "0063"
             else "platform.cancelled_appointment_reminder_schema_profile()"
             if revision == "0062"

@@ -1,9 +1,12 @@
 """Exercise the closed claim route with PostgreSQL and an enabled synthetic worker."""
 
 from contextlib import contextmanager
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from asm.messaging import database as messaging_db
+from asm.messaging.database import worker_active
 from asm.messaging.errors import MessagingError
 from asm.messaging.results import HumanTurnJobClaim, TurnJobClaim
 from generic_pg_schema import assert_current_schema, assert_schema
@@ -12,6 +15,7 @@ from m8_payment_obligation_fixtures import fixed_price, terms
 from m11_3a_g1_fixtures import CLARIFICATION, event, report, snapshot
 from m11_a1_fixtures import drain
 from sqlalchemy import event as sql_event
+from sqlalchemy.exc import SQLAlchemyError
 from test_m2_1_postgres import query
 from test_m2_1_schema_postgres import _migrate
 from test_m3_1_native_context_postgres import claim_job, incoming, read, scalar
@@ -244,8 +248,12 @@ async def test_pending_human_turn_survives_populated_0062_upgrade(search_pg):
         original = await snapshot(h, cid)
         async with h.migrator.connect() as c:
             await assert_schema(c, "0062", "cancelled_appointment_reminder_schema_profile")
-    finally:
         await _migrate("upgrade", "0063")
+        async with h.migrator.connect() as c:
+            await assert_schema(c, "0063", "human_turn_routing_schema_profile")
+        assert await snapshot(h, cid) == original and await turn_jobs(h, turn) == jobs
+    finally:
+        await _migrate("upgrade", "0064")
     await h.runtime.check()
     async with h.migrator.connect() as c:
         assert await assert_current_schema(c) == schema
@@ -337,3 +345,131 @@ async def test_stale_recheck_rolls_back_current_turn_and_preserves_superseded(se
     )
     assert [job for job in jobs if job["id"] != claim.job_id] == siblings
     assert not model.requests and h.adapter.calls == 0
+
+
+async def test_off_unused_stale_after_second_resume_replays_lost_ack(search_pg, monkeypatch):
+    h = search_pg
+    cid, claim, _ = await source_turn(h)
+    await owner(h, cid, "TAKEOVER")
+    await owner(h, cid, "RESUME")
+    current = await read(h, cid)
+    assert (current["policy"], current["control_mode"], current["control_generation"]) == (
+        "OFF_UNUSED",
+        "AI",
+        "4",
+    )
+    turn = {"id": claim.turn_id}
+    siblings = [job for job in await turn_jobs(h, turn) if job["id"] != claim.job_id]
+    worker, model = application(h)
+    stages = []
+
+    async def lose_ack(stage):
+        stages.append(stage)
+        if stage == "turn_finalize_after_commit":
+            assert not worker_active()
+            raise SQLAlchemyError("lost acknowledgement after M3 COMMIT")
+
+    replay = AsyncMock(wraps=h.kernel.replay_turn)
+    with monkeypatch.context() as lose:
+        lose.setattr(h.kernel, "_barrier", lose_ack)
+        lose.setattr(h.kernel, "replay_turn", replay)
+        with observe_enqueues(h) as enqueues:
+            await worker.execute(claim)
+    assert enqueues == [claim.job_id] and not model.requests and h.adapter.calls == 0
+    assert stages.count("turn_finalize_before_commit") == 1
+    assert stages.count("turn_finalize_after_commit") == 1
+    replay.assert_awaited_once_with(claim.job_id, claim.claim_token)
+
+    closed = await turn_jobs(h, turn)
+    assert_turn_completed(
+        [job for job in closed if job["step"] in ("GROUP", "TEST_CONSUME")], "STALE"
+    )
+    assert [job for job in closed if job["id"] != claim.job_id] == siblings
+    restarted, restarted_model = application(h)
+    receipt = await restarted.database.replay_turn(claim.job_id, claim.claim_token)
+    assert receipt.code == "STALE" and receipt.input_control_generation == 2
+    assert (
+        await scalar(
+            h,
+            "SELECT count(*) FROM platform.turn_consumer_receipts WHERE job_id=:j",
+            j=claim.job_id,
+        )
+        == 1
+    )
+    assert await restarted.database.recover_expired() == 0
+    assert await turn_jobs(h, turn) == closed and not restarted_model.requests
+    with pytest.raises(MessagingError, match="^STALE_CLAIM$"):
+        await restarted.database.replay_turn(claim.job_id, uuid4())
+    report("r3_lost_ack", job=claim.job_id, turn=claim.turn_id, outcome=receipt.code, attempts=1)
+
+
+async def test_stale_snapshot_and_finalization_fail_closed(search_pg, monkeypatch):
+    h = search_pg
+    cid, claim, _ = await source_turn(h)
+    await owner(h, cid, "TAKEOVER")
+    statement = "SELECT status,version,turn_input FROM platform.messaging_jobs WHERE id=:j"
+    before = await query(h, statement, j=claim.job_id)
+    assert before[0]["turn_input"] is None
+    execute = messaging_db.call
+
+    async def corrupt_snapshot(connection, sql, params):
+        raw = await execute(connection, sql, params)
+        if "SELECT platform.turn_execute(" in sql:
+            assert raw["stale_ai_generation"] is True
+            return raw | damage
+        return raw
+
+    with monkeypatch.context() as corrupt:
+        corrupt.setattr(messaging_db, "call", corrupt_snapshot)
+        for damage in (
+            {"stale_ai_generation": False},
+            {"stale_ai_generation": 1},
+            {"stale_ai_generation": "true"},
+            {"stale_ai_generation": None},
+            {"schema_version": "2"},
+            {"job_id": str(uuid4())},
+            {"workspace_id": str(uuid4())},
+            {"connection_id": str(uuid4())},
+            {"turn_id": str(uuid4())},
+            {"turn_revision": claim.turn_revision + 1},
+            {"snapshot_digest": "0" * 64},
+        ):
+            with pytest.raises(MessagingError, match="^INVALID_INPUT$"):
+                await h.kernel.finish_stale_turn(claim)
+            assert await query(h, statement, j=claim.job_id) == before
+
+    async def unexpected_observed(connection, sql, params):
+        raw = await execute(connection, sql, params)
+        if "SELECT platform.turn_consumer_finalize(" in sql:
+            assert raw["code"] == "STALE"
+            return raw | {"code": "OBSERVED"}
+        return raw
+
+    with monkeypatch.context() as corrupt:
+        corrupt.setattr(messaging_db, "call", unexpected_observed)
+        with pytest.raises(MessagingError, match="^INVALID_INPUT$"):
+            await h.kernel.finish_stale_turn(claim)
+    [prepared] = await query(h, statement, j=claim.job_id)
+    assert prepared["status"] == "RUNNING" and prepared["turn_input"]["schema_version"] == 2
+    assert "stale_ai_generation" not in prepared["turn_input"]
+
+    foreign = uuid4()
+    with pytest.raises(MessagingError, match="^STALE_CLAIM$"):
+        await h.kernel.finish_stale_turn(claim.model_copy(update={"claim_token": foreign}))
+
+    async def expire_before_finalization(stage):
+        if stage == "turn_after_commit":
+            assert not worker_active()
+            await query(
+                h,
+                "UPDATE platform.messaging_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:j RETURNING id",
+                j=claim.job_id,
+            )
+
+    with monkeypatch.context() as expire:
+        expire.setattr(h.kernel, "_barrier", expire_before_finalization)
+        with pytest.raises(MessagingError, match="^STALE_CLAIM$"):
+            await h.kernel.finish_stale_turn(claim)
+    with pytest.raises(MessagingError, match="^STALE_CLAIM$"):
+        await h.kernel.replay_turn(claim.job_id, claim.claim_token)
+    assert await query(h, statement, j=claim.job_id) == [prepared]

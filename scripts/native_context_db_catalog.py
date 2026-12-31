@@ -195,6 +195,7 @@ TELEGRAM_COVER_UP_HANDOFF_FUNCTION_COUNT = 611
 PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT = 612
 CANCELLED_APPOINTMENT_REMINDER_FUNCTION_COUNT = 613
 HUMAN_TURN_ROUTING_FUNCTION_COUNT = 614
+STALE_AI_GENERATION_FUNCTION_COUNT = 615
 CLIENT_WITHDRAWAL_COLUMN_COUNT = 1783
 CLIENT_WITHDRAWAL_NONFUNCTION_SHA256 = (
     "a7d5a42f6e1eac8ce21e64dfd585180997e615a2b4f691e734d7ff788e4fb20b"
@@ -426,6 +427,7 @@ def capture_source(root, revision="0013"):
             "0061",
             "0062",
             "0063",
+            "0064",
         },
         "Unsupported catalog revision",
     )
@@ -730,6 +732,7 @@ def source_catalog(root, revision="0013"):
             "0061": PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT,
             "0062": CANCELLED_APPOINTMENT_REMINDER_FUNCTION_COUNT,
             "0063": HUMAN_TURN_ROUTING_FUNCTION_COUNT,
+            "0064": STALE_AI_GENERATION_FUNCTION_COUNT,
         }[revision]
         and (revision != "0013" or (len(additions) == 35 and len(replacements) == 18)),
         "Unexpected effective source inventory",
@@ -817,6 +820,7 @@ def source_catalog(root, revision="0013"):
             "0061": 125 + len(OPS_RECOVERY_TABLES),
             "0062": 125 + len(OPS_RECOVERY_TABLES),
             "0063": 125 + len(OPS_RECOVERY_TABLES),
+            "0064": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and set(columns) - set(modules["0013"]["NATIVE_COLUMNS"])
         == (
@@ -1132,11 +1136,14 @@ def compare_embedded_profile(expected):
             "0061",
             "0062",
             "0063",
+            "0064",
         },
         "EMBEDDED_REVISION",
     )
     profile = (
-        "platform.human_turn_routing_schema_profile()"
+        "platform.stale_ai_generation_schema_profile()"
+        if revision == "0064"
+        else "platform.human_turn_routing_schema_profile()"
         if revision == "0063"
         else "platform.cancelled_appointment_reminder_schema_profile()"
         if revision == "0062"
@@ -1304,6 +1311,7 @@ def compare_embedded_profile(expected):
             "0061": PAID_CONFIRMATION_CONTEXT_FUNCTION_COUNT - 1,
             "0062": CANCELLED_APPOINTMENT_REMINDER_FUNCTION_COUNT - 1,
             "0063": HUMAN_TURN_ROUTING_FUNCTION_COUNT - 1,
+            "0064": STALE_AI_GENERATION_FUNCTION_COUNT - 1,
         }[revision]
         and set(names) == set(expected["functions"]) - {profile},
         "EMBEDDED_FUNCTION_SET",
@@ -1385,6 +1393,7 @@ def compare_embedded_profile(expected):
             "0061": 125 + len(OPS_RECOVERY_TABLES),
             "0062": 125 + len(OPS_RECOVERY_TABLES),
             "0063": 125 + len(OPS_RECOVERY_TABLES),
+            "0064": 125 + len(OPS_RECOVERY_TABLES),
         }[revision]
         and columns == expected["columns"],
         "EMBEDDED_COLUMN_SET",
@@ -1535,6 +1544,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
             "0061",
             "0062",
             "0063",
+            "0064",
         }
         and sha256(nonfunction_text.encode("utf-8"))
         == (
@@ -1589,6 +1599,7 @@ def compare_snapshot(expected_columns, full_text, nonfunction_text, *, revision=
                 "0061": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
                 "0062": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
                 "0063": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
+                "0064": CLIENT_WITHDRAWAL_NONFUNCTION_SHA256,
             }[revision]
         ),
         "Non-function catalog drift (types/defaults/constraints/indices/RLS/ACL/policies/triggers/sequences/extensions)",
@@ -3705,7 +3716,7 @@ class GenericJournal:
         self.failed = False
         self.locations, self.catalog = (
             foundation_locations(store.binding["source_manifest"]),
-            source_catalog(ROOT, "0063"),
+            source_catalog(ROOT, "0064"),
         )
 
     def persist_partition(self, work):
@@ -3889,7 +3900,7 @@ def foundation_check(store):
         require(
             report["source_sha"] == source["source_sha"] == store.binding["identity"]["head"]
             and source["parents"] == store.binding["identity"]["parents"]
-            and source["expected_revision"] == "0063"
+            and source["expected_revision"] == "0064"
             and set(source["images"]) == {"api", "worker", "scheduler", "fixture"}
             and list(report["lifecycles"]) == list(FOUNDATION_LIFECYCLES)
             and all(

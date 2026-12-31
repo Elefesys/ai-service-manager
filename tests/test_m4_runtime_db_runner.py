@@ -830,6 +830,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0061", "paid_confirmation_context_schema_profile"),
         ("0062", "cancelled_appointment_reminder_schema_profile"),
         ("0063", "human_turn_routing_schema_profile"),
+        ("0064", "stale_ai_generation_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -955,6 +956,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.HUMAN_TURN_ROUTING_FUNCTION_COUNT,
             catalog.HUMAN_TURN_ROUTING_FUNCTION_COUNT - 1,
         ),
+        (
+            "0064",
+            "stale_ai_generation_schema_profile",
+            catalog.STALE_AI_GENERATION_FUNCTION_COUNT,
+            catalog.STALE_AI_GENERATION_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -989,7 +996,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.human_turn_routing_schema_profile()"
+    profile_name = "platform.stale_ai_generation_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -4036,7 +4043,11 @@ SCHEDULING_PROOF_PATHS = {
         "tests/test_m7_scheduling_reschedule_postgres.py",
     },
     "human_turn_routing": carrier.M11_HUMAN_TURN_ROUTING_PATHS
-    - {carrier.M11_HUMAN_TURN_ROUTING_MIGRATION, *carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES},
+    - {
+        carrier.M11_HUMAN_TURN_ROUTING_MIGRATION,
+        carrier.M11_HUMAN_TURN_ROUTING_R2_MIGRATION,
+        *carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES,
+    },
 }
 
 
@@ -4082,6 +4093,54 @@ def slice_prefix(feature):
     }:
         return "M8_" + feature.upper()
     return ("M7_" if feature in SCHEDULING_FEATURES else "M6_") + feature.upper()
+
+
+def prepare_human_turn_routing_r3(f, monkeypatch, damage):
+    r2_migration = f.root / carrier.M11_HUMAN_TURN_ROUTING_R2_MIGRATION
+    r2_migration.write_text('revision = "0063"\ndown_revision = "0062"\n')
+    schema_test = f.root / "tests/generic_pg_schema.py"
+    schema_test.write_text('schema = "0063"\n')
+    f.git("add", ".")
+    f.git("commit", "-qm", "reviewed R2")
+    r2 = f.git("rev-parse", "HEAD")
+    tree = f.git("rev-parse", "HEAD^{tree}")
+    blob = f.git("rev-parse", f"HEAD:{carrier.M11_HUMAN_TURN_ROUTING_R2_MIGRATION}")
+    monkeypatch.setattr(carrier, "M11_HUMAN_TURN_ROUTING_R2", r2)
+    monkeypatch.setattr(
+        carrier, "M11_HUMAN_TURN_ROUTING_R2_TREE", "f" * 40 if damage == "r2_tree" else tree
+    )
+    monkeypatch.setattr(carrier, "M11_HUMAN_TURN_ROUTING_R2_MIGRATION_BLOB", blob)
+    if damage == "r2_sibling":
+        sibling = f.git(
+            "commit-tree",
+            tree,
+            "-p",
+            carrier.M11_HUMAN_TURN_ROUTING_ASSIGNMENT,
+            "-m",
+            "sibling of R2",
+        )
+        f.git("reset", "--hard", sibling)
+    if damage == "r2_migration":
+        r2_migration.write_bytes(r2_migration.read_bytes() + b"# changed applied migration\n")
+    if damage == "r3_paths":
+        (f.root / "backend/src/asm/messaging/results.py").write_text("# outside the R3 scope\n")
+    if damage == "evidence":
+        (f.root / "tests/m11_3a_g1.py").write_text("# changed G1 evidence\n")
+    if damage == "missing_path":
+        f.git("rm", "tests/test_native_context_db_runner.py")
+    for name in carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES:
+        path = f.root / name
+        path.write_bytes(path.read_bytes().replace(b"0063", b"0064"))
+    if damage == "fixture":
+        path = f.root / "tests/m11_a1.py"
+        path.write_bytes(path.read_bytes() + b"# changed G1 dependency\n")
+    schema_test.write_text('schema = "0064"\n')
+    if damage != "missing_migration":
+        predecessor = "0062" if damage == "predecessor" else "0063"
+        revision = "0065" if damage == "revision" else "0064"
+        (f.root / carrier.M11_HUMAN_TURN_ROUTING_MIGRATION).write_text(
+            f'revision = "{revision}"\ndown_revision = "{predecessor}"\n'
+        )
 
 
 def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=False, damage=None):
@@ -4341,14 +4400,9 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         for name in carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES:
             path = f.root / name
             path.write_bytes(path.read_bytes().replace(b"0062", b"0063"))
-        if damage == "fixture":
-            path = f.root / "tests/m11_a1.py"
-            path.write_bytes(path.read_bytes() + b"# changed G1 dependency\n")
-        if damage == "evidence":
-            (f.root / "tests/m11_3a_g1.py").write_text("# changed G1 evidence\n")
     if feature == "scheduling_acceptance":
         (f.root / "docs/tasks/M7_3C_ACCEPTANCE.md").write_text("Calendar acceptance\n")
-    elif migration_path is not None:
+    elif migration_path is not None and feature != "human_turn_routing":
         migration = f.root / migration_path
         migration.parent.mkdir(parents=True, exist_ok=True)
         migration.write_text(f"revision = '{revision}'\n")
@@ -4367,12 +4421,6 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         if feature == "cancelled_appointment_reminder":
             predecessor = "0060" if damage == "predecessor" else "0061"
             candidate_revision = "0063" if damage == "revision" else "0062"
-            migration.write_text(
-                f'revision = "{candidate_revision}"\ndown_revision = "{predecessor}"\n'
-            )
-        if feature == "human_turn_routing":
-            predecessor = "0061" if damage == "predecessor" else "0062"
-            candidate_revision = "0064" if damage == "revision" else "0063"
             migration.write_text(
                 f'revision = "{candidate_revision}"\ndown_revision = "{predecessor}"\n'
             )
@@ -4419,10 +4467,16 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
                     # Even a matching input digest cannot authorize another workflow edit.
                     monkeypatch.setitem(catalog.CI_INPUT_SHA256, relative, catalog.sha256(updated))
                 continue
-            if damage == "missing_path" and relative == "tests/test_native_context_db_runner.py":
+            if (
+                feature != "human_turn_routing"
+                and damage == "missing_path"
+                and relative == "tests/test_native_context_db_runner.py"
+            ):
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# permitted scheduling implementation\n")
+    if feature == "human_turn_routing" and damage != "ancestor":
+        prepare_human_turn_routing_r3(f, monkeypatch, damage)
     f.git("add", ".")
     f.git("commit", "-qm", "implement slice")
     head = f.git("rev-parse", "HEAD")
@@ -4525,7 +4579,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("cover_up_handoff", "0060"),
         ("paid_confirmation_context", "0061"),
         ("cancelled_appointment_reminder", "0062"),
-        ("human_turn_routing", "0063"),
+        ("human_turn_routing", "0064"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4559,9 +4613,12 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         expected_paths.update(carrier.M11_CANCELLED_APPOINTMENT_REMINDER_SCHEMA_FIXTURES)
     if feature == "human_turn_routing":
         expected_paths.update(carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES)
+        expected_paths.add(carrier.M11_HUMAN_TURN_ROUTING_R2_MIGRATION)
     migration_path = getattr(carrier, prefix + "_MIGRATION")
     if migration_path is not None:
         expected_paths.add(migration_path)
+    if feature == "human_turn_routing":
+        assert len(expected_paths) == 84
     assert set(source["paths"]) == expected_paths
     for key, val in {
         "SOURCE_SHA": merge,
@@ -4906,6 +4963,11 @@ def test_m11_cancelled_appointment_reminder_refuses_unassigned_source(
         ("same-repository-pr-merge", "pr_number", "M11_HUMAN_TURN_ROUTING_PR_NUMBER"),
         ("same-repository-pr-merge", "extra_file", "M11_HUMAN_TURN_ROUTING_WRITE_SET"),
         ("same-repository-pr-merge", "missing_path", "M11_HUMAN_TURN_ROUTING_WRITE_SET"),
+        ("same-repository-pr-merge", "missing_migration", "M11_HUMAN_TURN_ROUTING_WRITE_SET"),
+        ("same-repository-pr-merge", "r2_tree", "M11_HUMAN_TURN_ROUTING_R2_IDENTITY"),
+        ("main-push", "r2_sibling", "M11_HUMAN_TURN_ROUTING_R2_IDENTITY"),
+        ("same-repository-pr-merge", "r2_migration", "M11_HUMAN_TURN_ROUTING_R2_MIGRATION"),
+        ("main-push", "r3_paths", "M11_HUMAN_TURN_ROUTING_R3_WRITE_SET"),
         ("same-repository-pr-merge", "evidence", "M11_HUMAN_TURN_ROUTING_ASSIGNMENT_EVIDENCE"),
         ("same-repository-pr-merge", "fixture", "M11_HUMAN_TURN_ROUTING_FIXTURE_SCHEMA_PIN"),
         ("same-repository-pr-merge", "predecessor", "M11_HUMAN_TURN_ROUTING_MIGRATION"),
@@ -4929,7 +4991,7 @@ def test_m11_cancelled_appointment_reminder_refuses_unassigned_source(
 def test_m11_human_turn_routing_refuses_unassigned_source(
     r11_event, monkeypatch, route, damage, reason
 ):
-    prepare_slice_event(r11_event, monkeypatch, route, "human_turn_routing", "0063", damage=damage)
+    prepare_slice_event(r11_event, monkeypatch, route, "human_turn_routing", "0064", damage=damage)
     with pytest.raises(carrier.Refusal, match=f"^{reason}$"):
         r11_event["run"]()
     assert not list((r11_event["root"] / "private").iterdir())

@@ -85,7 +85,7 @@ async def test_proven_cancelled_reminder_completes_without_dispatch(scheduling_p
             wire.before_probe = change_booking
     finally:
         if when == "before_probe_on_upgrade":
-            await _migrate("upgrade", "0063")
+            await _migrate("upgrade", "0064")
     if when == "before_probe_on_upgrade":
         await h.runtime.check()
         async with h.migrator.connect() as connection:

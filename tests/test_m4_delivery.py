@@ -484,7 +484,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
     holds = catalog.source_catalog(catalog.ROOT, "0033")
     appointments = catalog.source_catalog(catalog.ROOT, "0034")
     obligation = catalog.source_catalog(catalog.ROOT, "0038")
-    current = catalog.source_catalog(catalog.ROOT, "0063")
+    current = catalog.source_catalog(catalog.ROOT, "0064")
     assert (len(request["functions"]), len(request["columns"])) == (331, 75)
     assert (len(intake["functions"]), len(intake["columns"])) == (318, 73)
     assert (len(v7_repair["functions"]), len(v7_repair["columns"])) == (321, 73)
@@ -583,7 +583,7 @@ def test_current_and_historical_catalogs_are_distinct_and_closed():
         "tables": 101,
         "result": "PASS",
     }
-    body = current["functions"]["platform.human_turn_routing_schema_profile()"]["body"]
+    body = current["functions"]["platform.stale_ai_generation_schema_profile()"]["body"]
     assert hashlib.sha256(body.encode()).hexdigest() == NATIVE_PROFILE_BODY_SHA256
     assert catalog.compare_embedded_profile(current) == {
         "other_functions": catalog.HUMAN_TURN_ROUTING_FUNCTION_COUNT - 1,

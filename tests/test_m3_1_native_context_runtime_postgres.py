@@ -46,8 +46,8 @@ async def native_runtime(native, request):
     if request.node.name.startswith("test_native_host"):
         from test_m3_1_native_context_postgres import migrate
 
-        await migrate("upgrade", "0063")
-        native.schema_revision = "0063"
+        await migrate("upgrade", "0064")
+        native.schema_revision = "0064"
     native.kernel = MessagingDatabase(native.runtime.engine, environment="TEST")
     return native
 
@@ -1172,7 +1172,7 @@ async def native_host_request(h, *, operation="ENABLE", key="host-enable", expec
             },
             "source_profile": {
                 "source_tree": tree,
-                "schema_revision": "0063",
+                "schema_revision": "0064",
                 "profile_sha256": NATIVE_CONTEXT_PROFILE_SHA256,
                 "drain_confirmed": True,
             },
