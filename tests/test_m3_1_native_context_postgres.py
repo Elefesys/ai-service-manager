@@ -328,7 +328,11 @@ async def policy(
     binding["owner_user_id"] = state[0]["owner_user_id"] if state else None
     revision = getattr(h, "schema_revision", "0013")
     capability = (
-        "cancelled_appointment_reminder_schema_profile"
+        "stale_ai_generation_schema_profile"
+        if revision == "0064"
+        else "human_turn_routing_schema_profile"
+        if revision == "0063"
+        else "cancelled_appointment_reminder_schema_profile"
         if revision == "0062"
         else "paid_confirmation_context_schema_profile"
         if revision == "0061"

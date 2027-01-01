@@ -1,6 +1,7 @@
 """Short PostgreSQL capabilities; worker authority never uses a human principal."""
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import AsyncIterator
@@ -12,7 +13,7 @@ from uuid import UUID
 from psycopg import AsyncConnection as PsycopgAsyncConnection
 from psycopg.pq import TransactionStatus
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from asm.conversations.escalations import (
@@ -33,6 +34,9 @@ from asm.conversations.turns import (
     TurnAdmissionProgress,
     TurnProgress,
     TurnSnapshot,
+    TurnSnapshotV2,
+    consume,
+    native_jsonb,
     parse_snapshot,
     parse_turn_progress,
 )
@@ -69,6 +73,8 @@ if TYPE_CHECKING:
     from asm.telegram.database import TelegramProbe
 
 _active: ContextVar["WorkerUnitOfWork | None"] = ContextVar("asm_worker_unit", default=None)
+_STALE_AI_GENERATION = "stale_ai_generation"
+_TURN_IDENTITY = ("job_id", "workspace_id", "connection_id", "turn_id", "turn_revision")
 _SCHEDULED_REMINDER_FUNCTIONS = {
     "SEND_CLIENT_QUESTION_FOLLOWUP": "client_question",
     "SEND_PAYMENT_HOLD_WARNING": "payment_hold_warning",
@@ -104,6 +110,45 @@ async def call(connection: AsyncConnection, sql: str, params: dict[str, object])
         if bounded is not None:
             raise bounded from None
         raise
+
+
+def _stale_ai_snapshot(raw: dict[str, Any], claim: JobClaim) -> TurnSnapshotV2:
+    if (
+        type(claim) is not TurnJobClaim
+        or claim.step != "TEST_CONSUME"
+        or raw[_STALE_AI_GENERATION] is not True
+    ):
+        raise MessagingError(Code.INVALID_INPUT)
+    snapshot_fields = {key: value for key, value in raw.items() if key != _STALE_AI_GENERATION}
+    try:
+        snapshot = TurnSnapshotV2.model_validate(snapshot_fields)
+        body = {
+            key: value
+            for key, value in snapshot_fields.items()
+            if key not in ("code", "job_id", "snapshot_digest")
+        }
+        digest = hashlib.sha256(native_jsonb(body)).hexdigest()
+    except ValueError:
+        raise MessagingError(Code.INVALID_INPUT) from None
+    if digest != snapshot.snapshot_digest or any(
+        getattr(snapshot, field) != getattr(claim, field) for field in _TURN_IDENTITY
+    ):
+        raise MessagingError(Code.INVALID_INPUT)
+    return snapshot
+
+
+def _check_stale_receipt(
+    receipt: ConsumerReceipt, snapshot: TurnSnapshotV2, result: ConsumerResult
+) -> None:
+    if (
+        receipt.code != "STALE"
+        or receipt.input_context_version != snapshot.context_version
+        or receipt.input_control_generation != snapshot.control_generation
+        or receipt.snapshot_digest != snapshot.snapshot_digest
+        or receipt.result != result
+        or any(getattr(receipt, field) != getattr(snapshot, field) for field in _TURN_IDENTITY)
+    ):
+        raise MessagingError(Code.INVALID_INPUT)
 
 
 class WorkerUnitOfWork:
@@ -508,6 +553,7 @@ class MessagingDatabase:
                         {"worker": worker_id, **self._scan_parameters(scan)},
                     )
                 )
+                claim = result.claimed_job() if result.step == "CLAIMED" else None
             # Only advance after a confirmed commit. A failed commit is not idle success.
             if result.step == "END":
                 self._claim_scan.pop(worker_id, None)
@@ -517,11 +563,11 @@ class MessagingDatabase:
             self._claim_scan[worker_id] = scan
             if len(self._claim_scan) > 128:
                 self._claim_scan.pop(next(iter(self._claim_scan)))
-            if result.step == "CLAIMED":
+            if claim is not None:
                 # A successful public call starts a fresh page next time. Only
                 # the bounded BUSY/terminal prefix needs continuation between calls.
                 self._claim_scan.pop(worker_id, None)
-                return parse_claim(result.claim)
+                return claim
         return None
 
     @staticmethod
@@ -1109,16 +1155,60 @@ class MessagingDatabase:
                 return saved
         async with self.admit_job(claim.job_id, claim.claim_token) as unit:
             raw = await unit._execute("SELECT platform.turn_execute(:job, :token)")
-            result = (
-                parse_context_work(raw)
-                if raw["code"] in CONTEXT_WORK_CODES
-                else parse_snapshot(raw)
-                if raw["code"] == "SNAPSHOT"
-                else parse_turn_progress(raw)
-            )
+            result: TurnSnapshot | TurnProgress | TurnAdmissionProgress | ContextWorkResult
+            if raw["code"] == "SNAPSHOT" and _STALE_AI_GENERATION in raw:
+                if unit.claim != claim:
+                    raise MessagingError(Code.INVALID_INPUT)
+                result = _stale_ai_snapshot(raw, claim)
+            else:
+                result = (
+                    parse_context_work(raw)
+                    if raw["code"] in CONTEXT_WORK_CODES
+                    else parse_snapshot(raw)
+                    if raw["code"] == "SNAPSHOT"
+                    else parse_turn_progress(raw)
+                )
             await self.checkpoint("turn_before_commit")
         await self.checkpoint("turn_after_commit")
         return result
+
+    async def finish_stale_turn(self, claim: TurnJobClaim) -> None:
+        """Recheck a refused AI source claim with the existing M3 transition."""
+        snapshot = None
+        async with self.admit_job(claim.job_id, claim.claim_token) as unit:
+            if unit.claim != claim or claim.step != "TEST_CONSUME":
+                raise MessagingError(Code.INVALID_INPUT)
+            raw = await unit._execute("SELECT platform.turn_execute(:job, :token)")
+            if raw["code"] == "SNAPSHOT" and _STALE_AI_GENERATION in raw:
+                snapshot = _stale_ai_snapshot(raw, unit.claim)
+            elif raw["code"] in ("STALE", "SUPERSEDED"):
+                progress = parse_turn_progress(raw)
+                if (progress.job_id, progress.turn_id, progress.turn_revision) != (
+                    claim.job_id,
+                    claim.turn_id,
+                    claim.turn_revision,
+                ):
+                    raise MessagingError(Code.INVALID_INPUT)
+            else:
+                # Roll back anything the check prepared for the ordinary M3 consumer.
+                raise MessagingError(Code.AI_STALE)
+            await self.checkpoint("turn_before_commit")
+        await self.checkpoint("turn_after_commit")
+        if snapshot is None:
+            return
+
+        # M3 finalization admits independently of the snapshot transaction.
+        result = consume(snapshot)
+        try:
+            await self._finalize_turn(claim, result, stale_snapshot=snapshot)
+        except SQLAlchemyError as primary:
+            try:
+                receipt = await self.replay_turn(claim.job_id, claim.claim_token)
+            except MessagingError as miss:
+                if miss.code == Code.STALE_CLAIM:
+                    raise primary from miss
+                raise
+            _check_stale_receipt(receipt, snapshot, result)
 
     async def finish_turn(
         self, claim: JobClaim, result: ConsumerResult
@@ -1135,6 +1225,15 @@ class MessagingDatabase:
         saved = await self._context_before_admission(claim)
         if saved is not None:
             return saved
+        return await self._finalize_turn(claim, result)
+
+    async def _finalize_turn(
+        self,
+        claim: JobClaim,
+        result: ConsumerResult,
+        *,
+        stale_snapshot: TurnSnapshotV2 | None = None,
+    ) -> ConsumerReceipt | TurnProgress | TurnAdmissionProgress | ContextWorkResult:
         async with self._transaction() as connection:
             raw = await call(
                 connection,
@@ -1153,6 +1252,16 @@ class MessagingDatabase:
                 or (raw["code"] == "STALE" and "result" not in raw)
                 else ConsumerReceipt.model_validate(raw)
             )
+            if stale_snapshot is not None:
+                if isinstance(receipt, ConsumerReceipt):
+                    _check_stale_receipt(receipt, stale_snapshot, result)
+                elif not (
+                    isinstance(receipt, (TurnProgress, TurnAdmissionProgress))
+                    and receipt.code in ("SUPERSEDED", "STALE")
+                    and (receipt.job_id, receipt.turn_id, receipt.turn_revision)
+                    == (stale_snapshot.job_id, stale_snapshot.turn_id, stale_snapshot.turn_revision)
+                ):
+                    raise MessagingError(Code.INVALID_INPUT)
             await self.checkpoint("turn_finalize_before_commit")
         await self.checkpoint("turn_finalize_after_commit")
         return receipt
