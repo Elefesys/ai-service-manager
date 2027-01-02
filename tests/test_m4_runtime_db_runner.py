@@ -831,6 +831,7 @@ def test_current_native_reset_refuses_changed_source_or_server_before_destructiv
         ("0062", "cancelled_appointment_reminder_schema_profile"),
         ("0063", "human_turn_routing_schema_profile"),
         ("0064", "stale_ai_generation_schema_profile"),
+        ("0065", "replied_client_followup_schema_profile"),
     ],
 )
 def test_current_verifier_embedded_table_is_independent_and_closed(damage, reason, revision, name):
@@ -962,6 +963,12 @@ def test_current_verifier_embedded_table_is_independent_and_closed(damage, reaso
             catalog.STALE_AI_GENERATION_FUNCTION_COUNT,
             catalog.STALE_AI_GENERATION_FUNCTION_COUNT - 1,
         ),
+        (
+            "0065",
+            "replied_client_followup_schema_profile",
+            catalog.REPLIED_CLIENT_FOLLOWUP_FUNCTION_COUNT,
+            catalog.REPLIED_CLIENT_FOLLOWUP_FUNCTION_COUNT - 1,
+        ),
     ],
 )
 @pytest.mark.parametrize("field", ["functions", "others", "tables"])
@@ -996,7 +1003,7 @@ def test_catalog_primary_refusal_preserves_both_pin_facts(
     from asm.foundation import DATABASE_SCHEMA_REVISION, NATIVE_CONTEXT_PROFILE_SHA256
 
     expected = catalog.source_catalog(catalog.ROOT, DATABASE_SCHEMA_REVISION)
-    profile_name = "platform.stale_ai_generation_schema_profile()"
+    profile_name = "platform.replied_client_followup_schema_profile()"
     if not body_matches:
         expected["functions"][profile_name]["body_sha256"] = "0" * 64
     digest = NATIVE_CONTEXT_PROFILE_SHA256 if hash_matches else "f" * 64
@@ -4042,6 +4049,11 @@ SCHEDULING_PROOF_PATHS = {
         "frontend/src/SessionBooking.tsx",
         "tests/test_m7_scheduling_reschedule_postgres.py",
     },
+    "replied_client_followup": carrier.M11_REPLIED_CLIENT_FOLLOWUP_PATHS
+    - {
+        carrier.M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION,
+        *carrier.M11_REPLIED_CLIENT_FOLLOWUP_SCHEMA_FIXTURES,
+    },
     "human_turn_routing": carrier.M11_HUMAN_TURN_ROUTING_PATHS
     - {
         carrier.M11_HUMAN_TURN_ROUTING_MIGRATION,
@@ -4062,6 +4074,7 @@ def slice_prefix(feature):
         "paid_confirmation_context",
         "cancelled_appointment_reminder",
         "human_turn_routing",
+        "replied_client_followup",
     }:
         return "M11_" + feature.upper()
     if feature in {
@@ -4167,6 +4180,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "paid_confirmation_context",
         "cancelled_appointment_reminder",
         "human_turn_routing",
+        "replied_client_followup",
     }:
         prior_migration = {
             "owner_attention": carrier.M9_SCHEDULING_REMINDER_ROUTE_MIGRATION,
@@ -4184,6 +4198,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "paid_confirmation_context": carrier.M11_COVER_UP_HANDOFF_MIGRATION,
             "cancelled_appointment_reminder": carrier.M11_PAID_CONFIRMATION_CONTEXT_MIGRATION,
             "human_turn_routing": carrier.M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION,
+            "replied_client_followup": carrier.M11_HUMAN_TURN_ROUTING_MIGRATION,
         }
         existing = f.root / prior_migration.get(feature, carrier.M7_SCHEDULING_INTENTS_MIGRATION)
         existing.parent.mkdir(parents=True, exist_ok=True)
@@ -4201,6 +4216,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "paid_confirmation_context": "0060",
             "cancelled_appointment_reminder": "0061",
             "human_turn_routing": "0062",
+            "replied_client_followup": "0064",
         }.get(feature, revision)
         existing.write_text(f"revision = '{installed}'\n")
         f.git("add", str(existing))
@@ -4244,6 +4260,14 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
                 fixture.parent.mkdir(parents=True, exist_ok=True)
                 fixture.write_bytes(
                     carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0062")
+                )
+                f.git("add", name)
+        if feature == "replied_client_followup":
+            for name in carrier.M11_REPLIED_CLIENT_FOLLOWUP_SCHEMA_FIXTURES:
+                fixture = f.root / name
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.write_bytes(
+                    carrier.M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0064")
                 )
                 f.git("add", name)
         f.git("commit", "-qm", "accepted scheduling schema")
@@ -4343,6 +4367,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "paid_confirmation_context",
             "cancelled_appointment_reminder",
             "human_turn_routing",
+            "replied_client_followup",
         }
         and damage == "ancestor"
     ):
@@ -4396,6 +4421,15 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             path.write_bytes(path.read_bytes() + b"# changed F1 dependency\n")
         if damage == "evidence":
             (f.root / "tests/m11_2e_f1.py").write_text("# changed F1 evidence\n")
+    if feature == "replied_client_followup" and damage != "ancestor":
+        for name in carrier.M11_REPLIED_CLIENT_FOLLOWUP_SCHEMA_FIXTURES:
+            path = f.root / name
+            path.write_bytes(path.read_bytes().replace(b"0064", b"0065"))
+        if damage == "fixture":
+            path = f.root / "tests/m11_a1.py"
+            path.write_bytes(path.read_bytes() + b"# changed H1 dependency\n")
+        if damage == "evidence":
+            (f.root / "tests/m11_3c_replied_before_due.py").write_text("# changed H1 evidence\n")
     if feature == "human_turn_routing" and damage != "ancestor":
         for name in carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES:
             path = f.root / name
@@ -4424,6 +4458,15 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             migration.write_text(
                 f'revision = "{candidate_revision}"\ndown_revision = "{predecessor}"\n'
             )
+        if feature == "replied_client_followup":
+            if damage == "missing_migration":
+                migration.unlink()
+            else:
+                predecessor = "0063" if damage == "predecessor" else "0064"
+                candidate_revision = "0066" if damage == "revision" else "0065"
+                migration.write_text(
+                    f'revision = "{candidate_revision}"\ndown_revision = "{predecessor}"\n'
+                )
     if protected:
         handoff = prefix.split("_", 1)[0]
         (f.root / f"docs/tasks/{handoff}_HANDOFF.md").write_text("changed assignment\n")
@@ -4454,6 +4497,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "client_work_navigation",
         "foundation_budget",
         "human_turn_routing",
+        "replied_client_followup",
     }:
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
@@ -4512,6 +4556,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "paid_confirmation_context",
             "cancelled_appointment_reminder",
             "human_turn_routing",
+            "replied_client_followup",
         }
         and route == "same-repository-pr-merge"
     ):
@@ -4580,6 +4625,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("paid_confirmation_context", "0061"),
         ("cancelled_appointment_reminder", "0062"),
         ("human_turn_routing", "0064"),
+        ("replied_client_followup", "0065"),
     ],
 )
 @pytest.mark.parametrize("route", ["same-repository-pr-merge", "main-push"])
@@ -4611,6 +4657,8 @@ def test_milestone_slice_admits_exact_assignment_and_selects_runtime(
         expected_paths.update(carrier.M11_PAID_CONFIRMATION_CONTEXT_SCHEMA_FIXTURES)
     if feature == "cancelled_appointment_reminder":
         expected_paths.update(carrier.M11_CANCELLED_APPOINTMENT_REMINDER_SCHEMA_FIXTURES)
+    if feature == "replied_client_followup":
+        expected_paths.update(carrier.M11_REPLIED_CLIENT_FOLLOWUP_SCHEMA_FIXTURES)
     if feature == "human_turn_routing":
         expected_paths.update(carrier.M11_HUMAN_TURN_ROUTING_SCHEMA_FIXTURES)
         expected_paths.add(carrier.M11_HUMAN_TURN_ROUTING_R2_MIGRATION)
@@ -4948,6 +4996,55 @@ def test_m11_cancelled_appointment_reminder_refuses_unassigned_source(
 ):
     prepare_slice_event(
         r11_event, monkeypatch, route, "cancelled_appointment_reminder", "0062", damage=damage
+    )
+    with pytest.raises(carrier.Refusal, match=f"^{reason}$"):
+        r11_event["run"]()
+    assert not list((r11_event["root"] / "private").iterdir())
+    assert not (r11_event["root"] / "evidence/source-admission.json").exists()
+
+
+@pytest.mark.parametrize(
+    "route,damage,reason",
+    [
+        ("same-repository-pr-merge", "branch", "POLZA_RUNTIME_EVENT_BRANCH"),
+        ("same-repository-pr-merge", "base", "M11_REPLIED_CLIENT_FOLLOWUP_EVENT"),
+        ("same-repository-pr-merge", "pr_number", "M11_REPLIED_CLIENT_FOLLOWUP_PR_NUMBER"),
+        ("same-repository-pr-merge", "extra_file", "M11_REPLIED_CLIENT_FOLLOWUP_WRITE_SET"),
+        ("same-repository-pr-merge", "missing_path", "M11_REPLIED_CLIENT_FOLLOWUP_WRITE_SET"),
+        ("same-repository-pr-merge", "missing_migration", "M11_REPLIED_CLIENT_FOLLOWUP_WRITE_SET"),
+        (
+            "same-repository-pr-merge",
+            "evidence",
+            "M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_EVIDENCE",
+        ),
+        (
+            "same-repository-pr-merge",
+            "fixture",
+            "M11_REPLIED_CLIENT_FOLLOWUP_FIXTURE_SCHEMA_PIN",
+        ),
+        ("same-repository-pr-merge", "predecessor", "M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION"),
+        ("same-repository-pr-merge", "revision", "M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION"),
+        (
+            "same-repository-pr-merge",
+            "assignment_tree",
+            "M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_IDENTITY",
+        ),
+        ("same-repository-pr-merge", "base_tree", "BASE_TREE"),
+        (
+            "same-repository-pr-merge",
+            "assignment_paths",
+            "M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_WRITE_SET",
+        ),
+        ("main-push", "ancestor", "M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_ANCESTRY"),
+        ("main-push", "merge_tree", "M11_REPLIED_CLIENT_FOLLOWUP_MERGE_TREE"),
+        ("main-push", "single_parent", "M11_REPLIED_CLIENT_FOLLOWUP_MERGE_PARENTS"),
+    ],
+)
+def test_m11_replied_client_followup_refuses_unassigned_source(
+    r11_event, monkeypatch, route, damage, reason
+):
+    prepare_slice_event(
+        r11_event, monkeypatch, route, "replied_client_followup", "0065", damage=damage
     )
     with pytest.raises(carrier.Refusal, match=f"^{reason}$"):
         r11_event["run"]()

@@ -388,12 +388,12 @@ async def native_policy(connection, params, preset, operation, source_tree):
         .one()
     )
     installed = (
-        await connection.execute(text("SELECT platform.stale_ai_generation_schema_profile()"))
+        await connection.execute(text("SELECT platform.replied_client_followup_schema_profile()"))
     ).scalar_one()
     if (
         not isinstance(installed, dict)
         or set(installed) != {"schema_revision", "valid", "profile_sha256"}
-        or installed["schema_revision"] != "0064"
+        or installed["schema_revision"] != "0065"
         or installed["valid"] is not True
         or not isinstance(installed["profile_sha256"], str)
         or re.fullmatch("[0-9a-f]{64}", installed["profile_sha256"]) is None

@@ -3333,6 +3333,111 @@ M11_HUMAN_TURN_ROUTING_R3_PATHS = {
 }
 
 
+M11_REPLIED_CLIENT_FOLLOWUP_PR = 107
+M11_REPLIED_CLIENT_FOLLOWUP_BASE = "9db8709cb3882f047508317ad80c565f457bbe1f"
+M11_REPLIED_CLIENT_FOLLOWUP_TREE = "40f8c9f99772807ce66e682bb62135f719a15f49"
+M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT = "393b2e6ddef16b185e287b9c4225cba15051ac1c"
+M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_TREE = "b101711d971bb9db8236e41ffd2dd4d09a5d410a"
+M11_REPLIED_CLIENT_FOLLOWUP_BRANCH = "c2/m11-3c-r1-replied-followup"
+M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION = "migrations/versions/0065_replied_client_followup.py"
+M11_REPLIED_CLIENT_FOLLOWUP_SCHEMA_FIXTURES = ("tests/m11_a1.py", "tests/m11_1b_fixtures.py")
+M11_REPLIED_CLIENT_FOLLOWUP_DOCS = {
+    "docs/TASK_REGISTER.md",
+    "docs/decisions/IMPL-011-m11-integration-freeze.md",
+    "docs/tasks/M11_3A_G1_R4_ACCEPTANCE.md",
+    "docs/tasks/M11_3B_G2_ACCEPTANCE.md",
+    "docs/tasks/M11_HANDOFF.md",
+    "frontend/e2e/m11-3a-g1-r4.mjs",
+    "frontend/e2e/m11-3b-g2.mjs",
+    "tests/m11_3a_enable_before_finalize.py",
+    "tests/m11_3a_g1_r4.py",
+    "tests/m11_3a_g1_r4_fixtures.py",
+    "tests/m11_3a_off_unused_before_enqueue.py",
+    "tests/m11_3a_stale_before_enqueue.py",
+    "tests/m11_3a_stale_generation_contract.py",
+    "tests/m11_3b_g2.py",
+    "tests/m11_3b_g2_fixtures.py",
+    "tests/m11_3c_replied_before_due.py",
+}
+M11_REPLIED_CLIENT_FOLLOWUP_PATHS = {
+    "backend/src/asm/foundation.py",
+    "backend/src/asm/telegram/provisioning.py",
+    "migrations/versions/0065_replied_client_followup.py",
+    "scripts/m2_4_browser_fixture.py",
+    "scripts/m4_runtime_db.py",
+    "scripts/native_context_db_catalog.py",
+    "scripts/prepare_telegram_egress.py",
+    "scripts/test_telegram_egress.sh",
+    "tests/generic_pg_schema.py",
+    "tests/m10_platform_ops_fixtures.py",
+    "tests/m11_1b_fixtures.py",
+    "tests/m11_a1.py",
+    "tests/m5_knowledge_search_fixtures.py",
+    "tests/m5_portfolio_fixtures.py",
+    "tests/m7_scheduling_fixtures.py",
+    "tests/test_foundation.py",
+    "tests/test_m10_ops_recovery_schema_postgres.py",
+    "tests/test_m10_owner_ai_usage_postgres.py",
+    "tests/test_m10_owner_reminder_task_expiry_postgres.py",
+    "tests/test_m10_platform_ops_postgres.py",
+    "tests/test_m10_support_access_postgres.py",
+    "tests/test_m11_accepted_quote_turn_postgres.py",
+    "tests/test_m11_cancelled_appointment_reminder_postgres.py",
+    "tests/test_m11_client_request_withdrawal_postgres.py",
+    "tests/test_m11_cover_up_handoff_postgres.py",
+    "tests/test_m11_human_turn_routing_postgres.py",
+    "tests/test_m11_paid_confirmation_context_postgres.py",
+    "tests/test_m11_replied_client_followup.py",
+    "tests/test_m11_replied_client_followup_postgres.py",
+    "tests/test_m11_telegram_service_request_postgres.py",
+    "tests/test_m11_turn_vision_postgres.py",
+    "tests/test_m2_3_db_postgres.py",
+    "tests/test_m2_3_schema_postgres.py",
+    "tests/test_m2_3_setup.py",
+    "tests/test_m2_4_browser_fixture.py",
+    "tests/test_m3_1_guards_migrations.py",
+    "tests/test_m3_1_native_context_postgres.py",
+    "tests/test_m3_1_native_context_runtime_postgres.py",
+    "tests/test_m3_2_escalations_migrations.py",
+    "tests/test_m4_delivery.py",
+    "tests/test_m4_delivery_postgres.py",
+    "tests/test_m4_polza_runtime_postgres.py",
+    "tests/test_m4_reply_rights.py",
+    "tests/test_m4_runtime_db_runner.py",
+    "tests/test_m4_runtime_migrations.py",
+    "tests/test_m4_schema_postgres.py",
+    "tests/test_m5_configuration_postgres.py",
+    "tests/test_m5_intake_v7_repair_migrations.py",
+    "tests/test_m5_knowledge_runtime_postgres.py",
+    "tests/test_m5_portfolio_delivery_postgres.py",
+    "tests/test_m6_pricing_postgres.py",
+    "tests/test_m6_quote_acceptance_postgres.py",
+    "tests/test_m6_service_assessments_postgres.py",
+    "tests/test_m6_service_intents_migrations.py",
+    "tests/test_m6_service_requests_postgres.py",
+    "tests/test_m7_scheduling_appointments_postgres.py",
+    "tests/test_m7_scheduling_holds_postgres.py",
+    "tests/test_m7_scheduling_owner_day_postgres.py",
+    "tests/test_m7_scheduling_postgres.py",
+    "tests/test_m7_scheduling_reschedule_postgres.py",
+    "tests/test_m8_fiscal_postgres.py",
+    "tests/test_m8_payment_reconciliation_database.py",
+    "tests/test_m8_refund_postgres.py",
+    "tests/test_m9_3_reminder_route_browser.py",
+    "tests/test_m9_3_reminder_route_postgres.py",
+    "tests/test_m9_appointment_reminder_policy_postgres.py",
+    "tests/test_m9_appointment_reminder_postgres.py",
+    "tests/test_m9_client_question_followup_postgres.py",
+    "tests/test_m9_owner_decision_wait_postgres.py",
+    "tests/test_m9_payment_hold_warning_postgres.py",
+    "tests/test_native_context_db_runner.py",
+    "tests/test_postgres.py",
+    "tests/test_telegram_egress.py",
+    "tests/test_telegram_egress_postgres.py",
+    "tests/test_tenancy_postgres.py",
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -3371,7 +3476,11 @@ class SchedulingSource(NamedTuple):
         return assignment
 
     def permits(self, paths: set[str]) -> bool:
-        if self.prefix in {"m11_foundation_budget", "m11_human_turn_routing"}:
+        if self.prefix in {
+            "m11_foundation_budget",
+            "m11_human_turn_routing",
+            "m11_replied_client_followup",
+        }:
             return paths == self.paths
         if self.migration is None:
             return paths <= self.paths
@@ -3443,6 +3552,7 @@ class SchedulingSource(NamedTuple):
             "0062": M11_CANCELLED_APPOINTMENT_REMINDER_PR,
             "0063": M11_HUMAN_TURN_ROUTING_PR,
             "0064": M11_HUMAN_TURN_ROUTING_PR,
+            "0065": M11_REPLIED_CLIENT_FOLLOWUP_PR,
         }
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
@@ -5782,6 +5892,8 @@ def admit_m6_slice_source(
             f"{prefix.upper()}_REPRODUCER_BASE",
         )
     implementation = set(capture([*diff, implementation_base, candidate["sha"]]).splitlines())
+    if prefix == "m11_replied_client_followup":
+        require(implementation.isdisjoint(docs), "M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_EVIDENCE")
     if prefix == "m11_human_turn_routing":
         require(implementation.isdisjoint(docs), "M11_HUMAN_TURN_ROUTING_ASSIGNMENT_EVIDENCE")
     if prefix == "m11_cancelled_appointment_reminder":
@@ -5845,6 +5957,32 @@ def admit_m6_slice_source(
         require(
             pins == ['revision = "0062"', 'down_revision = "0061"'],
             "M11_CANCELLED_APPOINTMENT_REMINDER_MIGRATION",
+        )
+    if prefix == "m11_replied_client_followup":
+        pin = M11_CLIENT_WITHDRAWAL_SCHEMA_PIN.replace(b"0058", b"0064")
+        for path in M11_REPLIED_CLIENT_FOLLOWUP_SCHEMA_FIXTURES:
+            revisions = (assignment_sha, candidate["sha"])
+            before, after = (
+                subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{path}"], timeout=30)
+                for rev in revisions
+            )
+            require(
+                before.count(pin) == 1
+                and after == before.replace(pin, pin.replace(b"0064", b"0065"), 1)
+                and all(
+                    capture(["git", "ls-tree", rev, "--", path]).startswith("100644 blob ")
+                    for rev in revisions
+                ),
+                "M11_REPLIED_CLIENT_FOLLOWUP_FIXTURE_SCHEMA_PIN",
+            )
+        schema = capture(["git", "show", f"{candidate['sha']}:{migration}"]).splitlines()
+        pins = [line for line in schema if re.match(r"(?:down_)?revision\s*=", line)]
+        require(
+            pins == ['revision = "0065"', 'down_revision = "0064"']
+            and capture(["git", "ls-tree", candidate["sha"], "--", migration]).startswith(
+                "100644 blob "
+            ),
+            "M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION",
         )
     if prefix == "m11_human_turn_routing":
         require_m11_human_turn_routing_r3(assignment_sha, candidate["sha"])
@@ -6395,6 +6533,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_HUMAN_TURN_ROUTING_MIGRATION,
             M11_HUMAN_TURN_ROUTING_PATHS,
             "0064",
+        ),
+        SchedulingSource(
+            "m11_replied_client_followup",
+            M11_REPLIED_CLIENT_FOLLOWUP_BASE,
+            M11_REPLIED_CLIENT_FOLLOWUP_TREE,
+            M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT,
+            M11_REPLIED_CLIENT_FOLLOWUP_ASSIGNMENT_TREE,
+            M11_REPLIED_CLIENT_FOLLOWUP_BRANCH,
+            M11_REPLIED_CLIENT_FOLLOWUP_DOCS,
+            M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION,
+            M11_REPLIED_CLIENT_FOLLOWUP_PATHS,
+            "0065",
         ),
     )
     return next((row for row in candidates if row.branch == branch or row.base == base), None)
@@ -7334,7 +7484,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
 
     revision = expected["revision"]
     profile = (
-        "platform.stale_ai_generation_schema_profile()"
+        "platform.replied_client_followup_schema_profile()"
+        if revision == "0065"
+        else "platform.stale_ai_generation_schema_profile()"
         if revision == "0064"
         else "platform.human_turn_routing_schema_profile()"
         if revision == "0063"
@@ -7438,6 +7590,9 @@ def catalog_comparison(expected, digest, nonfunction, declared):
         and type(declared.get("valid")) is bool
     )
     profile_pin, body_pin = NATIVE_CONTEXT_PROFILE_SHA256, NATIVE_PROFILE_BODY_SHA256
+    if revision == "0064":
+        profile_pin = "e0f8a97ca10fb5eac2cb49b4e361337c4540a290a90a55e4474f6a6aa5f29ad6"
+        body_pin = "8c12d39fd81432b03deed57bde3069cbac1cb796f7a53756fa7b72a19805eb74"
     if revision == "0063":
         profile_pin = "598d3543603466074b404fe702adb487957feb17abc66973eafc18c479c9bbb2"
         body_pin = "0d76c7bfb70c96911099e6a02a16521130f8fdf41b4a6304045290bb284aee25"
@@ -7650,6 +7805,7 @@ def stock_catalog():
                 "0062",
                 "0063",
                 "0064",
+                "0065",
             },
             "CATALOG_REVISION",
         )
@@ -7706,6 +7862,7 @@ def stock_catalog():
             "0062",
             "0063",
             "0064",
+            "0065",
         }:
             write(
                 destination / "embedded-invariant.json", catalog.compare_embedded_profile(expected)
@@ -7753,7 +7910,9 @@ def stock_catalog():
         catalog.compare_functions(expected["functions"], functions, resolved)
         digest = catalog.compare_snapshot(expected["columns"], full, nonfunction, revision=revision)
         profile = (
-            "platform.stale_ai_generation_schema_profile()"
+            "platform.replied_client_followup_schema_profile()"
+            if revision == "0065"
+            else "platform.stale_ai_generation_schema_profile()"
             if revision == "0064"
             else "platform.human_turn_routing_schema_profile()"
             if revision == "0063"

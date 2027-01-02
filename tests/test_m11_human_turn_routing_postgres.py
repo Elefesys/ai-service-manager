@@ -253,7 +253,7 @@ async def test_pending_human_turn_survives_populated_0062_upgrade(search_pg):
             await assert_schema(c, "0063", "human_turn_routing_schema_profile")
         assert await snapshot(h, cid) == original and await turn_jobs(h, turn) == jobs
     finally:
-        await _migrate("upgrade", "0064")
+        await _migrate("upgrade", "0065")
     await h.runtime.check()
     async with h.migrator.connect() as c:
         assert await assert_current_schema(c) == schema
