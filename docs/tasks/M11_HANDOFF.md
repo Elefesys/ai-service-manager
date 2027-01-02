@@ -2,13 +2,13 @@
 
 <a id="m11-current"></a>
 
-## CURRENT — M11.3C-R1 · H1 BLOCKED · ложный инцидент после ответа клиента · C2 · 2 января 2027 года
+## CURRENT — M11.3C-CI · Foundation после #107 · C0 · 3 января 2027 года
 
 **Цель:** проследить, как сообщение с референсом становится работой, согласованным предложением, занятостью в календаре и уместным напоминанием. Отдельно показать, что происходит при отказе клиента, конфликте времени, сбое провайдера и передаче разговора мастеру. Система должна остановиться там, где ей не хватает полномочий или данных.
 
 **Старт:** M10 принята в synthetic LOCAL/TEST на [main после #96](https://github.com/Elefesys/ai-service-manager/commit/5c60f1a16f3316c0ca7b0bd2a99f9d9e46c71eee), дерево `1ecb3df140b117b83faa9a973e2fb3d6d2055b3d`, схема `0055`. [C8 U1–U8](M10_3_ACCEPTANCE.md) · [CI 12/12](https://github.com/Elefesys/ai-service-manager/actions/runs/48595462052) · [передача C0](M10_HANDOFF.md#m10-to-m11). Первый browser остановился на desktop M7.3A `booking-select` с exit 255; повтор на том же SHA зелёный, причина **не установлена**. Это наблюдение передано в D/F, а не основание снова запускать всю M10. Ветка плана наследует [закрытие M10](https://github.com/Elefesys/ai-service-manager/commit/fd47ffed990a08ddd5de936e6d9ca31370681733).
 
-C0 принял M11.0, [M11.1A](#m11-1a-r3), [M11.1B](#m11-1b-integrated), [M11.2](#m11-2g-accepted), [M11.3A / G1](#m11-3a-integrated) и [M11.3B / G2](#m11-3b-accepted). [H1 заблокирован](#m11-3c-failed). Единственная активная задача — [C2 · M11.3C-R1](#m11-3c-r1). В [матрице](#journeys) по этапам 18 PASS, 1 FAIL, 6 NOT RUN. Для Feature Freeze нужен единый итоговый кандидат с полным набором проверок. [Реестр](../TASK_REGISTER.md#m11-current) · [IMPL-011](../decisions/IMPL-011-m11-integration-freeze.md). Стенд synthetic LOCAL/TEST. Проверка настоящего тестового магазина ЮKassa отложена до подготовки первого бизнеса по [#81](https://github.com/Elefesys/ai-service-manager/issues/81).
+C0 принял M11.0, [M11.1A](#m11-1a-r3), [M11.1B](#m11-1b-integrated), [M11.2](#m11-2g-accepted), [M11.3A / G1](#m11-3a-integrated) и [M11.3B / G2](#m11-3b-accepted). По H1 принят [отчёт C8](https://github.com/Elefesys/ai-service-manager/blob/192427d363d8fe47b74b112194f20b5854eef40d/docs/tasks/M11_3C_H1_R1_ACCEPTANCE.md). В [матрице](#journeys) по этапам 19 PASS и 6 NOT RUN. Единственное активное поручение — [C0 · M11.3C-CI](#m11-3c-ci). Для Feature Freeze нужен единый итоговый кандидат с полным набором проверок. [Реестр](../TASK_REGISTER.md#m11-current) · [IMPL-011](../decisions/IMPL-011-m11-integration-freeze.md). Стенд synthetic LOCAL/TEST. Проверка настоящего тестового магазина ЮKassa отложена до подготовки первого бизнеса по [#81](https://github.com/Elefesys/ai-service-manager/issues/81).
 
 <a id="m11-0"></a>
 
@@ -36,9 +36,21 @@ C8 подтвердил 18/18 проверок допуска, 25 дополни
 | **M11.4 · сбои и восстановление** | C8 и C6 после 3; C2/C3/C4/C7 | J1–J3: показать фактические вызовы до/после отказа и рестарта, смену разрешённого маршрута и последствия восстановления более старой БД. Отделить доказательство на стенде от готовности реальной инфраструктуры. |
 | **M11.5 · итог и заморозка** | C8 независимо, решение C0 после всех групп | Одна версия продукта, все строки матрицы, две ширины Chromium, действительные результаты CI и список открытых внешних проверок. Либо явное решение о Feature Freeze и передача в M12, либо конкретный блокер и следующий исполнитель. |
 
+<a id="m11-3c-ci"></a>
+
+## Единственное активное поручение · M11.3C-CI · C0 · завершить полный прогон Foundation
+
+[#107](https://github.com/Elefesys/ai-service-manager/pull/107) слит в [main `95b50394c6184bdc03c4bbf536657cf6046491ca`](https://github.com/Elefesys/ai-service-manager/commit/95b50394c6184bdc03c4bbf536657cf6046491ca). Родители в порядке Git — `9db8709cb3882f047508317ad80c565f457bbe1f` и `5e3eb98d2800b98aca8605d03bad8589e3fec70d`. Дерево `bea475057b825f178fdcc4470eaf1882d2c03ba3` совпадает с кандидатом и проверочным слиянием. Схема `0065`. H1 прошёл независимую проверку 5/5, переспросов 1 / 0 / 0 / 0, инцидентов Ops 0. Принят [отчёт C8](https://github.com/Elefesys/ai-service-manager/blob/192427d363d8fe47b74b112194f20b5854eef40d/docs/tasks/M11_3C_H1_R1_ACCEPTANCE.md). После слияния нужны результаты всех 12 заданий на фактическом main.
+
+[push/main 11/12](https://github.com/Elefesys/ai-service-manager/actions/runs/53279833525). Два прогона Foundation остановились по истечении 240 минут. В [первом журнале](https://github.com/Elefesys/ai-service-manager/actions/runs/53279833525/artifacts/18469615992) прошли 1 589 из 1 717 тестов PostgreSQL, во [втором](https://github.com/Elefesys/ai-service-manager/actions/runs/53279833525/artifacts/18482275816) — 1 593. У последних 128 и 124 тестов соответственно нет завершённого результата. Проверка полноты отклонила оба прогона. До H2 нужен завершённый прогон без пропусков.
+
+Ветка `c0/m11-3c-foundation-budget` от указанного main. Изменить `jobs.foundation.timeout-minutes` с 240 на 300. Остальные строки workflow должны совпасть побайтово с базой. Разрешены `.github/workflows/ci.yml`, `scripts/native_context_db_catalog.py` для контрольной суммы, `scripts/m4_runtime_db.py` для допуска и `tests/{test_m4_runtime_db_runner,test_native_context_db_runner}.py` для проверок. Допуск привязан к номеру PR, ветке, старту C0, указанной базе, точным путям, порядку родителей и дереву. Схема, инвентарь тестов PostgreSQL, SQL-лимиты и проверка полноты сохраняются.
+
+Перед слиянием сверить CI PR 12/12 и завершение полного PostgreSQL. Использовать Create a merge commit. После слияния сверить main, дерево, отдельный push/main CI 12/12. Затем C0 выдаёт H2.
+
 <a id="m11-3c-r1"></a>
 
-## Единственное активное поручение · M11.3C-R1 · C2 · C0-M11.3C-01
+## История · M11.3C-R1 · C2 · C0-M11.3C-01 · [H1 принят, проверяется CI main](#m11-3c-ci)
 
 **Что исправляем и почему сейчас.** Клиент уточнил дату и получил варианты. Когда наступает срок переспроса, система правильно молчит, но у оператора появляется ложный инцидент. В пилоте такие сигналы могут скрыть реальные потери доставки. Откладывать до M12 нельзя. Исправь только завершение таймера `SEND_CLIENT_QUESTION_FOLLOWUP` при доказанном ответе до отправки. [H1 заблокирован](#m11-3c-failed).
 
