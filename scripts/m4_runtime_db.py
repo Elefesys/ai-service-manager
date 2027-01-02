@@ -3438,6 +3438,22 @@ M11_REPLIED_CLIENT_FOLLOWUP_PATHS = {
 }
 
 
+M11_H1_FOUNDATION_BUDGET_PR = 108
+M11_H1_FOUNDATION_BUDGET_BASE = "95b50394c6184bdc03c4bbf536657cf6046491ca"
+M11_H1_FOUNDATION_BUDGET_TREE = "bea475057b825f178fdcc4470eaf1882d2c03ba3"
+M11_H1_FOUNDATION_BUDGET_ASSIGNMENT = "307be500d871a48702302a2494ab73a0eadc0e57"
+M11_H1_FOUNDATION_BUDGET_ASSIGNMENT_TREE = "645911ba60219ace1052d20555ac34132d62cd71"
+M11_H1_FOUNDATION_BUDGET_BRANCH = "c0/m11-3c-foundation-budget"
+M11_H1_FOUNDATION_BUDGET_DOCS = M11_FOUNDATION_BUDGET_DOCS
+M11_H1_FOUNDATION_BUDGET_MIGRATION = None
+M11_H1_FOUNDATION_BUDGET_PATHS = M11_FOUNDATION_BUDGET_PATHS
+
+M11_FOUNDATION_BUDGET_LIMITS = {
+    "m11_foundation_budget": (180, 240),
+    "m11_h1_foundation_budget": (240, 300),
+}
+
+
 class SchedulingSource(NamedTuple):
     prefix: str
     base: str
@@ -3476,8 +3492,7 @@ class SchedulingSource(NamedTuple):
         return assignment
 
     def permits(self, paths: set[str]) -> bool:
-        if self.prefix in {
-            "m11_foundation_budget",
+        if self.prefix in M11_FOUNDATION_BUDGET_LIMITS or self.prefix in {
             "m11_human_turn_routing",
             "m11_replied_client_followup",
         }:
@@ -3557,8 +3572,10 @@ class SchedulingSource(NamedTuple):
         number = migration_prs.get(self.revision) if self.migration is not None else None
         if self.prefix == "m10_client_work_navigation":
             number = M10_CLIENT_WORK_NAVIGATION_PR
-        if self.prefix == "m11_foundation_budget":
-            number = M11_FOUNDATION_BUDGET_PR
+        number = {
+            "m11_foundation_budget": M11_FOUNDATION_BUDGET_PR,
+            "m11_h1_foundation_budget": M11_H1_FOUNDATION_BUDGET_PR,
+        }.get(self.prefix, number)
         if number is not None and event["event"] == "pull_request":
             require(
                 event["pr_number"] == number,
@@ -6072,18 +6089,17 @@ def admit_m6_slice_source(
             'revision = "0059"' in schema and 'down_revision = "0058"' in schema,
             "M11_CLIENT_WITHDRAWAL_MIGRATION",
         )
-    if prefix == "m11_foundation_budget":
+    if limits := M11_FOUNDATION_BUDGET_LIMITS.get(prefix):
         # The input pin alone would also accept an unrelated edit paired with a new pin.
         before, after = (
             subprocess.check_output(["git", "cat-file", "blob", f"{rev}:{workflow}"], timeout=30)
             for rev in (base, candidate["sha"])
         )
         job = b"  foundation:\n    needs: [foundation-durable]\n    runs-on: ubuntu-24.04\n"
-        old = job + b"    timeout-minutes: 180\n"
+        old, new = (job + f"    timeout-minutes: {value}\n".encode() for value in limits)
         require(
-            before.count(old) == 1
-            and after == before.replace(old, job + b"    timeout-minutes: 240\n", 1),
-            "M11_FOUNDATION_BUDGET_WORKFLOW",
+            before.count(old) == 1 and after == before.replace(old, new, 1),
+            f"{prefix.upper()}_WORKFLOW",
         )
     if scheduling and scheduling.revision == "0048" and workflow in implementation:
         before = capture(["git", "show", f"{base}:{workflow}"])
@@ -6544,6 +6560,18 @@ def scheduling_source(*, branch=None, base=None) -> SchedulingSource | None:
             M11_REPLIED_CLIENT_FOLLOWUP_DOCS,
             M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION,
             M11_REPLIED_CLIENT_FOLLOWUP_PATHS,
+            "0065",
+        ),
+        SchedulingSource(
+            "m11_h1_foundation_budget",
+            M11_H1_FOUNDATION_BUDGET_BASE,
+            M11_H1_FOUNDATION_BUDGET_TREE,
+            M11_H1_FOUNDATION_BUDGET_ASSIGNMENT,
+            M11_H1_FOUNDATION_BUDGET_ASSIGNMENT_TREE,
+            M11_H1_FOUNDATION_BUDGET_BRANCH,
+            M11_H1_FOUNDATION_BUDGET_DOCS,
+            M11_H1_FOUNDATION_BUDGET_MIGRATION,
+            M11_H1_FOUNDATION_BUDGET_PATHS,
             "0065",
         ),
     )

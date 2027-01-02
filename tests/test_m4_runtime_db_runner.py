@@ -3930,6 +3930,7 @@ SCHEDULING_PROOF_PATHS = {
         "tests/test_native_context_db_runner.py",
         "tests/test_m4_runtime_db_runner.py",
     },
+    "h1_foundation_budget": carrier.M11_H1_FOUNDATION_BUDGET_PATHS,
     "ops_recovery": {
         "backend/src/asm/ops/http.py",
         "frontend/src/PlatformOps.tsx",
@@ -4068,6 +4069,7 @@ def slice_prefix(feature):
         "turn_vision",
         "telegram_service_request",
         "foundation_budget",
+        "h1_foundation_budget",
         "accepted_quote_turn",
         "client_withdrawal",
         "cover_up_handoff",
@@ -4161,11 +4163,18 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
     prefix = slice_prefix(feature)
     branch = getattr(carrier, prefix + "_BRANCH")
     migration_path = getattr(carrier, prefix + "_MIGRATION")
-    if feature == "foundation_budget":
+    foundation_limits = {
+        "foundation_budget": (180, 240),
+        "h1_foundation_budget": (240, 300),
+    }.get(feature)
+    if foundation_limits:
+        old_limit, new_limit = foundation_limits
         workflow = f.root / ".github/workflows/ci.yml"
-        updated = workflow.read_bytes()
-        assert updated.count(b"timeout-minutes: 240\n") == 1
-        workflow.write_bytes(updated.replace(b"timeout-minutes: 240\n", b"timeout-minutes: 180\n"))
+        current = workflow.read_bytes()
+        limit = b"timeout-minutes: 300\n"
+        assert current.count(limit) == 1
+        workflow.write_bytes(current.replace(limit, f"timeout-minutes: {old_limit}\n".encode(), 1))
+        updated = current.replace(limit, f"timeout-minutes: {new_limit}\n".encode(), 1)
         f.git("add", str(workflow))
     if migration_path is None or feature in {
         "owner_attention",
@@ -4192,6 +4201,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "turn_vision": carrier.M10_OPS_RECOVERY_MIGRATION,
             "telegram_service_request": carrier.M11_TURN_VISION_MIGRATION,
             "foundation_budget": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
+            "h1_foundation_budget": carrier.M11_REPLIED_CLIENT_FOLLOWUP_MIGRATION,
             "accepted_quote_turn": carrier.M11_TELEGRAM_SERVICE_REQUEST_MIGRATION,
             "client_withdrawal": carrier.M11_ACCEPTED_QUOTE_TURN_MIGRATION,
             "cover_up_handoff": carrier.M11_CLIENT_WITHDRAWAL_MIGRATION,
@@ -4361,6 +4371,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         in {
             "telegram_service_request",
             "foundation_budget",
+            "h1_foundation_budget",
             "accepted_quote_turn",
             "client_withdrawal",
             "cover_up_handoff",
@@ -4496,20 +4507,25 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         "owner_attention",
         "client_work_navigation",
         "foundation_budget",
+        "h1_foundation_budget",
         "human_turn_routing",
         "replied_client_followup",
     }:
         for relative in sorted(SCHEDULING_PROOF_PATHS.get(feature, ())):
             path = f.root / relative
-            if feature == "foundation_budget" and path == workflow:
+            if foundation_limits and path == workflow:
                 if damage == "wrong_cap":
-                    updated = updated.replace(b"timeout-minutes: 240", b"timeout-minutes: 241")
+                    updated = updated.replace(
+                        f"timeout-minutes: {new_limit}\n".encode(),
+                        f"timeout-minutes: {new_limit + 1}\n".encode(),
+                        1,
+                    )
                 if damage == "other_job":
                     updated = updated.replace(b"timeout-minutes: 35", b"timeout-minutes: 36", 1)
                 path.write_bytes(updated)
-                if damage in {"wrong_cap", "other_job"}:
-                    # Even a matching input digest cannot authorize another workflow edit.
-                    monkeypatch.setitem(catalog.CI_INPUT_SHA256, relative, catalog.sha256(updated))
+                # Bind the historical workflow or the modified one to the input digest.
+                # The admission check must reject additional edits even with a matching digest.
+                monkeypatch.setitem(catalog.CI_INPUT_SHA256, relative, catalog.sha256(updated))
                 continue
             if (
                 feature != "human_turn_routing"
@@ -4550,6 +4566,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
             "turn_vision",
             "telegram_service_request",
             "foundation_budget",
+            "h1_foundation_budget",
             "accepted_quote_turn",
             "client_withdrawal",
             "cover_up_handoff",
@@ -4565,7 +4582,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         monkeypatch.setenv("GITHUB_REF", f"refs/pull/{number}/merge")
     if damage in {"merge_tree", "single_parent"}:
         tree = assignment_tree if damage == "merge_tree" else f.git("rev-parse", head + "^{tree}")
-        if feature == "foundation_budget" and damage == "merge_tree":
+        if foundation_limits and damage == "merge_tree":
             # Keep the new workflow intact so the merge-tree check itself rejects the merge.
             f.git("rm", "tests/test_native_context_db_runner.py")
             tree = f.git("write-tree")
@@ -4619,6 +4636,7 @@ def prepare_slice_event(r, monkeypatch, route, feature, revision, *, protected=F
         ("turn_vision", "0056"),
         ("telegram_service_request", "0057"),
         ("foundation_budget", "0057"),
+        ("h1_foundation_budget", "0065"),
         ("accepted_quote_turn", "0058"),
         ("client_withdrawal", "0059"),
         ("cover_up_handoff", "0060"),
@@ -4764,18 +4782,22 @@ def test_m11_turn_vision_rejects_unassigned_source(r11_event, monkeypatch, route
         ("main-push", "other_job", "M11_FOUNDATION_BUDGET_WORKFLOW"),
     ],
 )
+@pytest.mark.parametrize(
+    "feature,revision", [("foundation_budget", "0057"), ("h1_foundation_budget", "0065")]
+)
 def test_m11_foundation_budget_rejects_unassigned_source(
-    r11_event, monkeypatch, route, damage, reason
+    r11_event, monkeypatch, route, damage, reason, feature, revision
 ):
     prepare_slice_event(
         r11_event,
         monkeypatch,
         route,
-        "foundation_budget",
-        "0057",
+        feature,
+        revision,
         protected=damage == "protected",
         damage=damage,
     )
+    reason = reason.replace("M11_FOUNDATION_BUDGET", slice_prefix(feature))
     with pytest.raises((carrier.Refusal, catalog.Refusal), match=f"^{reason}$"):
         r11_event["run"]()
     assert not list((r11_event["root"] / "private").iterdir())
